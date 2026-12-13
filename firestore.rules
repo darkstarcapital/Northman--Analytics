@@ -1,0 +1,312 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function userExistsAndOwned(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == request.auth.uid;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'email',
+          'displayName',
+          'accountStatus',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'email',
+          'displayName',
+          'photoURL',
+          'accountStatus',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid == userId && isValidId(data.ownerUid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        data.accountStatus is string && data.accountStatus == 'active' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaperAccountDoc(data, userId, acctId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'accountId',
+          'name',
+          'accountType',
+          'initialCapital',
+          'cashBalance',
+          'resetCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'accountId',
+          'name',
+          'accountType',
+          'initialCapital',
+          'cashBalance',
+          'resetCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid == userId && isValidId(data.ownerUid) &&
+        data.accountId is string && data.accountId == acctId && isValidId(data.accountId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.accountType is string && (data.accountType == 'CASH' || data.accountType == 'MARGIN') &&
+        (data.initialCapital is int || data.initialCapital is float) &&
+        data.initialCapital >= 1000 && data.initialCapital <= 10000000 &&
+        (data.cashBalance is int || data.cashBalance is float) &&
+        data.cashBalance >= -10000000 && data.cashBalance <= 100000000 &&
+        data.resetCount is int && data.resetCount >= 0 && data.resetCount <= 10000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaperWatchlistDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'accountId',
+          'name',
+          'tickers',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'accountId',
+          'name',
+          'tickers',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid == userId && isValidId(data.ownerUid) &&
+        data.accountId is string && isValidId(data.accountId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.tickers is list && data.tickers.size() <= 50 &&
+        (data.tickers.size() == 0 || (data.tickers[0] is string && data.tickers[0].size() <= 16)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaperPrefsDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'chartStyle',
+          'timeframe',
+          'activeTicker',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'chartStyle',
+          'timeframe',
+          'activeTicker',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid == userId && isValidId(data.ownerUid) &&
+        data.chartStyle is string &&
+        (data.chartStyle == 'candlestick' || data.chartStyle == 'bar' || data.chartStyle == 'line' || data.chartStyle == 'area') &&
+        data.timeframe is string && data.timeframe.size() >= 1 && data.timeframe.size() <= 16 &&
+        data.activeTicker is string && data.activeTicker.size() >= 1 && data.activeTicker.size() <= 16 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserAppearanceDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'theme',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'theme',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid == userId && isValidId(data.ownerUid) &&
+        data.theme is string &&
+        (data.theme == 'dark' || data.theme == 'light' || data.theme == 'system') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. User Profile Collection (Owner-Locked PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'displayName',
+          'photoURL',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // 4a. User-Owned Paper Accounts Subcollection
+      match /accounts/{accountId} {
+        allow get: if isValidId(userId) && isValidId(accountId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(accountId) &&
+          isOwner(userId) &&
+          isValidPaperAccountDoc(incoming(), userId, accountId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userExistsAndOwned(userId);
+
+        allow update: if isValidId(userId) && isValidId(accountId) &&
+          isOwner(userId) &&
+          isValidPaperAccountDoc(incoming(), userId, accountId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().accountId == existing().accountId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'accountType',
+            'initialCapital',
+            'cashBalance',
+            'resetCount',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(accountId) && isOwner(userId);
+      }
+
+      // 4b. User-Owned Paper Watchlists Subcollection
+      match /watchlists/{watchlistId} {
+        allow get: if isValidId(userId) && isValidId(watchlistId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(watchlistId) &&
+          isOwner(userId) &&
+          isValidPaperWatchlistDoc(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userExistsAndOwned(userId);
+
+        allow update: if isValidId(userId) && isValidId(watchlistId) &&
+          isOwner(userId) &&
+          isValidPaperWatchlistDoc(incoming(), userId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().accountId == existing().accountId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'tickers',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(watchlistId) && isOwner(userId);
+      }
+
+      // 4c. User-Owned Paper Chart Preferences Subcollection
+      match /prefs/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(prefId) &&
+          isOwner(userId) &&
+          isValidPaperPrefsDoc(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userExistsAndOwned(userId);
+
+        allow update: if isValidId(userId) && isValidId(prefId) &&
+          isOwner(userId) &&
+          isValidPaperPrefsDoc(incoming(), userId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chartStyle',
+            'timeframe',
+            'activeTicker',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+      }
+
+      // 4d. User-Owned Global Appearance Preference Subcollection
+      match /appearance/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(docId) &&
+          isOwner(userId) &&
+          isValidUserAppearanceDoc(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userExistsAndOwned(userId);
+
+        allow update: if isValidId(userId) && isValidId(docId) &&
+          isOwner(userId) &&
+          isValidUserAppearanceDoc(incoming(), userId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      }
+    }
+  }
+}

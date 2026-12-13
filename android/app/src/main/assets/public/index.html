@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#050505" />
+    <script>
+      (function () {
+        try {
+          var pref = window.localStorage.getItem('northman_theme_pref_v1');
+          if (pref !== 'dark' && pref !== 'light' && pref !== 'system') {
+            var rawSettings = window.localStorage.getItem('northman_settings_v1');
+            if (rawSettings) {
+              var parsed = JSON.parse(rawSettings);
+              if (parsed && (parsed.theme === 'dark' || parsed.theme === 'light' || parsed.theme === 'system')) {
+                pref = parsed.theme;
+              }
+            }
+          }
+          if (pref !== 'dark' && pref !== 'light' && pref !== 'system') {
+            pref = 'dark';
+          }
+          var resolved =
+            pref === 'system'
+              ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : pref;
+          var root = document.documentElement;
+          if (resolved === 'dark') {
+            root.classList.add('dark');
+          } else {
+            root.classList.remove('dark');
+          }
+          root.dataset.theme = resolved;
+          root.style.colorScheme = resolved;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute('content', resolved === 'dark' ? '#050505' : '#F6F8FB');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="NorthMan" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>NorthMan Analytics — Financial Intelligence Terminal</title>
+    <meta name="description" content="Institutional-grade financial research, proprietary market indices, and investment risk intelligence terminal." />
+    <meta property="og:title" content="NorthMan Analytics — Financial Intelligence Terminal" />
+    <meta property="og:description" content="Institutional-grade financial research, proprietary market indices, and investment risk intelligence terminal." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script type="module" crossorigin src="/assets/index-C0HhJZvU.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Dtx-gP1q.css">
+  <link rel="manifest" href="/manifest.webmanifest"></head>
+  <body class="bg-nm-bg-primary text-nm-text-primary antialiased selection:bg-nm-green/20 selection:text-nm-text-primary">
+    <div id="root"></div>
+  </body>
+</html>

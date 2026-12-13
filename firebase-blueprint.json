@@ -1,0 +1,230 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated NorthMan Paper Trading user profile linked to Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the signed-in owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User full name from Google profile.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile picture URL from Google Auth.",
+          "minLength": 0,
+          "maxLength": 512
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active"],
+          "description": "Lifecycle status of the user paper trading profile."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial registration."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of most recent profile update or login."
+        }
+      },
+      "required": ["ownerUid", "email", "displayName", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "PaperAccountDoc": {
+      "title": "PaperAccountDoc",
+      "description": "User-owned simulated US equity paper trading account metadata snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["CASH", "MARGIN"]
+        },
+        "initialCapital": {
+          "type": "number"
+        },
+        "cashBalance": {
+          "type": "number"
+        },
+        "resetCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "accountId",
+        "name",
+        "accountType",
+        "initialCapital",
+        "cashBalance",
+        "resetCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaperWatchlistDoc": {
+      "title": "PaperWatchlistDoc",
+      "description": "User-owned US equity paper trading watchlist.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tickers": {
+          "type": "array",
+          "description": "Bounded ticker symbols list (max 50 tickers)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "accountId", "name", "tickers", "createdAt", "updatedAt"]
+    },
+    "PaperPrefsDoc": {
+      "title": "PaperPrefsDoc",
+      "description": "User-owned trading terminal layout and chart preferences.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chartStyle": {
+          "type": "string",
+          "enum": ["candlestick", "bar", "line", "area"]
+        },
+        "timeframe": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "activeTicker": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "chartStyle", "timeframe", "activeTicker", "createdAt", "updatedAt"]
+    },
+    "UserAppearanceDoc": {
+      "title": "UserAppearanceDoc",
+      "description": "User-owned terminal theme preference (dark, light, or system).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light", "system"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "theme", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated Paper Trading user profile keyed by Firebase Auth UID (strictly private to owner)."
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/PaperAccountDoc" },
+      "description": "User-owned simulated trading account summary mirrored under the verified user."
+    },
+    "/users/{userId}/watchlists/{watchlistId}": {
+      "schema": { "$ref": "#/entities/PaperWatchlistDoc" },
+      "description": "User-owned paper trading watchlist stored under the verified user."
+    },
+    "/users/{userId}/prefs/{prefId}": {
+      "schema": { "$ref": "#/entities/PaperPrefsDoc" },
+      "description": "User-owned chart and terminal preference settings."
+    },
+    "/users/{userId}/appearance/{docId}": {
+      "schema": { "$ref": "#/entities/UserAppearanceDoc" },
+      "description": "User-owned global appearance theme preference (Dark / Light / System)."
+    }
+  }
+}
