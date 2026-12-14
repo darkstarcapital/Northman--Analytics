@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { resolveHttpApiUrl, resolvePaperWebSocketUrl } from './networkUrls';
 import type { ResolvedTheme } from '../utils/theme';
 
 export function isNativeCapacitor(): boolean {
@@ -66,8 +67,64 @@ export function registerNativeBackHandler(onNavigateBack: () => boolean): () => 
 }
 
 export function resolveApiUrl(path: string): string {
-  const base = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
-  if (!base) return path;
-  if (/^https?:\/\//i.test(path)) return path;
-  return `${base.replace(/\/+$/, '')}${path.startsWith('/') ? path : `/${path}`}`;
+  return resolveHttpApiUrl(path, {
+    isNative: isNativeCapacitor(),
+    apiBaseUrl: import.meta.env.VITE_API_BASE_URL as string | undefined,
+  });
+}
+
+export function resolveWebSocketUrl(token: string): string {
+  return resolvePaperWebSocketUrl(token, {
+    isNative: isNativeCapacitor(),
+    apiBaseUrl: import.meta.env.VITE_API_BASE_URL as string | undefined,
+    locationProtocol: typeof window !== 'undefined' ? window.location.protocol : undefined,
+    locationHost: typeof window !== 'undefined' ? window.location.host : undefined,
+    locationHostname: typeof window !== 'undefined' ? window.location.hostname : undefined,
+  });
+}
+
+let capacitorFetchInstalled = false;
+
+export function installCapacitorApiFetchBridge(): void {
+  if (capacitorFetchInstalled || !isNativeCapacitor()) return;
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+
+  const nativeFetch = window.fetch.bind(window);
+  capacitorFetchInstalled = true;
+
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (typeof input === 'string') {
+      if (input.startsWith('/api/') || input === '/api') {
+        return nativeFetch(resolveApiUrl(input), init);
+      }
+      return nativeFetch(input, init);
+    }
+
+    if (typeof URL !== 'undefined' && input instanceof URL) {
+      if (
+        input.origin === window.location.origin &&
+        (input.pathname.startsWith('/api/') || input.pathname === '/api')
+      ) {
+        return nativeFetch(resolveApiUrl(`${input.pathname}${input.search}`), init);
+      }
+      return nativeFetch(input, init);
+    }
+
+    if (typeof Request !== 'undefined' && input instanceof Request) {
+      try {
+        const parsed = new URL(input.url, window.location.origin);
+        if (
+          parsed.origin === window.location.origin &&
+          (parsed.pathname.startsWith('/api/') || parsed.pathname === '/api')
+        ) {
+          const rewritten = new Request(resolveApiUrl(`${parsed.pathname}${parsed.search}`), input);
+          return nativeFetch(rewritten, init);
+        }
+      } catch {
+        // Fall through to nativeFetch
+      }
+    }
+
+    return nativeFetch(input, init);
+  };
 }

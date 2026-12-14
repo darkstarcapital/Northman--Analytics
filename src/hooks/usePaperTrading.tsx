@@ -18,6 +18,7 @@ import type {
   USSecurityType,
 } from '../types/paper';
 import { useAuth } from './useAuth';
+import { resolveWebSocketUrl } from '../utils/capacitorBridge';
 import {
   syncAccountSummaryToFirestore,
   syncWatchlistToFirestore,
@@ -292,8 +293,7 @@ export function PaperTradingProvider({ children }: { children: React.ReactNode }
       if (closed) return;
       const token = await getIdToken();
       if (!token || closed) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${proto}//${window.location.host}/ws/paper?token=${encodeURIComponent(token)}`;
+      const url = resolveWebSocketUrl(token);
       const ws = new WebSocket(url);
       wsRef.current = ws;
 

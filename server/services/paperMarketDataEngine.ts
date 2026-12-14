@@ -9,6 +9,7 @@ import type {
 } from '../../src/types/paper.ts';
 import { getUsMarketSessionInfo, resampleToFourHourBars } from '../../src/utils/technicalIndicators.ts';
 import { verifyFirebaseIdToken } from '../middleware/firebaseAuth.ts';
+import { isAllowedWebSocketOrigin } from '../utils/originPolicy.ts';
 import { fetchYahooBatchQuotes, fetchYahooChart } from './yahooSession.ts';
 import { usSecurityMaster } from './usSecurityMaster.ts';
 
@@ -116,11 +117,28 @@ class PaperMarketDataEngine {
 
     httpServer.on('upgrade', (req, socket, head) => {
       const rawUrl = req.url ?? '';
-      if (!rawUrl.startsWith('/ws/paper')) return;
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl, 'http://localhost');
+      } catch {
+        return;
+      }
+      if (parsed.pathname !== '/ws/paper') return;
+
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+      const hostHeader =
+        (typeof req.headers['x-forwarded-host'] === 'string'
+          ? req.headers['x-forwarded-host']
+          : undefined) || req.headers.host;
+
+      if (!isAllowedWebSocketOrigin(origin, hostHeader)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
 
       void (async () => {
         try {
-          const parsed = new URL(rawUrl, 'http://localhost');
           const token = parsed.searchParams.get('token');
           const verified = token ? await verifyFirebaseIdToken(token) : null;
           if (!verified) {

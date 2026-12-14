@@ -54,12 +54,44 @@ import type { AiDepthMode, AiPageContext, ResearchPortfolioHoldingInput } from '
 import type { DayCountConvention } from './src/types/multiAsset.ts';
 import type { ChartTimeframe, ChartPreferences, OhlcvBar, PaperOrderRequest, USSecurityType } from './src/types/paper.ts';
 import type { HeatmapMarket, HeatmapPeriod } from './src/types/heatmap.ts';
+import { isAllowedOrigin } from './server/utils/originPolicy.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
+
+app.use('/api', (req, res, next) => {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const hostHeader =
+    (typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host']
+      : undefined) || req.headers.host;
+
+  if (origin) {
+    if (isAllowedOrigin(origin, hostHeader)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Northman-Guest-Id'
+      );
+      res.setHeader('Access-Control-Max-Age', '86400');
+    } else if (req.method === 'OPTIONS') {
+      res.status(403).json({ error: 'Origin not allowed' });
+      return;
+    }
+  }
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
 
 app.use(express.json({ limit: '128kb' }));
 
