@@ -4,7 +4,7 @@ import {
   LEARNING_CATEGORIES,
   LEARNING_COVERAGE_MANIFEST,
   LEARNING_PATHS,
-} from '../data/learning';
+} from '../data/learning/index.ts';
 import type {
   DifficultyLevel,
   LearningCategoryId,

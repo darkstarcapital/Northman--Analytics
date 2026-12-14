@@ -1,5 +1,5 @@
-import { NORTHMAN_ORGANIZATION_FACTS } from '../data/aboutNorthManData';
-import { getCompletedConceptBySlug, resolveLearningConceptId } from './learningEngine';
+import { NORTHMAN_ORGANIZATION_FACTS } from '../data/aboutNorthManData.ts';
+import { getCompletedConceptBySlug, resolveLearningConceptId } from './learningEngine.ts';
 
 export interface RouteSeoMetadata {
   title: string;
