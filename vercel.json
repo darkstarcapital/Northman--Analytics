@@ -1,21 +1,28 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [
+  "routes": [
     {
-      "source": "/api/:path*",
-      "destination": "https://northman-analytics-production.up.railway.app/api/:path*"
+      "src": "^/api/(.*)$",
+      "dest": "https://northman-analytics-production.up.railway.app/api/$1"
     },
     {
-      "source": "/robots.txt",
-      "destination": "https://northman-analytics-production.up.railway.app/robots.txt"
+      "src": "^/robots\\.txt$",
+      "dest": "https://northman-analytics-production.up.railway.app/robots.txt"
     },
     {
-      "source": "/sitemap.xml",
-      "destination": "https://northman-analytics-production.up.railway.app/sitemap.xml"
+      "src": "^/sitemap\\.xml$",
+      "dest": "https://northman-analytics-production.up.railway.app/sitemap.xml"
     },
     {
-      "source": "/(.*)",
-      "destination": "/index.html"
+      "src": "^/$",
+      "dest": "https://northman-analytics-production.up.railway.app/"
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "^/((?!assets/|src/assets/|.*\\.(?:js|mjs|css|png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|ttf|eot|json|webmanifest|map|txt|xml|apk)$).*)$",
+      "dest": "https://northman-analytics-production.up.railway.app/$1"
     }
   ]
 }

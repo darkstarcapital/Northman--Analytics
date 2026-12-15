@@ -69,6 +69,7 @@ import {
   PaperAnalyticsPage,
   PaperJournalPage,
 } from './pages/paper/PaperInsightsPages';
+import { NotFoundPage } from './pages/NotFoundPage';
 
 function CapacitorLifecycle() {
   const { resolvedTheme } = useResolvedTheme();
@@ -161,7 +162,7 @@ export default function App() {
                   <Route path="/paper/journal" element={<PaperAuthGate><PaperJournalPage /></PaperAuthGate>} />
                   <Route path="/paper/account" element={<PaperAuthGate><PaperAccountSettingsPage /></PaperAuthGate>} />
 
-                  <Route path="*" element={<Navigate to="/" replace />} />
+                  <Route path="*" element={<NotFoundPage />} />
                 </Routes>
               </TerminalShell>
             </PaperTradingProvider>

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import {
   buildDynamicSitemapXml,
   buildRobotsTxt,
-  injectSeoIntoHtmlTemplate,
+  renderSsrPageHtml,
   resolvePublicOriginForServer,
 } from './server/services/seoSsrService.ts';
 import {
@@ -1551,8 +1551,14 @@ async function startServer() {
         const rawHtml = await fs.readFile(templatePath, 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
         const origin = resolvePublicOriginForServer(req);
-        const html = injectSeoIntoHtmlTemplate(transformed, req.path, origin);
-        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+        const ssr = await renderSsrPageHtml(transformed, req.path, origin);
+        res
+          .status(ssr.httpStatus)
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            ...(ssr.httpStatus === 404 ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
+          })
+          .end(ssr.html);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);
         next(err);
@@ -1564,22 +1570,39 @@ async function startServer() {
     const distDir = path.resolve(__dirname, 'dist');
     const distIndexHtml = await fs.readFile(path.join(distDir, 'index.html'), 'utf-8').catch(() => '');
 
-    app.get('/', (req, res, next) => {
+    app.get('/', async (req, res, next) => {
       if (!distIndexHtml) return next();
       const origin = resolvePublicOriginForServer(req);
-      const html = injectSeoIntoHtmlTemplate(distIndexHtml, '/', origin);
-      res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      const ssr = await renderSsrPageHtml(distIndexHtml, '/', origin);
+      res
+        .status(ssr.httpStatus)
+        .set({ 'Content-Type': 'text/html; charset=utf-8' })
+        .end(ssr.html);
     });
 
     app.use(express.static(distDir));
-    app.get('*', (req, res) => {
+    app.get('*', async (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API endpoint not found' });
+        return;
+      }
+      if (!isHtmlDocumentRequest(req)) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
       if (!distIndexHtml) {
-        res.sendFile(path.join(distDir, 'index.html'));
+        res.status(503).type('text/plain').send('Frontend bundle not built');
         return;
       }
       const origin = resolvePublicOriginForServer(req);
-      const html = injectSeoIntoHtmlTemplate(distIndexHtml, req.path, origin);
-      res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      const ssr = await renderSsrPageHtml(distIndexHtml, req.path, origin);
+      res
+        .status(ssr.httpStatus)
+        .set({
+          'Content-Type': 'text/html; charset=utf-8',
+          ...(ssr.httpStatus === 404 ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
+        })
+        .end(ssr.html);
     });
   }
 

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildNotFoundSeoMetadata,
   buildRouteSeoMetadata,
   getCanonicalSiteOrigin,
+  isKnownAppRouteShape,
   isNoIndexPath,
   normalizeCanonicalPath,
 } from './seo.ts';
@@ -17,6 +19,10 @@ test('getCanonicalSiteOrigin rejects localhost and *.run.app preview origins', (
     getCanonicalSiteOrigin('https://northmananalytics.com/'),
     'https://northmananalytics.com'
   );
+  assert.equal(
+    getCanonicalSiteOrigin('https://www.northmananalytics.in/'),
+    'https://www.northmananalytics.in'
+  );
 });
 
 test('isNoIndexPath marks private workspaces and Paper Trading routes as noindex', () => {
@@ -30,7 +36,20 @@ test('isNoIndexPath marks private workspaces and Paper Trading routes as noindex
   assert.equal(isNoIndexPath('/watchlist'), true);
 });
 
-test('buildRouteSeoMetadata emits Udyam facts on /about Organization JSON-LD and noindex on /paper/terminal', () => {
+test('isKnownAppRouteShape distinguishes real routes from unknown Soft 404 paths', () => {
+  assert.equal(isKnownAppRouteShape('/'), true);
+  assert.equal(isKnownAppRouteShape('/about'), true);
+  assert.equal(isKnownAppRouteShape('/learning/price-to-book-ratio'), true);
+  assert.equal(isKnownAppRouteShape('/index/defense'), true);
+  assert.equal(isKnownAppRouteShape('/paper/terminal'), true);
+
+  assert.equal(isKnownAppRouteShape('/nonexistent-404-check'), false);
+  assert.equal(isKnownAppRouteShape('/index/nonexistent'), false);
+  assert.equal(isKnownAppRouteShape('/paper/does-not-exist'), false);
+  assert.equal(isKnownAppRouteShape('/learning/a/b'), false);
+});
+
+test('buildRouteSeoMetadata and buildNotFoundSeoMetadata emit accurate SEO & noindex tags', () => {
   const aboutSeo = buildRouteSeoMetadata('/about', 'https://northmananalytics.com');
   assert.equal(aboutSeo.robots, 'index, follow');
   assert.equal(aboutSeo.canonicalUrl, 'https://northmananalytics.com/about');
@@ -44,6 +63,11 @@ test('buildRouteSeoMetadata emits Udyam facts on /about Organization JSON-LD and
   const paperSeo = buildRouteSeoMetadata('/paper/terminal', 'https://northmananalytics.com');
   assert.equal(paperSeo.robots, 'noindex, nofollow');
   assert.equal(paperSeo.jsonLd.length, 0);
+
+  const notFound = buildNotFoundSeoMetadata('https://www.northmananalytics.in');
+  assert.equal(notFound.robots, 'noindex, nofollow');
+  assert.equal(notFound.jsonLd.length, 0);
+  assert.match(notFound.title, /404/);
 
   assert.equal(normalizeCanonicalPath('/about/'), '/about');
 });

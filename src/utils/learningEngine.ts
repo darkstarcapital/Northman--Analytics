@@ -155,12 +155,13 @@ export function resolveLearningConceptId(termOrAlias: string): string | null {
   const compactHit = COMPACT_TOKEN_INDEX.get(compact);
   if (compactHit) return compactHit;
 
-  // Substring token resolution against known aliases (longest match first)
+  // Word-boundary phrase resolution against known aliases (longest match first)
+  const paddedNormalized = ` ${normalized} `;
   let bestSlug: string | null = null;
   let bestLength = 0;
   for (const [token, slug] of EXACT_TOKEN_INDEX.entries()) {
     if (token.length < 3) continue;
-    if (normalized.includes(token) && token.length > bestLength) {
+    if (paddedNormalized.includes(` ${token} `) && token.length > bestLength) {
       bestLength = token.length;
       bestSlug = slug;
     }

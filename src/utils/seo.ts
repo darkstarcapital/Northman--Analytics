@@ -23,6 +23,7 @@ export function getCanonicalSiteOrigin(configuredOrigin?: string): string {
     typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SITE_URL,
     typeof process !== 'undefined' ? process.env.VITE_SITE_URL : undefined,
     typeof process !== 'undefined' ? process.env.APP_URL : undefined,
+    typeof window !== 'undefined' ? window.location?.origin : undefined,
   ];
 
   for (const raw of candidates) {
@@ -33,7 +34,13 @@ export function getCanonicalSiteOrigin(configuredOrigin?: string): string {
       const parsed = new URL(trimmed);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') continue;
       if (NON_PRODUCTION_HOST_RE.test(parsed.hostname)) continue;
-      if (parsed.hostname.endsWith('.run.app')) continue;
+      if (
+        parsed.hostname.endsWith('.run.app') ||
+        parsed.hostname.endsWith('.up.railway.app') ||
+        parsed.hostname.endsWith('.vercel.app')
+      ) {
+        continue;
+      }
       return `${parsed.protocol}//${parsed.host}`;
     } catch {
       continue;
@@ -59,6 +66,63 @@ export function normalizeCanonicalPath(pathname: string): string {
     clean = clean.slice(0, -1);
   }
   return clean;
+}
+
+const KNOWN_PAPER_ROUTES = new Set<string>([
+  '/paper',
+  '/paper/terminal',
+  '/paper/markets',
+  '/paper/watchlists',
+  '/paper/orders',
+  '/paper/positions',
+  '/paper/holdings',
+  '/paper/analytics',
+  '/paper/history',
+  '/paper/journal',
+  '/paper/account',
+]);
+
+const KNOWN_DYNAMIC_PREFIXES = [
+  '/learning/',
+  '/stocks/',
+  '/global/stocks/',
+  '/markets/indices/',
+  '/global/indices/',
+  '/markets/industries/',
+  '/asset-intelligence/mutual-funds/',
+  '/asset-intelligence/etfs/',
+  '/asset-intelligence/debt/',
+  '/shark-lens/institutions/',
+];
+
+export function isKnownAppRouteShape(pathname: string): boolean {
+  const clean = normalizeCanonicalPath(pathname);
+  if (clean in STATIC_ROUTE_SEO || KNOWN_PAPER_ROUTES.has(clean)) {
+    return true;
+  }
+  if (clean === '/index/defense' || clean === '/index/bank' || clean === '/index/it') {
+    return true;
+  }
+  return KNOWN_DYNAMIC_PREFIXES.some((prefix) => {
+    if (!clean.startsWith(prefix)) return false;
+    const rest = clean.slice(prefix.length);
+    return rest.length > 0 && !rest.includes('/');
+  });
+}
+
+export function buildNotFoundSeoMetadata(configuredOrigin?: string): RouteSeoMetadata {
+  const origin = getCanonicalSiteOrigin(configuredOrigin);
+  return {
+    title: 'Page Not Found (404) — NorthMan Analytics',
+    description:
+      'The requested page or financial security identifier could not be found on NorthMan Analytics.',
+    canonicalPath: '/404',
+    canonicalUrl: `${origin}/404`,
+    robots: 'noindex, nofollow',
+    ogType: 'website',
+    breadcrumbs: [{ name: 'Home', path: '/' }],
+    jsonLd: [],
+  };
 }
 
 export function buildOrganizationJsonLd(origin: string): Record<string, unknown> {

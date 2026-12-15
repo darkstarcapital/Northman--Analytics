@@ -1,6 +1,10 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { buildRouteSeoMetadata } from '../../utils/seo';
+import {
+  buildNotFoundSeoMetadata,
+  buildRouteSeoMetadata,
+  isKnownAppRouteShape,
+} from '../../utils/seo';
 
 interface SeoHeadProps {
   title?: string;
@@ -27,6 +31,11 @@ function upsertCanonicalLink(href: string): void {
   el.setAttribute('href', href);
 }
 
+function removeCanonicalLink(): void {
+  const el = document.head.querySelector('link[rel="canonical"]');
+  if (el) el.remove();
+}
+
 function upsertJsonLdScript(schemas: Array<Record<string, unknown>>): void {
   const existing = document.getElementById('northman-jsonld');
   if (schemas.length === 0) {
@@ -47,7 +56,10 @@ export function SeoHead({ title, description }: SeoHeadProps = {}) {
   const { pathname } = useLocation();
 
   useEffect(() => {
-    const meta = buildRouteSeoMetadata(pathname, undefined, { title, description });
+    const known = isKnownAppRouteShape(pathname);
+    const meta = known
+      ? buildRouteSeoMetadata(pathname, undefined, { title, description })
+      : buildNotFoundSeoMetadata();
     document.title = meta.title;
     upsertMetaTag('name', 'description', meta.description);
     upsertMetaTag('name', 'robots', meta.robots);
@@ -59,7 +71,11 @@ export function SeoHead({ title, description }: SeoHeadProps = {}) {
     upsertMetaTag('name', 'twitter:card', 'summary_large_image');
     upsertMetaTag('name', 'twitter:title', meta.title);
     upsertMetaTag('name', 'twitter:description', meta.description);
-    upsertCanonicalLink(meta.canonicalUrl);
+    if (known) {
+      upsertCanonicalLink(meta.canonicalUrl);
+    } else {
+      removeCanonicalLink();
+    }
     upsertJsonLdScript(meta.jsonLd);
   }, [pathname, title, description]);
 
