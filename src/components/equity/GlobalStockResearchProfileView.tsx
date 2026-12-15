@@ -34,6 +34,7 @@ import { ShareholdingPanel } from './ShareholdingPanel';
 import { CorporateActionsPanel } from './CorporateActionsAndOpsPanel';
 import { StockInstitutionalActivityPanel } from '../sharklens/StockInstitutionalActivityPanel';
 import { AskNorthManAiButton } from '../ai/AskNorthManAiButton';
+import { normalizeSsrPath, useSsrData } from '../../context/SsrDataContext';
 
 type GlobalProfileTab =
   | 'overview'
@@ -67,19 +68,33 @@ export function GlobalStockResearchProfileView({
   showBackBar?: boolean;
   onSelectPeerSymbol?: (peerSym: string) => void;
 }) {
+  const ssrData = useSsrData();
+  const expectedPath = normalizeSsrPath(`/global/stocks/${encodeURIComponent(symbol)}`);
+  const expectedRawPath = normalizeSsrPath(`/global/stocks/${symbol}`);
+  const matchesSsrRoute =
+    ssrData !== null &&
+    (normalizeSsrPath(ssrData.path).toLowerCase() === expectedPath.toLowerCase() ||
+      normalizeSsrPath(ssrData.path).toLowerCase() === expectedRawPath.toLowerCase());
+  const ssrProfile = matchesSsrRoute ? (ssrData.globalStockProfile ?? null) : null;
+  const ssrNotFound = matchesSsrRoute && Boolean(ssrData?.notFound);
+
   const { workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
   const currencyMode = workspace.settings.currencyDisplay ?? 'both';
 
-  const [profile, setProfile] = useState<GlobalStockResearchProfile | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<GlobalStockResearchProfile | null>(ssrProfile);
+  const [loading, setLoading] = useState(!ssrProfile && !ssrNotFound);
+  const [error, setError] = useState<string | null>(
+    ssrNotFound ? `Global security '${symbol}' could not be loaded.` : null
+  );
   const [activeTab, setActiveTab] = useState<GlobalProfileTab>('overview');
 
   useEffect(() => {
-    if (!symbol) return;
+    if (!symbol || ssrNotFound) return;
     const controller = new AbortController();
-    setLoading(true);
+    if (!ssrProfile || ssrProfile.security.symbol.toUpperCase() !== symbol.toUpperCase()) {
+      setLoading(true);
+    }
     setError(null);
     setActiveTab('overview');
     fetchGlobalStockResearchProfile(symbol, controller.signal)
@@ -91,7 +106,7 @@ export function GlobalStockResearchProfileView({
       })
       .finally(() => setLoading(false));
     return () => controller.abort();
-  }, [symbol]);
+  }, [symbol, ssrNotFound]);
 
   if (loading && !profile) {
     return (

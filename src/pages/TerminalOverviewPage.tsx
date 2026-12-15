@@ -27,6 +27,7 @@ export function TerminalOverviewPage() {
     allConstituents,
     feedStatus,
     lastUpdated,
+    referenceNowMs,
     news,
     newsStatus,
     newsError,
@@ -59,16 +60,17 @@ export function TerminalOverviewPage() {
       .slice(0, 6);
   }, [allConstituents]);
 
-  const todayDisplay = useMemo(
-    () =>
-      new Intl.DateTimeFormat('en-IN', {
-        weekday: 'short',
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      }).format(new Date()),
-    []
-  );
+  const todayDisplay = useMemo(() => {
+    const parsed = Date.parse(lastUpdated);
+    const d = Number.isFinite(parsed) ? new Date(parsed) : new Date(referenceNowMs);
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(d);
+  }, [lastUpdated, referenceNowMs]);
 
   return (
     <>
@@ -361,7 +363,12 @@ export function TerminalOverviewPage() {
             />
           ) : (
             <div className="rounded-lg border border-nm-border-subtle bg-nm-bg-card px-3.5 overflow-hidden">
-              <AutoScrollingNews articles={news} visibleCount={2} compact />
+              <AutoScrollingNews
+                articles={news}
+                visibleCount={2}
+                compact
+                referenceNowMs={referenceNowMs}
+              />
             </div>
           )}
         </section>
@@ -702,7 +709,11 @@ export function TerminalOverviewPage() {
                 />
               ) : (
                 <>
-                  <AutoScrollingNews articles={news} visibleCount={3} />
+                  <AutoScrollingNews
+                    articles={news}
+                    visibleCount={3}
+                    referenceNowMs={referenceNowMs}
+                  />
                   <div className="mt-2 flex items-center justify-between pt-2 text-[11px] text-nm-text-muted">
                     <span>
                       {news.length} verified wire {news.length === 1 ? 'headline' : 'headlines'}

@@ -17,28 +17,43 @@ import {
   formatTimestampIST,
 } from '../utils/formatters';
 import { cn } from '../utils/cn';
+import { normalizeSsrPath, useSsrData } from '../context/SsrDataContext';
 import { ChangeIndicator, FeedStatusLabel } from '../components/ui/StatusText';
 
 const PERIODS: Array<StockChartPeriod | '10Y'> = ['1D', '1W', '1M', '3M', '6M', '1Y', '3Y', '5Y', '10Y', 'ALL'];
 
 export function IndianIndexDetailPage() {
   const { slug } = useParams<{ slug: string }>();
+  const ssrData = useSsrData();
+  const decodedSlug = slug ? decodeURIComponent(slug) : '';
+  const matchesSsrRoute =
+    ssrData !== null &&
+    Boolean(slug) &&
+    (normalizeSsrPath(ssrData.path).toLowerCase() === normalizeSsrPath(`/markets/indices/${encodeURIComponent(decodedSlug)}`).toLowerCase() ||
+      normalizeSsrPath(ssrData.path).toLowerCase() === normalizeSsrPath(`/markets/indices/${decodedSlug}`).toLowerCase());
+  const ssrDetail = matchesSsrRoute ? (ssrData.indianIndexDetail ?? null) : null;
+  const ssrNotFound = matchesSsrRoute && Boolean(ssrData?.notFound);
+
   const { workspace } = useTerminalData();
   const { isDark } = useResolvedTheme();
   const numFmt = workspace.settings.numberFormat;
 
   const [period, setPeriod] = useState<StockChartPeriod | '10Y'>('1Y');
-  const [data, setData] = useState<IndianIndexDetailResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<IndianIndexDetailResponse | null>(ssrDetail);
+  const [loading, setLoading] = useState(!ssrDetail && !ssrNotFound);
+  const [error, setError] = useState<string | null>(
+    ssrNotFound ? `Index '${slug ?? ''}' could not be loaded.` : null
+  );
   const [constituentFilter, setConstituentFilter] = useState('');
 
   const chartWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || ssrNotFound) return;
     const controller = new AbortController();
-    setLoading(true);
+    if (!(ssrDetail && period === '1Y' && ssrDetail.summary.slug.toLowerCase() === decodedSlug.toLowerCase())) {
+      setLoading(true);
+    }
     setError(null);
     fetchIndianIndexDetail(slug, period, controller.signal)
       .then((res) => setData(res))
@@ -49,7 +64,7 @@ export function IndianIndexDetailPage() {
       })
       .finally(() => setLoading(false));
     return () => controller.abort();
-  }, [slug, period]);
+  }, [slug, period, ssrNotFound]);
 
   useEffect(() => {
     const el = chartWrapRef.current;

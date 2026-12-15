@@ -34,6 +34,7 @@ import {
   formatCurrencyAmount,
 } from '../../utils/globalCalculations';
 import { cn } from '../../utils/cn';
+import { useSsrData } from '../../context/SsrDataContext';
 import { DualCurrencyPrice } from '../ui/DualCurrencyPrice';
 import { ChangeIndicator, FeedStatusLabel } from '../ui/StatusText';
 
@@ -48,13 +49,15 @@ const REGION_TABS: { id: GlobalSubTab; label: string }[] = [
 ];
 
 export function GlobalMarketsSection() {
+  const ssrData = useSsrData();
+  const ssrOverview = ssrData?.path === '/markets' ? (ssrData.globalOverview ?? null) : null;
   const { workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
   const currencyMode: CurrencyDisplayPreference = workspace.settings.currencyDisplay ?? 'both';
 
   const [tab, setTab] = useState<GlobalSubTab>('us');
-  const [overview, setOverview] = useState<GlobalMarketsOverviewResponse | null>(null);
-  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [overview, setOverview] = useState<GlobalMarketsOverviewResponse | null>(ssrOverview);
+  const [overviewLoading, setOverviewLoading] = useState(!ssrOverview);
 
   // Server-paginated Directory & Screener state
   const [searchInput, setSearchInput] = useState('');

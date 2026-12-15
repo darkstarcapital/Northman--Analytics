@@ -85,7 +85,7 @@ export const LearningHomePage: React.FC = () => {
             <div className="border border-nm-border bg-nm-bg-secondary px-3 py-2 rounded">
               <div className="text-[10px] font-mono uppercase text-nm-text-muted">Audited Terms</div>
               <div className="text-base sm:text-lg font-mono font-bold text-nm-text-primary tabular-nums mt-0.5">
-                {manifest.discoveredConceptsCount.toLocaleString()}
+                {manifest.discoveredConceptsCount.toLocaleString('en-IN')}
               </div>
             </div>
             <div className="border border-nm-border bg-nm-bg-secondary px-3 py-2 rounded">
@@ -112,7 +112,7 @@ export const LearningHomePage: React.FC = () => {
         <p className="mt-3 pt-3 border-t border-nm-border-subtle text-[11px] text-nm-text-secondary">
           Every published lesson includes a full 9-part editorial guide and a 30–60s animated visual explainer.{' '}
           <span className="text-nm-text-primary font-mono tabular-nums">
-            {manifest.remainingReviewCount.toLocaleString()}
+            {manifest.remainingReviewCount.toLocaleString('en-IN')}
           </span>{' '}
           additional audited terminal concepts remain in our editorial queue and are never shown as unfinished placeholders.
         </p>

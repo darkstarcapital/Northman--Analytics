@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { Mail } from 'lucide-react';
 import { BrandMark } from '../ui/BrandMark';
+import { useTerminalData } from '../../hooks/useTerminalData';
 
 const CONTACT_EMAIL = 'northmananalytics@gmail.com';
 
@@ -52,7 +53,9 @@ const FOOTER_COLUMNS: {
 ];
 
 export function DesktopFooter() {
-  const year = new Date().getFullYear();
+  const { lastUpdated } = useTerminalData();
+  const parsedYear = new Date(lastUpdated).getUTCFullYear();
+  const year = Number.isFinite(parsedYear) ? parsedYear : 2026;
 
   return (
     <footer

@@ -22,6 +22,7 @@ import { CorporateActionsPanel, OperatingAndRiskRayPanel } from './CorporateActi
 import { StockInstitutionalActivityPanel } from '../sharklens/StockInstitutionalActivityPanel';
 import { AskNorthManAiButton } from '../ai/AskNorthManAiButton';
 import { LearnTermButton } from '../learning/LearnTermButton';
+import { normalizeSsrPath, useSsrData } from '../../context/SsrDataContext';
 import { cn } from '../../utils/cn';
 
 type ProfileTab =
@@ -52,18 +53,33 @@ export function StockResearchProfileView({
   symbolOrIsin: string;
   showBackBar?: boolean;
 }) {
+  const ssrData = useSsrData();
+  const expectedPath = normalizeSsrPath(`/stocks/${encodeURIComponent(symbolOrIsin)}`);
+  const expectedRawPath = normalizeSsrPath(`/stocks/${symbolOrIsin}`);
+  const matchesSsrRoute =
+    ssrData !== null &&
+    (normalizeSsrPath(ssrData.path).toLowerCase() === expectedPath.toLowerCase() ||
+      normalizeSsrPath(ssrData.path).toLowerCase() === expectedRawPath.toLowerCase());
+  const ssrProfile = matchesSsrRoute ? (ssrData.stockProfile ?? null) : null;
+  const ssrNotFound = matchesSsrRoute && Boolean(ssrData?.notFound);
+
   const { workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
 
-  const [profile, setProfile] = useState<StockResearchProfile | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<StockResearchProfile | null>(ssrProfile);
+  const [loading, setLoading] = useState(!ssrProfile && !ssrNotFound);
+  const [error, setError] = useState<string | null>(
+    ssrNotFound ? `Security '${symbolOrIsin}' could not be loaded from NSE/BSE equity master.` : null
+  );
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
 
   useEffect(() => {
     if (!symbolOrIsin) return;
+    if (ssrNotFound) return;
     const controller = new AbortController();
-    setLoading(true);
+    if (!ssrProfile || ssrProfile.security.primarySymbol.toUpperCase() !== symbolOrIsin.toUpperCase()) {
+      setLoading(true);
+    }
     setError(null);
     setActiveTab('overview');
     fetchStockResearchProfile(symbolOrIsin, controller.signal)
@@ -78,7 +94,7 @@ export function StockResearchProfileView({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [symbolOrIsin]);
+  }, [symbolOrIsin, ssrNotFound]);
 
   const fmtNum = (val: number | null, d = 2) => {
     if (val === null || !Number.isFinite(val)) return '—';

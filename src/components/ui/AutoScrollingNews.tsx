@@ -4,11 +4,15 @@ import { formatRelativeTime } from '../../utils/formatters';
 import { getRollingNewsWindow } from '../../utils/marketMath';
 import { cn } from '../../utils/cn';
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 interface AutoScrollingNewsProps {
   articles: NewsArticle[];
   visibleCount?: number;
   intervalMs?: number;
   compact?: boolean;
+  referenceNowMs?: number;
 }
 
 export function AutoScrollingNews({
@@ -16,6 +20,7 @@ export function AutoScrollingNews({
   visibleCount = 3,
   intervalMs = 4500,
   compact = false,
+  referenceNowMs,
 }: AutoScrollingNewsProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [translateY, setTranslateY] = useState(0);
@@ -69,7 +74,7 @@ export function AutoScrollingNews({
     }
   }, [visibleCount, windowArticles.length]);
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     measureViewportHeight();
   }, [measureViewportHeight, windowArticles]);
 
@@ -192,7 +197,7 @@ export function AutoScrollingNews({
                 <span>{item.source}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">
-                  {formatRelativeTime(item.timestampMs)}
+                  {formatRelativeTime(item.timestampMs, referenceNowMs)}
                 </span>
                 {cleanTags.length > 0 && (
                   <>

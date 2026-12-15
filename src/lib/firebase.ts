@@ -87,7 +87,9 @@ async function testConnection() {
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  void testConnection();
+}
 
 function clampStr(val: string | null | undefined, maxLen: number): string {
   if (!val) return '';

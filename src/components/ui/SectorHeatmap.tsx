@@ -28,6 +28,7 @@ import {
   type LayoutBox,
 } from '../../utils/treemap';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
+import { useSsrData } from '../../context/SsrDataContext';
 import { cn } from '../../utils/cn';
 
 interface SectorHeatmapProps {
@@ -174,6 +175,8 @@ export function SectorHeatmap({
   numberFormat = 'indian',
   compact = false,
 }: SectorHeatmapProps) {
+  const ssrData = useSsrData();
+  const ssrInitialHeatmap = ssrData?.path === '/' ? (ssrData.heatmapIndia1D ?? null) : null;
   const { isDark, chartPalette } = useResolvedTheme();
   const [mode, setMode] = useState<HeatmapMode>('stock');
   const [market, setMarket] = useState<HeatmapMarket>('india');
@@ -183,8 +186,8 @@ export function SectorHeatmap({
   const [searchQuery, setSearchQuery] = useState('');
   const [reloadSeq, setReloadSeq] = useState(0);
 
-  const [data, setData] = useState<HeatmapApiResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<HeatmapApiResponse | null>(ssrInitialHeatmap);
+  const [loading, setLoading] = useState(!ssrInitialHeatmap);
   const [error, setError] = useState<string | null>(null);
   const [hovered, setHovered] = useState<HoveredTarget | null>(null);
 

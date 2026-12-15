@@ -61,46 +61,52 @@ function safeLoad<T>(key: string, fallback: T): T {
 }
 
 export function useLocalWorkspace() {
-  const [watchlists, setWatchlists] = useState<WatchlistGroup[]>(() =>
-    safeLoad<WatchlistGroup[]>(WATCHLIST_KEY, DEFAULT_WATCHLISTS)
-  );
-  const [holdings, setHoldings] = useState<PortfolioHoldingInput[]>(() =>
-    safeLoad<PortfolioHoldingInput[]>(PORTFOLIO_KEY, [])
-  );
-  const [settings, setSettings] = useState<TerminalSettings>(() => {
-    const loaded = safeLoad<TerminalSettings>(SETTINGS_KEY, DEFAULT_SETTINGS);
-    const storedTheme = readStoredThemePreference();
-    return {
-      ...loaded,
-      theme: isValidThemePreference(loaded.theme) ? loaded.theme : storedTheme,
-    };
-  });
+  const [watchlists, setWatchlists] = useState<WatchlistGroup[]>(DEFAULT_WATCHLISTS);
+  const [holdings, setHoldings] = useState<PortfolioHoldingInput[]>([]);
+  const [settings, setSettings] = useState<TerminalSettings>(DEFAULT_SETTINGS);
+  const [storageHydrated, setStorageHydrated] = useState(false);
 
   useEffect(() => {
+    setWatchlists(safeLoad<WatchlistGroup[]>(WATCHLIST_KEY, DEFAULT_WATCHLISTS));
+    setHoldings(safeLoad<PortfolioHoldingInput[]>(PORTFOLIO_KEY, []));
+    const loaded = safeLoad<TerminalSettings>(SETTINGS_KEY, DEFAULT_SETTINGS);
+    const storedTheme = readStoredThemePreference();
+    setSettings({
+      ...loaded,
+      theme: isValidThemePreference(loaded.theme) ? loaded.theme : storedTheme,
+    });
+    setStorageHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
     try {
       window.localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlists));
     } catch {
       // Ignore storage quota issues
     }
-  }, [watchlists]);
+  }, [watchlists, storageHydrated]);
 
   useEffect(() => {
+    if (!storageHydrated) return;
     try {
       window.localStorage.setItem(PORTFOLIO_KEY, JSON.stringify(holdings));
     } catch {
       // Ignore storage quota issues
     }
-  }, [holdings]);
+  }, [holdings, storageHydrated]);
 
   useEffect(() => {
+    if (!storageHydrated) return;
     try {
       window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     } catch {
       // Ignore storage quota issues
     }
-  }, [settings]);
+  }, [settings, storageHydrated]);
 
   useEffect(() => {
+    if (!storageHydrated) return;
     const themePref = isValidThemePreference(settings.theme) ? settings.theme : 'dark';
     persistThemePreferenceLocally(themePref);
     applyThemeToDocument(themePref);

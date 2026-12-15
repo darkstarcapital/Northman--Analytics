@@ -24,7 +24,13 @@ export function MultiAssetSharkLensPanel({ panel }: { panel: PanelData }) {
           </p>
         </div>
         <span className="font-mono text-[11px] text-nm-text-muted shrink-0">
-          Retrieved {new Date(panel.retrievedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+          Retrieved{' '}
+          {new Date(panel.retrievedAt).toLocaleTimeString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          })}
         </span>
       </div>
 

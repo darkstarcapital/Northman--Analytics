@@ -156,7 +156,10 @@ export function NorthManAiPage() {
     freshThread?: boolean;
   };
 
-  const [guestSessionId] = useState<string>(() => getOrCreateGuestSessionId());
+  const [guestSessionId, setGuestSessionId] = useState<string>('');
+  useEffect(() => {
+    setGuestSessionId(getOrCreateGuestSessionId());
+  }, []);
   const [conversations, setConversations] = useState<AiConversationSummary[]>([]);
   const [historyFilter, setHistoryFilter] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);

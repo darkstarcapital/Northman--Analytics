@@ -11,7 +11,7 @@ import { SkeletonBlock, UnavailableStatePanel } from '../components/ui/StateView
 
 export function NewsArticleDetailPage() {
   const { slug = '' } = useParams<{ slug: string }>();
-  const { news, newsStatus, newsError, refreshNews } = useTerminalData();
+  const { news, newsStatus, newsError, referenceNowMs, refreshNews } = useTerminalData();
 
   const article = useMemo(() => findNewsArticleBySlug(news, slug), [news, slug]);
 
@@ -109,7 +109,7 @@ export function NewsArticleDetailPage() {
             <span className="inline-flex items-center gap-1 text-nm-text-muted">
               <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
               <time dateTime={article.publishedAt}>
-                {formatTimestampIST(article.publishedAt)} ({formatRelativeTime(article.timestampMs)})
+                {formatTimestampIST(article.publishedAt)} ({formatRelativeTime(article.timestampMs, referenceNowMs)})
               </time>
             </span>
           </div>
@@ -181,7 +181,7 @@ export function NewsArticleDetailPage() {
                 className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-4 hover:border-nm-border transition-colors space-y-1.5"
               >
                 <div className="text-[11px] font-mono text-nm-blue">
-                  {item.source} · {formatRelativeTime(item.timestampMs)}
+                  {item.source} · {formatRelativeTime(item.timestampMs, referenceNowMs)}
                 </div>
                 <div className="text-sm font-medium text-nm-text-primary line-clamp-2">
                   {item.title}

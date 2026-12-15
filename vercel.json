@@ -21,7 +21,15 @@
       "handle": "filesystem"
     },
     {
-      "src": "^/((?!assets/|src/assets/|.*\\.(?:js|mjs|css|png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|ttf|eot|json|webmanifest|map|txt|xml|apk)$).*)$",
+      "src": "^/assets/(.*)$",
+      "dest": "https://northman-analytics-production.up.railway.app/assets/$1"
+    },
+    {
+      "src": "^/src/assets/(.*)$",
+      "dest": "https://northman-analytics-production.up.railway.app/src/assets/$1"
+    },
+    {
+      "src": "^/((?!.*\\.(?:js|mjs|css|png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|ttf|eot|json|webmanifest|map|txt|xml|apk)$).*)$",
       "dest": "https://northman-analytics-production.up.railway.app/$1"
     }
   ]

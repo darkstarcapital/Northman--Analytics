@@ -12,26 +12,41 @@ import {
   formatSignedPercent,
 } from '../utils/formatters';
 import { FinancialAreaChart } from '../components/ui/FinancialAreaChart';
+import { normalizeSsrPath, useSsrData } from '../context/SsrDataContext';
 import { cn } from '../utils/cn';
 
 export function IndustryDetailPage() {
   const { slug } = useParams<{ slug: string }>();
+  const ssrData = useSsrData();
+  const decodedSlug = slug ? decodeURIComponent(slug) : '';
+  const matchesSsrRoute =
+    ssrData !== null &&
+    Boolean(slug) &&
+    (normalizeSsrPath(ssrData.path).toLowerCase() === normalizeSsrPath(`/markets/industries/${encodeURIComponent(decodedSlug)}`).toLowerCase() ||
+      normalizeSsrPath(ssrData.path).toLowerCase() === normalizeSsrPath(`/markets/industries/${decodedSlug}`).toLowerCase());
+  const ssrDetail = matchesSsrRoute ? (ssrData.industryDetail ?? null) : null;
+  const ssrNotFound = matchesSsrRoute && Boolean(ssrData?.notFound);
+
   const { workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
 
-  const [detail, setDetail] = useState<IndustryDetailResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<IndustryDetailResponse | null>(ssrDetail);
+  const [loading, setLoading] = useState(!ssrDetail && !ssrNotFound);
+  const [error, setError] = useState<string | null>(
+    ssrNotFound ? 'Unable to load industry research view.' : null
+  );
 
   useEffect(() => {
-    if (!slug) return;
-    setLoading(true);
+    if (!slug || ssrNotFound) return;
+    if (!ssrDetail || ssrDetail.industry.slug.toLowerCase() !== decodedSlug.toLowerCase()) {
+      setLoading(true);
+    }
     setError(null);
     fetchIndustryDetail(slug)
       .then(setDetail)
       .catch(() => setError('Unable to load industry research view.'))
       .finally(() => setLoading(false));
-  }, [slug]);
+  }, [slug, ssrNotFound]);
 
   const fmtNum = (v: number) =>
     numFmt === 'indian' ? formatIndianNumber(v, 0) : formatInternationalNumber(v, 0);

@@ -16,6 +16,9 @@ import { useLocalWorkspace } from './useLocalWorkspace';
 import { useAuth } from './useAuth';
 import { getUserAppearanceTheme, syncUserAppearanceTheme } from '../lib/firebase';
 import { useRef } from 'react';
+import { useSsrData } from '../context/SsrDataContext';
+
+const DETERMINISTIC_SEED_TIMESTAMP = NORTHMAN_INDICES_SEED.defense.lastUpdated;
 
 interface TerminalContextValue {
   indices: Record<IndexId, NorthManIndexData>;
@@ -24,6 +27,7 @@ interface TerminalContextValue {
   feedStatus: DataFeedStatus;
   marketOpenIndia: boolean;
   lastUpdated: string;
+  referenceNowMs: number;
   indicesLoading: boolean;
   indicesError: string | null;
   news: NewsArticle[];
@@ -40,22 +44,41 @@ interface TerminalContextValue {
 const TerminalContext = createContext<TerminalContextValue | null>(null);
 
 export function TerminalProvider({ children }: { children: React.ReactNode }) {
+  const ssrData = useSsrData();
+  const ssrTerminal = ssrData?.terminal;
   const workspace = useLocalWorkspace();
   const { user, authReady } = useAuth();
   const cloudHydratedUidRef = useRef<string | null>(null);
   const skipNextCloudWriteRef = useRef(false);
-  const [indices, setIndices] = useState<Record<IndexId, NorthManIndexData>>(NORTHMAN_INDICES_SEED);
-  const [tickers, setTickers] = useState<MarketTickerItem[]>(REFERENCE_MARKET_TICKERS);
-  const [feedStatus, setFeedStatus] = useState<DataFeedStatus>('snapshot');
-  const [marketOpenIndia, setMarketOpenIndia] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<string>(new Date().toISOString());
-  const [indicesLoading, setIndicesLoading] = useState(true);
+  const [indices, setIndices] = useState<Record<IndexId, NorthManIndexData>>(
+    () => ssrTerminal?.indices ?? NORTHMAN_INDICES_SEED
+  );
+  const [tickers, setTickers] = useState<MarketTickerItem[]>(
+    () => ssrTerminal?.tickers ?? REFERENCE_MARKET_TICKERS
+  );
+  const [feedStatus, setFeedStatus] = useState<DataFeedStatus>(
+    () => ssrTerminal?.feedStatus ?? 'snapshot'
+  );
+  const [marketOpenIndia, setMarketOpenIndia] = useState(
+    () => ssrTerminal?.marketOpenIndia ?? false
+  );
+  const initialLastUpdated = ssrTerminal?.lastUpdated ?? DETERMINISTIC_SEED_TIMESTAMP;
+  const [lastUpdated, setLastUpdated] = useState<string>(initialLastUpdated);
+  const [referenceNowMs, setReferenceNowMs] = useState<number>(() => {
+    const parsed = Date.parse(ssrData?.generatedAt ?? initialLastUpdated);
+    return Number.isFinite(parsed) ? parsed : Date.parse(DETERMINISTIC_SEED_TIMESTAMP);
+  });
+  const [indicesLoading, setIndicesLoading] = useState(!ssrTerminal);
   const [indicesError, setIndicesError] = useState<string | null>(null);
 
-  const [news, setNews] = useState<NewsArticle[]>([]);
-  const [newsStatus, setNewsStatus] = useState<'loading' | 'ok' | 'unavailable'>('loading');
+  const [news, setNews] = useState<NewsArticle[]>(() => ssrTerminal?.news ?? []);
+  const [newsStatus, setNewsStatus] = useState<'loading' | 'ok' | 'unavailable'>(
+    () => ssrTerminal?.newsStatus ?? 'loading'
+  );
   const [newsError, setNewsError] = useState<string | null>(null);
-  const [newsFetchedAt, setNewsFetchedAt] = useState<string | null>(null);
+  const [newsFetchedAt, setNewsFetchedAt] = useState<string | null>(
+    () => ssrTerminal?.newsFetchedAt ?? null
+  );
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
@@ -105,14 +128,19 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshNews = useCallback(async () => {
-    setNewsStatus('loading');
+  const refreshNews = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent ?? false;
+    if (!silent) {
+      setNewsStatus('loading');
+    }
     setNewsError(null);
     try {
       const res = await fetch('/api/news');
       if (!res.ok) {
-        setNewsStatus('unavailable');
-        setNewsError(`News service returned HTTP ${res.status}.`);
+        if (!silent) {
+          setNewsStatus('unavailable');
+          setNewsError(`News service returned HTTP ${res.status}.`);
+        }
         return;
       }
       const data = (await res.json()) as {
@@ -122,24 +150,28 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         error?: string;
       };
       setNewsFetchedAt(data.fetchedAt ?? new Date().toISOString());
+      setReferenceNowMs(Date.now());
       if (data.status === 'ok' && data.articles.length > 0) {
         setNews(data.articles);
         setNewsStatus('ok');
-      } else {
+      } else if (!silent) {
         setNews([]);
         setNewsStatus('unavailable');
         setNewsError(data.error ?? 'Financial news feeds are currently unavailable.');
       }
     } catch {
-      setNews([]);
-      setNewsStatus('unavailable');
-      setNewsError('Failed to connect to financial news feed proxy.');
+      if (!silent) {
+        setNews([]);
+        setNewsStatus('unavailable');
+        setNewsError('Failed to connect to financial news feed proxy.');
+      }
     }
   }, []);
 
   useEffect(() => {
-    void refreshMarketData();
-    void refreshNews();
+    setReferenceNowMs(Date.now());
+    void refreshMarketData({ silent: Boolean(ssrTerminal) });
+    void refreshNews({ silent: Boolean(ssrTerminal && ssrTerminal.news.length > 0) });
 
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -233,6 +265,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         feedStatus,
         marketOpenIndia,
         lastUpdated,
+        referenceNowMs,
         indicesLoading,
         indicesError,
         news,

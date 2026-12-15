@@ -27,7 +27,7 @@ const NEWS_CATEGORIES: NewsCategory[] = [
 
 export function MarketNewsPage() {
   const [searchParams] = useSearchParams();
-  const { news, newsStatus, newsError, newsFetchedAt, refreshNews } = useTerminalData();
+  const { news, newsStatus, newsError, newsFetchedAt, referenceNowMs, refreshNews } = useTerminalData();
   const [category, setCategory] = useState<NewsCategory>('All');
   const [query, setQuery] = useState(searchParams.get('q') ?? '');
   const [sortBy, setSortBy] = useState<'latest' | 'source'>('latest');
@@ -195,7 +195,7 @@ export function MarketNewsPage() {
                     <span>{featured.source}</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono">
-                      {formatRelativeTime(featured.timestampMs)}
+                      {formatRelativeTime(featured.timestampMs, referenceNowMs)}
                     </span>
                   </div>
                   <h2 className="text-lg md:text-xl font-semibold leading-snug text-nm-text-primary group-hover:text-nm-green transition-colors text-balance">
@@ -259,7 +259,7 @@ export function MarketNewsPage() {
                       <span aria-hidden="true">·</span>
                       <span>{article.source}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono">{formatRelativeTime(article.timestampMs)}</span>
+                      <span className="font-mono">{formatRelativeTime(article.timestampMs, referenceNowMs)}</span>
                     </div>
                     <h3 className="mt-2 text-sm font-semibold leading-snug text-nm-text-primary group-hover:text-nm-green transition-colors line-clamp-3">
                       {article.title}

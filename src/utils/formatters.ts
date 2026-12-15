@@ -97,6 +97,7 @@ export function formatRelativeTime(isoOrMs: string | number, nowMs = Date.now())
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 7) return `${diffDay}d ago`;
   return new Date(ts).toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',
     year: 'numeric',

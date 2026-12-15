@@ -15,6 +15,7 @@ import {
   formatTimestampIST,
 } from '../utils/formatters';
 import { cn } from '../utils/cn';
+import { normalizeSsrPath, useSsrData } from '../context/SsrDataContext';
 import { ChangeIndicator, FeedStatusLabel } from '../components/ui/StatusText';
 
 const PERIODS: Array<StockChartPeriod | '10Y'> = [
@@ -33,21 +34,33 @@ const PERIODS: Array<StockChartPeriod | '10Y'> = [
 export function GlobalIndexDetailPage() {
   const { slug } = useParams<{ slug: string }>();
   const target = slug ? decodeURIComponent(slug) : 'sp500';
+  const ssrData = useSsrData();
+  const matchesSsrRoute =
+    ssrData !== null &&
+    (normalizeSsrPath(ssrData.path).toLowerCase() === normalizeSsrPath(`/global/indices/${encodeURIComponent(target)}`).toLowerCase() ||
+      normalizeSsrPath(ssrData.path).toLowerCase() === normalizeSsrPath(`/global/indices/${target}`).toLowerCase());
+  const ssrDetail = matchesSsrRoute ? (ssrData.globalIndexDetail ?? null) : null;
+  const ssrNotFound = matchesSsrRoute && Boolean(ssrData?.notFound);
+
   const { workspace } = useTerminalData();
   const { isDark } = useResolvedTheme();
   const numFmt = workspace.settings.numberFormat;
 
   const [period, setPeriod] = useState<StockChartPeriod | '10Y'>('1Y');
-  const [data, setData] = useState<GlobalIndexDetailResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<GlobalIndexDetailResponse | null>(ssrDetail);
+  const [loading, setLoading] = useState(!ssrDetail && !ssrNotFound);
+  const [error, setError] = useState<string | null>(
+    ssrNotFound ? `Global benchmark '${target}' could not be loaded.` : null
+  );
 
   const chartWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!target) return;
+    if (!target || ssrNotFound) return;
     const controller = new AbortController();
-    setLoading(true);
+    if (!(ssrDetail && period === '1Y' && ssrDetail.summary.id.toLowerCase() === target.toLowerCase())) {
+      setLoading(true);
+    }
     setError(null);
     fetchGlobalIndexDetail(target, period, controller.signal)
       .then((res) => setData(res))
@@ -58,7 +71,7 @@ export function GlobalIndexDetailPage() {
       })
       .finally(() => setLoading(false));
     return () => controller.abort();
-  }, [target, period]);
+  }, [target, period, ssrNotFound]);
 
   useEffect(() => {
     const el = chartWrapRef.current;

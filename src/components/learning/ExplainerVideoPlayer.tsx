@@ -89,10 +89,15 @@ export const ExplainerVideoPlayer: React.FC<ExplainerVideoPlayerProps> = ({
   const [playbackRate, setPlaybackRate] = useState<(typeof SPEED_OPTIONS)[number]>(1);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
 
-  const speechAvailable =
-    typeof window !== 'undefined' &&
-    'speechSynthesis' in window &&
-    typeof window.SpeechSynthesisUtterance !== 'undefined';
+  const [speechAvailable, setSpeechAvailable] = useState(false);
+
+  useEffect(() => {
+    setSpeechAvailable(
+      typeof window !== 'undefined' &&
+        'speechSynthesis' in window &&
+        typeof window.SpeechSynthesisUtterance !== 'undefined'
+    );
+  }, []);
 
   const lastTickRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);

@@ -111,23 +111,23 @@ const PaperTradingContext = createContext<PaperTradingContextValue | null>(null)
 
 export function PaperTradingProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady, getIdToken } = useAuth();
-  const [accountId, setAccountId] = useState<string | null>(() => {
-    try {
-      return window.localStorage.getItem(ACCOUNT_STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  });
+  const [accountId, setAccountId] = useState<string | null>(null);
   const [activeTicker, setActiveTickerState] = useState<string>('AAPL');
-  const [recentTickers, setRecentTickers] = useState<string[]>(() => {
+  const [recentTickers, setRecentTickers] = useState<string[]>(['AAPL', 'MSFT', 'NVDA', 'SPY']);
+
+  useEffect(() => {
     try {
+      const savedAccount = window.localStorage.getItem(ACCOUNT_STORAGE_KEY);
+      if (savedAccount) setAccountId(savedAccount);
       const raw = window.localStorage.getItem(RECENT_TICKERS_KEY);
       const parsed = raw ? (JSON.parse(raw) as unknown) : null;
-      return Array.isArray(parsed) && parsed.length > 0 ? parsed.map(String) : ['AAPL', 'MSFT', 'NVDA', 'SPY'];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        setRecentTickers(parsed.map(String));
+      }
     } catch {
-      return ['AAPL', 'MSFT', 'NVDA', 'SPY'];
+      // Ignore storage access errors
     }
-  });
+  }, []);
 
   const [workspace, setWorkspace] = useState<PaperWorkspaceSnapshot | null>(null);
   const [loading, setLoading] = useState<boolean>(false);

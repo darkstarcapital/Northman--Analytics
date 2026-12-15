@@ -10,6 +10,7 @@ import {
   formatSignedPercent,
 } from '../utils/formatters';
 import { computeMarketBreadth, computeTopMovers } from '../utils/marketMath';
+import { useSsrData } from '../context/SsrDataContext';
 import { cn } from '../utils/cn';
 import { MarketOverviewTab } from '../components/equity/MarketOverviewTab';
 import { AllStocksDirectoryTab } from '../components/equity/AllStocksDirectoryTab';
@@ -28,18 +29,24 @@ export function MarketsPage() {
       ? rawTab
       : 'overview';
 
+  const ssrData = useSsrData();
+  const ssrIndiaOverview =
+    ssrData?.path === '/markets' ? (ssrData.indianMarketOverview ?? null) : null;
+
   const { allConstituents, workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
 
-  const [indiaOverview, setIndiaOverview] = useState<IndianMarketOverviewData | null>(null);
-  const [indiaLoading, setIndiaLoading] = useState(true);
+  const [indiaOverview, setIndiaOverview] = useState<IndianMarketOverviewData | null>(ssrIndiaOverview);
+  const [indiaLoading, setIndiaLoading] = useState(!ssrIndiaOverview);
   const [indiaError, setIndiaError] = useState<string | null>(null);
   const [stocksPreset, setStocksPreset] = useState<Partial<StockUniverseQuery> | undefined>(undefined);
 
   useEffect(() => {
     if (region !== 'india') return;
     let active = true;
-    setIndiaLoading(true);
+    if (!ssrIndiaOverview) {
+      setIndiaLoading(true);
+    }
     setIndiaError(null);
     fetchIndianMarketOverview()
       .then((res) => {
