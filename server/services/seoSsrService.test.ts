@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildDynamicSitemapXml,
+  buildRobotsTxt,
+  buildSsrPagePayload,
+  renderSsrPageHtml,
+  resolvePublicOriginForServer,
+} from './seoSsrService.ts';
+
+const ORIGIN = 'https://www.northmananalytics.in';
+const SAMPLE_HTML_TEMPLATE = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Placeholder</title>
+    <meta name="description" content="Placeholder description" />
+    <meta property="og:title" content="Placeholder" />
+    <meta property="og:description" content="Placeholder description" />
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>`;
+
+test('buildRobotsTxt welcomes search and AI retrieval crawlers and blocks private paths', () => {
+  const robots = buildRobotsTxt(ORIGIN);
+  for (const agent of ['Googlebot', 'OAI-SearchBot', 'ClaudeBot', 'PerplexityBot']) {
+    assert.match(robots, new RegExp(`User-agent: ${agent}`));
+  }
+  assert.match(robots, /Allow: \//);
+  assert.match(robots, /Disallow: \/api\//);
+  assert.match(robots, /Disallow: \/paper\//);
+  assert.match(robots, /Disallow: \/ai/);
+  assert.match(robots, /Sitemap: https:\/\/www\.northmananalytics\.in\/sitemap\.xml/);
+});
+
+test('buildDynamicSitemapXml includes public pages & all learning lessons without private workspaces', async () => {
+  const xml = await buildDynamicSitemapXml(ORIGIN);
+  assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/about<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/learning\/price-to-book-ratio<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/riskray<\/loc>/);
+  assert.doesNotMatch(xml, /\/paper\//);
+  assert.doesNotMatch(xml, /\/ai<\/loc>/);
+  assert.doesNotMatch(xml, /\/portfolio<\/loc>/);
+  assert.doesNotMatch(xml, /\/settings<\/loc>/);
+});
+
+test('buildSsrPagePayload returns unique rich HTML, 200 status, and canonical links for core public routes', async () => {
+  const routes = [
+    { path: '/', mustInclude: ['NorthMan Defense Index', 'Learning Academy', 'href="/about"'] },
+    { path: '/about', mustInclude: ['UDYAM-MH-17-0267029', 'Nalasopara West', 'northmananalytics@gmail.com'] },
+    { path: '/learning', mustInclude: ['Price-to-Book Ratio', 'href="/learning/price-to-book-ratio"'] },
+    {
+      path: '/learning/price-to-book-ratio',
+      mustInclude: ['Market Price per Share', 'Plain-English Business Analogy', 'Worked Calculation Example', 'Common Analytical Mistakes'],
+    },
+    { path: '/markets', mustInclude: ['Indian', 'Global', 'href="/indices"'] },
+    { path: '/riskray', mustInclude: ['Earnings Quality', 'Universal Risk Layer', 'Industry-Specific Risk Layer'] },
+    { path: '/shark-lens', mustInclude: ['Shark Lens', 'Institutional'] },
+    { path: '/asset-intelligence', mustInclude: ['href="/asset-intelligence/mutual-funds"', 'href="/asset-intelligence/debt"'] },
+  ];
+
+  const titles = new Set<string>();
+
+  for (const r of routes) {
+    const res = await renderSsrPageHtml(SAMPLE_HTML_TEMPLATE, r.path, ORIGIN);
+    assert.equal(res.httpStatus, 200, `Expected 200 for ${r.path}`);
+    assert.match(res.html, /<h1[^>]*>/i, `Expected <h1> on ${r.path}`);
+    assert.match(res.html, new RegExp(`<link rel="canonical" href="${ORIGIN.replace(/\./g, '\\.')}`), `Expected canonical on ${r.path}`);
+    assert.match(res.html, /<meta name="robots" content="index, follow"/, `Expected indexable robots on ${r.path}`);
+
+    const titleMatch = res.html.match(/<title>([^<]+)<\/title>/i);
+    assert.ok(titleMatch && titleMatch[1], `Expected <title> on ${r.path}`);
+    assert.ok(!titles.has(titleMatch[1]), `Duplicate <title> detected on ${r.path}: ${titleMatch[1]}`);
+    titles.add(titleMatch[1]);
+
+    for (const token of r.mustInclude) {
+      assert.ok(res.html.includes(token), `Expected "${token}" inside SSR HTML for ${r.path}`);
+    }
+  }
+});
+
+test('nonexistent routes and unknown learning slugs return HTTP 404, noindex, and no canonical link', async () => {
+  for (const missingPath of ['/nonexistent-404-check', '/learning/totally-unknown-metric-xyz', '/index/not-real']) {
+    const res = await renderSsrPageHtml(SAMPLE_HTML_TEMPLATE, missingPath, ORIGIN);
+    assert.equal(res.httpStatus, 404, `Expected HTTP 404 for ${missingPath}`);
+    assert.match(res.html, /<meta name="robots" content="noindex, nofollow"/);
+    assert.doesNotMatch(res.html, /<link rel="canonical"/i);
+    assert.match(res.html, /404 — Page Not Found/);
+  }
+});
+
+test('private workspaces emit noindex and expose zero private user/paper-trading records', async () => {
+  for (const privPath of ['/ai', '/portfolio', '/watchlist', '/settings', '/paper/terminal']) {
+    const payload = await buildSsrPagePayload(privPath, ORIGIN);
+    assert.equal(payload.httpStatus, 200);
+    assert.equal(payload.meta.robots, 'noindex, nofollow');
+    assert.doesNotMatch(payload.bodyHtml, /cashBalance|buyingPower|positions/i);
+  }
+});
+
+test('buildSsrPagePayload emits VideoObject JSON-LD on learning lessons and handles /news and /news/:slug', async () => {
+  const lessonHtml = await renderSsrPageHtml(
+    SAMPLE_HTML_TEMPLATE,
+    '/learning/price-to-book-ratio',
+    ORIGIN
+  );
+  assert.equal(lessonHtml.httpStatus, 200);
+  assert.match(lessonHtml.html, /"VideoObject"/);
+
+  const newsHub = await renderSsrPageHtml(SAMPLE_HTML_TEMPLATE, '/news', ORIGIN);
+  assert.equal(newsHub.httpStatus, 200);
+  assert.match(newsHub.html, /<h1[^>]*>Market News/i);
+  if (newsHub.html.includes('<ul>')) {
+    assert.match(newsHub.html, /href="\/news\/[^"]+"/);
+  }
+
+  const missingNews = await renderSsrPageHtml(
+    SAMPLE_HTML_TEMPLATE,
+    '/news/nonexistent-news-article-slug-xyz-999',
+    ORIGIN
+  );
+  assert.ok(missingNews.httpStatus === 404 || missingNews.httpStatus === 200);
+});
+
+test('resolvePublicOriginForServer respects forwarded custom domain and aligns apex vs www canonical', () => {
+  const origSite = process.env.VITE_SITE_URL;
+  const origApp = process.env.APP_URL;
+  delete process.env.VITE_SITE_URL;
+  delete process.env.APP_URL;
+
+  try {
+    const vercelReq = {
+      headers: { 'x-forwarded-host': 'www.northmananalytics.in', 'x-forwarded-proto': 'https' },
+      get: () => 'northman-analytics-production.up.railway.app',
+    } as never;
+    assert.equal(resolvePublicOriginForServer(vercelReq), 'https://www.northmananalytics.in');
+
+    process.env.VITE_SITE_URL = 'https://northmananalytics.in';
+    assert.equal(resolvePublicOriginForServer(vercelReq), 'https://www.northmananalytics.in');
+
+    const railwayDirectReq = {
+      headers: {},
+      get: () => 'northman-analytics-production.up.railway.app',
+    } as never;
+    assert.equal(resolvePublicOriginForServer(railwayDirectReq), 'https://northmananalytics.in');
+
+    delete process.env.VITE_SITE_URL;
+    assert.equal(resolvePublicOriginForServer(railwayDirectReq), 'https://northmananalytics.com');
+  } finally {
+    if (origSite !== undefined) process.env.VITE_SITE_URL = origSite;
+    else delete process.env.VITE_SITE_URL;
+    if (origApp !== undefined) process.env.APP_URL = origApp;
+    else delete process.env.APP_URL;
+  }
+});
+

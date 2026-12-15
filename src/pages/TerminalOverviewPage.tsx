@@ -1,0 +1,848 @@
+import React, { useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, ArrowUpRight, Calendar, Layers, Newspaper, ShieldAlert } from 'lucide-react';
+import { useTerminalData } from '../hooks/useTerminalData';
+import {
+  formatCrores,
+  formatIndianNumber,
+  formatINR,
+  formatInternationalNumber,
+  formatSignedNumber,
+  formatSignedPercent,
+  formatTimestampIST,
+} from '../utils/formatters';
+import { computeMarketBreadth, computeTopMovers } from '../utils/marketMath';
+import { resolveBenchmarkIndexRoute } from '../utils/indexMapping';
+import { ChangeIndicator, FeedStatusLabel } from '../components/ui/StatusText';
+import { Sparkline } from '../components/ui/Sparkline';
+import { EmptyStatePanel, SkeletonBlock, UnavailableStatePanel } from '../components/ui/StateViews';
+import { SectorHeatmap } from '../components/ui/SectorHeatmap';
+import { AutoScrollingNews } from '../components/ui/AutoScrollingNews';
+import { OverviewAiEntryCard } from '../components/ai/OverviewAiEntryCard';
+
+export function TerminalOverviewPage() {
+  const {
+    indices,
+    tickers,
+    allConstituents,
+    feedStatus,
+    lastUpdated,
+    referenceNowMs,
+    news,
+    newsStatus,
+    newsError,
+    refreshNews,
+    workspace,
+  } = useTerminalData();
+
+  const numFmt = workspace.settings.numberFormat;
+  const formatNum = (v: number) =>
+    numFmt === 'indian' ? formatIndianNumber(v, 2) : formatInternationalNumber(v, 2);
+
+  const indexList = useMemo(
+    () => [indices.defense, indices.bank, indices.it],
+    [indices]
+  );
+
+  const breadth = useMemo(
+    () => computeMarketBreadth(allConstituents),
+    [allConstituents]
+  );
+
+  const { gainers, losers } = useMemo(
+    () => computeTopMovers(allConstituents, 4),
+    [allConstituents]
+  );
+
+  const activeMovers = useMemo(() => {
+    return [...allConstituents]
+      .sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent))
+      .slice(0, 6);
+  }, [allConstituents]);
+
+  const todayDisplay = useMemo(() => {
+    const parsed = Date.parse(lastUpdated);
+    const d = Number.isFinite(parsed) ? new Date(parsed) : new Date(referenceNowMs);
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(d);
+  }, [lastUpdated, referenceNowMs]);
+
+  return (
+    <>
+      {/* ================= MOBILE TERMINAL OVERVIEW (< md) ================= */}
+      <div className="md:hidden space-y-4">
+        {/* A. Compact Market Overview Header */}
+        <section className="flex items-end justify-between gap-2.5 border-b border-nm-border-subtle pb-3">
+          <div className="min-w-0">
+            <h1 className="text-[17px] font-semibold tracking-tight text-nm-text-primary">
+              Terminal Overview
+            </h1>
+            <p className="mt-0.5 text-[11.5px] text-nm-text-secondary truncate">
+              Clarity. Intelligence. Execution.
+            </p>
+          </div>
+          <div className="text-right shrink-0">
+            <div className="text-[10.5px] text-nm-text-muted whitespace-nowrap">{todayDisplay}</div>
+            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-nm-text-secondary whitespace-nowrap">
+              {formatTimestampIST(lastUpdated)}
+            </div>
+          </div>
+        </section>
+
+        {/* B. Horizontally Scrollable Market Ticker */}
+        <section aria-label="Benchmark market tickers">
+          <div className="-mx-3 px-3 flex gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory">
+            {tickers.map((t) => {
+              const isPos = t.changePercent >= 0;
+              return (
+                <Link
+                  key={t.id}
+                  to={resolveBenchmarkIndexRoute(t.id, t.symbol, t.region)}
+                  className="shrink-0 snap-start min-w-[126px] min-h-[44px] rounded-lg border border-nm-border-subtle bg-nm-bg-card px-2.5 py-2 active:bg-nm-bg-elevated hover:border-nm-green/40 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] text-nm-text-muted">
+                    <span className="font-semibold text-nm-text-secondary truncate">{t.symbol}</span>
+                    <span>{t.region}</span>
+                  </div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-nm-text-primary">
+                    {formatNum(t.value)}
+                  </div>
+                  <div
+                    className={`mt-0.5 font-mono text-[11px] tabular-nums ${
+                      isPos ? 'text-nm-green' : 'text-nm-red'
+                    }`}
+                  >
+                    {formatSignedPercent(t.changePercent)}
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* NorthMan AI Entry Point */}
+        <OverviewAiEntryCard compact />
+
+        {/* C. NorthMan Indices Horizontal Swipeable Carousel */}
+        <section aria-labelledby="mobile-indices-heading" className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h2
+              id="mobile-indices-heading"
+              className="text-xs font-semibold uppercase tracking-[0.08em] text-nm-text-secondary"
+            >
+              NorthMan Indices
+            </h2>
+            <Link
+              to="/indices"
+              className="inline-flex min-h-[40px] items-center gap-1 text-xs font-medium text-nm-blue whitespace-nowrap"
+            >
+              <span>Compare all</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="-mx-3 px-3 flex gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory">
+            {indexList.map((idx) => {
+              const isDefense = idx.id === 'defense';
+              const sparkTone = isDefense ? 'green' : 'blue';
+              const sparkPoints = idx.historyByTimeframe['1Y'].map((p) => p.value);
+              return (
+                <Link
+                  key={idx.id}
+                  to={`/index/${idx.id}`}
+                  className="group shrink-0 snap-start w-[78vw] max-w-[296px] rounded-lg border border-nm-border-subtle bg-nm-bg-card p-3.5 flex flex-col justify-between gap-2.5 active:bg-nm-bg-elevated hover:border-nm-green/40 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                >
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-nm-text-muted">
+                      <span>{idx.constituentCount} Constituents</span>
+                      <span className="font-mono tabular-nums text-nm-green">
+                        1Y {formatSignedPercent(idx.indexReturn1Y, 1)}
+                      </span>
+                    </div>
+                    <h3 className="mt-1 text-[14px] font-semibold text-nm-text-primary group-hover:text-nm-green transition-colors">
+                      {idx.name}
+                    </h3>
+                    <div className="mt-2 flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-xl font-semibold tabular-nums text-nm-text-primary">
+                        {formatNum(idx.value)}
+                      </span>
+                      <ChangeIndicator percent={idx.changePercent} size="sm" />
+                    </div>
+                  </div>
+
+                  <Sparkline values={sparkPoints} tone={sparkTone} height={42} />
+
+                  <div className="flex items-center justify-between border-t border-nm-border-subtle pt-2">
+                    <span className="text-[10.5px] font-mono tabular-nums text-nm-text-muted truncate">
+                      P/E {idx.indexPE.toFixed(1)}x · {formatCrores(idx.totalMarketCapCr, numFmt)}
+                    </span>
+                    <span className="inline-flex min-h-[36px] -my-1.5 items-center gap-1 pl-2 text-[11.5px] font-semibold text-nm-green whitespace-nowrap shrink-0">
+                      <span>View Index</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Sector Performance Heatmap (Mobile) */}
+        <SectorHeatmap indices={indexList} numberFormat={numFmt} compact />
+
+        {/* D. Market Intelligence & Breadth */}
+        <section className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-nm-text-primary">
+                Market Intelligence &amp; Breadth
+              </h2>
+              <p className="text-[11px] text-nm-text-muted">
+                {allConstituents.length} tracked NorthMan constituents
+              </p>
+            </div>
+            <Link
+              to="/analytics"
+              className="inline-flex min-h-[40px] items-center text-xs font-medium text-nm-blue whitespace-nowrap"
+            >
+              Analytics
+            </Link>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11.5px] font-mono tabular-nums">
+              <span className="text-nm-green">{breadth.advances} Advancing</span>
+              <span className="text-nm-text-muted">{breadth.advanceRatio.toFixed(0)}%</span>
+              <span className="text-nm-red">{breadth.declines} Declining</span>
+            </div>
+            <div className="flex h-2 w-full overflow-hidden rounded-sm bg-nm-bg-elevated">
+              <div
+                className="bg-nm-green"
+                style={{ width: `${breadth.advanceRatio}%` }}
+              />
+              <div
+                className="bg-nm-red"
+                style={{ width: `${100 - breadth.advanceRatio}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2 border-t border-nm-border-subtle pt-2.5">
+            {indexList.map((idx) => (
+              <Link
+                key={idx.id}
+                to={`/index/${idx.id}`}
+                className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-2 min-[360px]:p-2.5 active:bg-nm-bg-elevated"
+              >
+                <div className="text-[10.5px] font-medium text-nm-text-secondary truncate">
+                  {idx.shortName.replace(' Index', '')}
+                </div>
+                <div
+                  className={`mt-1 font-mono text-[11.5px] font-semibold tabular-nums ${
+                    idx.changePercent >= 0 ? 'text-nm-green' : 'text-nm-red'
+                  }`}
+                >
+                  {formatSignedPercent(idx.changePercent)}
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] text-nm-blue">
+                  {formatSignedPercent(idx.benchmarkAlpha1Y, 1)} α
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+
+        {/* E. Top Gainers and Top Losers (Compact Mobile Financial Rows) */}
+        <section className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-3.5">
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-nm-green">
+                Top Gainers
+              </h2>
+              <span className="text-[11px] text-nm-text-muted">1D Session</span>
+            </div>
+            <div className="divide-y divide-nm-border-subtle">
+              {gainers.slice(0, 3).map((g) => (
+                <Link
+                  key={`${g.indexId}-${g.symbol}`}
+                  to={`/research?symbol=${encodeURIComponent(g.symbol)}`}
+                  className="flex min-h-[52px] items-center justify-between gap-3 py-2 active:bg-nm-bg-elevated/70"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-[13px] font-semibold text-nm-text-primary">
+                      {g.symbol}
+                    </div>
+                    <div className="truncate text-xs text-nm-text-muted">{g.name}</div>
+                  </div>
+                  <div className="text-right font-mono tabular-nums shrink-0">
+                    <div className="text-[13px] text-nm-text-primary">
+                      {formatINR(g.price, 2, numFmt)}
+                    </div>
+                    <div className="text-xs font-medium text-nm-green">
+                      {formatSignedPercent(g.changePercent)}
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          <div className="border-t border-nm-border-subtle pt-3.5">
+            <div className="flex items-center justify-between mb-1.5">
+              <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-nm-red">
+                Top Losers
+              </h2>
+              <span className="text-[11px] text-nm-text-muted">1D Session</span>
+            </div>
+            <div className="divide-y divide-nm-border-subtle">
+              {losers.slice(0, 3).map((l) => (
+                <Link
+                  key={`${l.indexId}-${l.symbol}`}
+                  to={`/research?symbol=${encodeURIComponent(l.symbol)}`}
+                  className="flex min-h-[52px] items-center justify-between gap-3 py-2 active:bg-nm-bg-elevated/70"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-[13px] font-semibold text-nm-text-primary">
+                      {l.symbol}
+                    </div>
+                    <div className="truncate text-xs text-nm-text-muted">{l.name}</div>
+                  </div>
+                  <div className="text-right font-mono tabular-nums shrink-0">
+                    <div className="text-[13px] text-nm-text-primary">
+                      {formatINR(l.price, 2, numFmt)}
+                    </div>
+                    <div className="text-xs font-medium text-nm-red">
+                      {formatSignedPercent(l.changePercent)}
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* F. Latest Market News */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-nm-text-secondary">
+              Latest Market News
+            </h2>
+            <Link
+              to="/news"
+              className="inline-flex min-h-[44px] items-center gap-1 text-xs font-medium text-nm-blue whitespace-nowrap"
+            >
+              <span>All News</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          {newsStatus === 'loading' ? (
+            <div className="space-y-2.5">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-2">
+                  <SkeletonBlock className="h-3 w-28" />
+                  <SkeletonBlock className="h-4 w-full" />
+                </div>
+              ))}
+            </div>
+          ) : newsStatus === 'unavailable' ? (
+            <UnavailableStatePanel
+              title="Live News Feed Unavailable"
+              message={newsError ?? 'RSS news feeds could not be fetched.'}
+              onRetry={() => void refreshNews()}
+            />
+          ) : news.length === 0 ? (
+            <EmptyStatePanel
+              title="No Market Headlines Available"
+              description="Live market news articles will appear here once published."
+            />
+          ) : (
+            <div className="rounded-lg border border-nm-border-subtle bg-nm-bg-card px-3.5 overflow-hidden">
+              <AutoScrollingNews
+                articles={news}
+                visibleCount={2}
+                compact
+                referenceNowMs={referenceNowMs}
+              />
+            </div>
+          )}
+        </section>
+
+        {/* G. RiskRay & Governance Summary */}
+        <section className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-nm-amber" aria-hidden="true" />
+              <h2 className="text-sm font-semibold text-nm-text-primary">RiskRay &amp; Governance</h2>
+            </div>
+            <span className="font-mono text-[11px] text-nm-amber">In Development</span>
+          </div>
+          <div className="space-y-1.5 text-xs text-nm-text-secondary">
+            <div className="flex items-center justify-between">
+              <span>Defense &amp; Bank Rebalance</span>
+              <span className="font-mono text-nm-text-muted">Mar / Sep</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>IT Index Capping</span>
+              <span className="font-mono text-nm-text-muted">Quarterly (62% Top 3)</span>
+            </div>
+          </div>
+          <Link
+            to="/riskray"
+            className="inline-flex min-h-[44px] items-center gap-1 text-xs font-medium text-nm-green"
+          >
+            <span>Inspect RiskRay Architecture</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </section>
+      </div>
+
+      {/* ================= DESKTOP TERMINAL OVERVIEW (>= md, preserved) ================= */}
+      <div className="hidden md:block space-y-6">
+        {/* A. Market Overview Header */}
+        <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-5 md:flex-row md:items-end md:justify-between">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-nm-text-primary text-balance">
+              Terminal Overview
+            </h1>
+            <p className="mt-1 text-sm text-nm-text-secondary">
+              Your financial markets, research and intelligence — in one place.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-nm-text-muted">
+            <span className="whitespace-nowrap">{todayDisplay}</span>
+            <span aria-hidden="true">·</span>
+            <FeedStatusLabel status={feedStatus} />
+            <span className="hidden sm:inline" aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums whitespace-nowrap">
+              Updated {formatTimestampIST(lastUpdated)}
+            </span>
+          </div>
+        </section>
+
+        {/* B. Market Ticker Strip */}
+        <section aria-label="Benchmark market tickers">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8">
+            {tickers.map((t) => {
+              const isPos = t.changePercent >= 0;
+              return (
+                <Link
+                  key={t.id}
+                  to={resolveBenchmarkIndexRoute(t.id, t.symbol, t.region)}
+                  className="group block rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2.5 transition-colors hover:border-nm-green/45 hover:bg-nm-bg-hover/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[11px] text-nm-text-muted">
+                    <span className="font-medium text-nm-text-secondary group-hover:text-nm-text-primary transition-colors truncate">
+                      {t.symbol}
+                    </span>
+                    <span className="flex items-center gap-1 shrink-0">
+                      <span>{t.region}</span>
+                      <ArrowUpRight className="h-3 w-3 opacity-0 group-hover:opacity-100 text-nm-green transition-opacity" aria-hidden="true" />
+                    </span>
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-nm-text-primary">
+                    {formatNum(t.value)}
+                  </div>
+                  <div
+                    className={`mt-0.5 font-mono text-[11px] tabular-nums ${
+                      isPos ? 'text-nm-green' : 'text-nm-red'
+                    }`}
+                  >
+                    {formatSignedPercent(t.changePercent)}
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* NorthMan AI Entry Point */}
+        <OverviewAiEntryCard />
+
+        {/* C. NORTHMAN INDICES */}
+        <section aria-labelledby="northman-indices-heading" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2
+                id="northman-indices-heading"
+                className="text-xs font-semibold uppercase tracking-[0.08em] text-nm-text-secondary"
+              >
+                NorthMan Indices
+              </h2>
+            </div>
+            <Link
+              to="/indices"
+              className="inline-flex items-center gap-1 text-xs font-medium text-nm-text-secondary hover:text-nm-green transition-colors whitespace-nowrap"
+            >
+              <span>Compare all indices</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {indexList.map((idx) => {
+              const isDefense = idx.id === 'defense';
+              const sparkTone = isDefense ? 'green' : 'blue';
+              const sparkPoints = idx.historyByTimeframe['1Y'].map((p) => p.value);
+              return (
+                <Link
+                  key={idx.id}
+                  to={`/index/${idx.id}`}
+                  className="group flex flex-col justify-between rounded-md border border-nm-border-subtle bg-nm-bg-card p-5 transition-colors hover:border-nm-border hover:bg-nm-bg-hover/70"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-nm-text-muted">
+                          Proprietary Benchmark · {idx.constituentCount} Constituents
+                        </div>
+                        <h3 className="mt-1 text-base font-semibold text-nm-text-primary group-hover:text-nm-green transition-colors">
+                          {idx.name}
+                        </h3>
+                      </div>
+                      <ArrowUpRight
+                        className="h-4 w-4 shrink-0 text-nm-text-muted group-hover:text-nm-text-primary transition-colors"
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    <div className="mt-4 flex items-baseline justify-between gap-3">
+                      <span className="font-mono text-2xl font-semibold tabular-nums text-nm-text-primary">
+                        {formatNum(idx.value)}
+                      </span>
+                      <ChangeIndicator
+                        percent={idx.changePercent}
+                        absText={formatSignedNumber(idx.changeAbs, 2, numFmt)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-4">
+                    <Sparkline values={sparkPoints} tone={sparkTone} height={44} />
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between border-t border-nm-border-subtle pt-3 text-xs text-nm-text-muted">
+                    <span>Mkt Cap {formatCrores(idx.totalMarketCapCr, numFmt)}</span>
+                    <span className="font-mono tabular-nums text-nm-text-secondary">
+                      P/E {idx.indexPE.toFixed(1)}x · 1Y{' '}
+                      <span className="text-nm-green">
+                        {formatSignedPercent(idx.indexReturn1Y, 1)}
+                      </span>
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Sector Performance Heatmap (Desktop) */}
+        <SectorHeatmap indices={indexList} numberFormat={numFmt} />
+
+        {/* D. Market Intelligence (2-Column Analytical Layout) */}
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
+          {/* Left Column: Breadth, Sector Performance, Gainers/Losers */}
+          <div className="lg:col-span-7 flex flex-col gap-4 rounded-md border border-nm-border-subtle bg-nm-bg-card p-5">
+            <div className="flex items-center justify-between border-b border-nm-border-subtle pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-nm-text-primary">
+                  Market Intelligence &amp; Breadth
+                </h2>
+                <p className="text-xs text-nm-text-muted">
+                  Aggregated across {allConstituents.length} tracked NorthMan index constituents
+                </p>
+              </div>
+              <Link
+                to="/analytics"
+                className="text-xs font-medium text-nm-blue hover:underline whitespace-nowrap"
+              >
+                Open Analytics
+              </Link>
+            </div>
+
+            {/* Market Breadth Bar */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-nm-text-secondary">Constituent Advance / Decline Ratio</span>
+                <span className="font-mono tabular-nums text-nm-text-primary">
+                  <span className="text-nm-green">{breadth.advances} Advancing</span>
+                  <span className="text-nm-text-muted mx-1.5">·</span>
+                  <span className="text-nm-red">{breadth.declines} Declining</span>
+                </span>
+              </div>
+              <div className="flex h-2 w-full overflow-hidden rounded-sm bg-nm-bg-elevated">
+                <div
+                  className="bg-nm-green transition-all"
+                  style={{ width: `${breadth.advanceRatio}%` }}
+                />
+                <div
+                  className="bg-nm-red transition-all"
+                  style={{ width: `${100 - breadth.advanceRatio}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Sector / Index Performance Comparison */}
+            <div className="space-y-2 border-t border-nm-border-subtle pt-3.5">
+              <div className="text-xs font-medium text-nm-text-secondary">
+                NorthMan Sector Index Comparison (1D vs 1Y Alpha)
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {indexList.map((idx) => (
+                  <Link
+                    key={idx.id}
+                    to={`/index/${idx.id}`}
+                    className="group block rounded border border-nm-border-subtle bg-nm-bg-secondary px-3 py-2.5 transition-colors hover:border-nm-green/45 hover:bg-nm-bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-medium text-nm-text-primary group-hover:text-nm-green transition-colors truncate">
+                        {idx.shortName}
+                      </span>
+                      <ArrowUpRight className="h-3 w-3 text-nm-text-muted group-hover:text-nm-green shrink-0" aria-hidden="true" />
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-nm-text-muted">1D</span>
+                      <span className={idx.changePercent >= 0 ? 'text-nm-green' : 'text-nm-red'}>
+                        {formatSignedPercent(idx.changePercent)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between text-xs font-mono tabular-nums">
+                      <span className="text-nm-text-muted">1Y vs Nifty</span>
+                      <span className="text-nm-blue">
+                        {formatSignedPercent(idx.benchmarkAlpha1Y, 1)}
+                      </span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+
+            {/* Top Gainers & Top Losers */}
+            <div className="grid grid-cols-1 gap-4 border-t border-nm-border-subtle pt-3.5 sm:grid-cols-2">
+              <div>
+                <div className="mb-2 text-xs font-medium text-nm-green">Top Gainers</div>
+                <div className="divide-y divide-nm-border-subtle">
+                  {gainers.map((g) => (
+                    <Link
+                      key={`${g.indexId}-${g.symbol}`}
+                      to={`/research?symbol=${encodeURIComponent(g.symbol)}`}
+                      className="flex items-center justify-between py-2 text-xs hover:bg-nm-bg-hover/60 px-1.5 rounded transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-nm-text-primary">{g.symbol}</div>
+                        <div className="truncate text-[11px] text-nm-text-muted">{g.name}</div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0 ml-2">
+                        <div className="text-nm-text-primary">{formatINR(g.price, 2, numFmt)}</div>
+                        <div className="text-nm-green">{formatSignedPercent(g.changePercent)}</div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-2 text-xs font-medium text-nm-red">Top Losers</div>
+                <div className="divide-y divide-nm-border-subtle">
+                  {losers.map((l) => (
+                    <Link
+                      key={`${l.indexId}-${l.symbol}`}
+                      to={`/research?symbol=${encodeURIComponent(l.symbol)}`}
+                      className="flex items-center justify-between py-2 text-xs hover:bg-nm-bg-hover/60 px-1.5 rounded transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-nm-text-primary">{l.symbol}</div>
+                        <div className="truncate text-[11px] text-nm-text-muted">{l.name}</div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0 ml-2">
+                        <div className="text-nm-text-primary">{formatINR(l.price, 2, numFmt)}</div>
+                        <div className="text-nm-red">{formatSignedPercent(l.changePercent)}</div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Latest Market News */}
+          <div className="lg:col-span-5 flex flex-col rounded-md border border-nm-border-subtle bg-nm-bg-card p-5">
+            <div className="flex items-center justify-between border-b border-nm-border-subtle pb-3">
+              <div className="flex items-center gap-2">
+                <Newspaper className="h-4 w-4 text-nm-blue" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-nm-text-primary">Latest Market News</h2>
+              </div>
+              <Link
+                to="/news"
+                className="inline-flex items-center gap-1 text-xs font-medium text-nm-text-secondary hover:text-nm-text-primary"
+              >
+                <span>View Newsroom</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            <div className="mt-2 flex-1 flex flex-col justify-between">
+              {newsStatus === 'loading' ? (
+                <div className="space-y-3 pt-1">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="space-y-1.5 border-b border-nm-border-subtle pb-3.5">
+                      <SkeletonBlock className="h-3 w-28" />
+                      <SkeletonBlock className="h-4 w-full" />
+                    </div>
+                  ))}
+                </div>
+              ) : newsStatus === 'unavailable' ? (
+                <UnavailableStatePanel
+                  title="Live News Feed Unavailable"
+                  message={newsError ?? 'RSS news feeds could not be fetched.'}
+                  onRetry={() => void refreshNews()}
+                />
+              ) : news.length === 0 ? (
+                <EmptyStatePanel
+                  title="No Market Headlines Available"
+                  description="Live market news articles will appear here once published."
+                />
+              ) : (
+                <>
+                  <AutoScrollingNews
+                    articles={news}
+                    visibleCount={3}
+                    referenceNowMs={referenceNowMs}
+                  />
+                  <div className="mt-2 flex items-center justify-between pt-2 text-[11px] text-nm-text-muted">
+                    <span>
+                      {news.length} verified wire {news.length === 1 ? 'headline' : 'headlines'}
+                    </span>
+                    <Link
+                      to="/news"
+                      className="font-medium text-nm-text-secondary hover:text-nm-green transition-colors"
+                    >
+                      Open full feed
+                    </Link>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* E. Market Pulse & Governance/Research Strip */}
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="lg:col-span-8 rounded-md border border-nm-border-subtle bg-nm-bg-card p-5">
+            <div className="flex items-center justify-between border-b border-nm-border-subtle pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-nm-text-primary">Market Pulse</h2>
+                <p className="text-xs text-nm-text-muted">
+                  Highest absolute daily movers across NorthMan benchmarks
+                </p>
+              </div>
+              <Link
+                to="/watchlist"
+                className="text-xs font-medium text-nm-text-secondary hover:text-nm-text-primary whitespace-nowrap"
+              >
+                Manage Watchlist
+              </Link>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+              {activeMovers.map((stock) => {
+                const isPos = stock.changePercent >= 0;
+                const miniSeries = [
+                  stock.price * (1 - stock.changePercent / 150),
+                  stock.price * (1 - stock.changePercent / 220),
+                  stock.price * (1 - stock.changePercent / 300),
+                  stock.price,
+                ];
+                return (
+                  <Link
+                    key={`${stock.indexId}-${stock.symbol}`}
+                    to={`/research?symbol=${encodeURIComponent(stock.symbol)}`}
+                    className="flex items-center justify-between gap-3 rounded border border-nm-border-subtle bg-nm-bg-secondary p-3 hover:border-nm-border transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-nm-text-primary">{stock.symbol}</div>
+                      <div className="truncate text-[11px] text-nm-text-muted">{stock.name}</div>
+                      <div className="mt-1.5 font-mono text-xs tabular-nums text-nm-text-primary">
+                        {formatINR(stock.price, 2, numFmt)}
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0 w-20">
+                      <span
+                        className={`font-mono text-xs font-medium tabular-nums ${
+                          isPos ? 'text-nm-green' : 'text-nm-red'
+                        }`}
+                      >
+                        {formatSignedPercent(stock.changePercent)}
+                      </span>
+                      <Sparkline
+                        values={miniSeries}
+                        tone={isPos ? 'green' : 'red'}
+                        height={22}
+                        width={72}
+                      />
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: RiskRay & Index Governance Schedule (verified facts only, no fake calendar) */}
+          <div className="lg:col-span-4 flex flex-col justify-between gap-4 rounded-md border border-nm-border-subtle bg-nm-bg-card p-5">
+            <div>
+              <div className="flex items-center justify-between border-b border-nm-border-subtle pb-3">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-nm-amber" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-nm-text-primary">
+                    RiskRay Intelligence
+                  </h2>
+                </div>
+                <span className="font-mono text-[11px] text-nm-amber">In Development</span>
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-nm-text-secondary">
+                NorthMan’s multi-layer company risk framework spans universal governance,
+                conditional FX/concentration, and sector-specific operating exposures.
+                Scoring engine integration is underway.
+              </p>
+              <Link
+                to="/riskray"
+                className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-nm-green hover:underline"
+              >
+                <span>Inspect RiskRay Architecture</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            <div className="border-t border-nm-border-subtle pt-3.5 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-nm-text-primary">
+                <Calendar className="h-3.5 w-3.5 text-nm-blue" aria-hidden="true" />
+                <span>Index Governance Cadence</span>
+              </div>
+              <div className="space-y-1.5 text-xs text-nm-text-secondary">
+                <div className="flex items-center justify-between">
+                  <span>Defense &amp; Bank Rebalance</span>
+                  <span className="font-mono text-nm-text-muted">Semi-Annual (Mar / Sep)</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>IT Index Capping Review</span>
+                  <span className="font-mono text-nm-text-muted">Quarterly (62% Top 3)</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Index Series Coverage</span>
+                  <span className="inline-flex items-center gap-1 font-mono text-nm-text-primary">
+                    <Layers className="h-3 w-3 text-nm-green" /> 67 Constituents
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}

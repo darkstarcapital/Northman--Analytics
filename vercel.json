@@ -1,0 +1,36 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "routes": [
+    {
+      "src": "^/api/(.*)$",
+      "dest": "https://northman-analytics-production.up.railway.app/api/$1"
+    },
+    {
+      "src": "^/robots\\.txt$",
+      "dest": "https://northman-analytics-production.up.railway.app/robots.txt"
+    },
+    {
+      "src": "^/sitemap\\.xml$",
+      "dest": "https://northman-analytics-production.up.railway.app/sitemap.xml"
+    },
+    {
+      "src": "^/$",
+      "dest": "https://northman-analytics-production.up.railway.app/"
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "^/assets/(.*)$",
+      "dest": "https://northman-analytics-production.up.railway.app/assets/$1"
+    },
+    {
+      "src": "^/src/assets/(.*)$",
+      "dest": "https://northman-analytics-production.up.railway.app/src/assets/$1"
+    },
+    {
+      "src": "^/((?!.*\\.(?:js|mjs|css|png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|ttf|eot|json|webmanifest|map|txt|xml|apk)$).*)$",
+      "dest": "https://northman-analytics-production.up.railway.app/$1"
+    }
+  ]
+}

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#050505" />
+
+    <title>NorthMan Analytics — Institutional Financial Intelligence & RiskRay Terminal</title>
+    <meta
+      name="description"
+      content="NorthMan Analytics is an Indian financial intelligence platform offering proprietary NorthMan Indices, live market news, NorthMan AI research, a learning academy, paper trading simulator, and RiskRay — a multi-factor investment risk engine. MSME Udyam Registration: UDYAM-MH-17-0267029."
+    />
+    <meta
+      name="keywords"
+      content="NorthMan Analytics, NorthMan Indices, RiskRay, financial intelligence India, investment risk engine, NorthMan AI, stock market analytics, defense index, bank index, IT index, paper trading India"
+    />
+    <meta name="author" content="NorthMan Analytics" />
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
+    <link rel="canonical" href="https://northmananalytics.in/" />
+
+    <!-- Open Graph -->
+    <meta property="og:site_name" content="NorthMan Analytics" />
+    <meta property="og:title" content="NorthMan Analytics — Institutional Financial Intelligence & RiskRay Terminal" />
+    <meta property="og:description" content="Proprietary NorthMan Indices, live market news, NorthMan AI, and RiskRay investment risk intelligence for Indian equities." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://northmananalytics.in/" />
+    <meta property="og:image" content="https://northmananalytics.in/pwa-512x512.png" />
+    <meta property="og:locale" content="en_IN" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="NorthMan Analytics — Institutional Financial Intelligence Terminal" />
+    <meta name="twitter:description" content="NorthMan Indices, live market news, RiskRay risk intelligence, and NorthMan AI." />
+    <meta name="twitter:image" content="https://northmananalytics.in/pwa-512x512.png" />
+
+    <!-- PWA / Mobile -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="NorthMan Analytics" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <script>
+      (function () {
+        try {
+          var pref = window.localStorage.getItem('northman_theme_pref_v1');
+          if (pref !== 'dark' && pref !== 'light' && pref !== 'system') {
+            var rawSettings = window.localStorage.getItem('northman_settings_v1');
+            if (rawSettings) {
+              var parsed = JSON.parse(rawSettings);
+              if (parsed && (parsed.theme === 'dark' || parsed.theme === 'light' || parsed.theme === 'system')) {
+                pref = parsed.theme;
+              }
+            }
+          }
+          if (pref !== 'dark' && pref !== 'light' && pref !== 'system') pref = 'dark';
+          var resolved =
+            pref === 'system'
+              ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : pref;
+          var root = document.documentElement;
+          if (resolved === 'dark') root.classList.add('dark');
+          else root.classList.remove('dark');
+          root.dataset.theme = resolved;
+          root.style.colorScheme = resolved;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', resolved === 'dark' ? '#050505' : '#F6F8FB');
+        } catch (e) {}
+      })();
+    </script>
+
+    <!-- Structured data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://northmananalytics.in/#organization",
+            "name": "NorthMan Analytics",
+            "alternateName": ["Northman Analytics", "NorthMan"],
+            "legalName": "NorthMan Analytics",
+            "url": "https://northmananalytics.in/",
+            "logo": "https://northmananalytics.in/pwa-512x512.png",
+            "description": "NorthMan Analytics is an Indian financial intelligence platform providing proprietary NorthMan Indices, market news, NorthMan AI research, learning academy, paper trading simulator, and RiskRay multi-factor investment risk engine.",
+            "foundingDate": "2025-12-10",
+            "founders": [
+              { "@type": "Person", "name": "Manas Shukla" },
+              { "@type": "Person", "name": "Rahul" }
+            ],
+            "address": {
+              "@type": "PostalAddress",
+              "streetAddress": "J/003, Yashwant Gaurav Apple No 2, Nalasopara West",
+              "addressLocality": "Palghar",
+              "addressRegion": "Maharashtra",
+              "postalCode": "401203",
+              "addressCountry": "IN"
+            },
+            "identifier": {
+              "@type": "PropertyValue",
+              "propertyID": "Udyam Registration Number",
+              "value": "UDYAM-MH-17-0267029"
+            },
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "email": "northmananalytics@gmail.com",
+              "contactType": "customer support",
+              "areaServed": "IN",
+              "availableLanguage": ["English", "Hindi"]
+            },
+            "sameAs": [
+              "https://www.linkedin.com/company/northman-analytics",
+              "https://x.com/northmananalytics",
+              "https://www.crunchbase.com/organization/northman-analytics"
+            ]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://northmananalytics.in/#website",
+            "url": "https://northmananalytics.in/",
+            "name": "NorthMan Analytics",
+            "publisher": { "@id": "https://northmananalytics.in/#organization" },
+            "inLanguage": "en-IN"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://northmananalytics.in/#software",
+            "name": "NorthMan Analytics Terminal",
+            "applicationCategory": "FinanceApplication",
+            "operatingSystem": "Web",
+            "url": "https://northmananalytics.in/",
+            "description": "Institutional-grade financial intelligence terminal with NorthMan Indices, live market news, learning academy, paper trading simulator, NorthMan AI, and RiskRay risk engine.",
+            "publisher": { "@id": "https://northmananalytics.in/#organization" }
+          }
+        ]
+      }
+    </script>
+  </head>
+
+  <body class="bg-nm-bg-primary text-nm-text-primary antialiased selection:bg-nm-green/20 selection:text-nm-text-primary">
+    <div id="root">
+      <!-- STATIC_FALLBACK_START -->
+      <main>
+        <h1>NorthMan Analytics — Institutional Financial Intelligence Terminal</h1>
+        <p>
+          NorthMan Analytics is an Indian financial intelligence platform operated by NorthMan Analytics
+          (MSME Udyam Registration: UDYAM-MH-17-0267029).
+        </p>
+        <p>
+          NorthMan Analytics provides proprietary benchmarks called NorthMan Indices, live market news,
+          a contextual learning academy, a paper trading simulator, NorthMan AI research assistant,
+          and RiskRay — our multi-factor investment risk engine.
+        </p>
+        <section>
+          <h2>NorthMan Indices</h2>
+          <p>Proprietary indices tracking Indian equity sectors including Defense, Banking, and Information Technology.</p>
+        </section>
+        <section>
+          <h2>RiskRay</h2>
+          <p>RiskRay is NorthMan Analytics' investment risk intelligence framework evaluating companies across universal, conditional, and industry-specific risk factors.</p>
+        </section>
+        <section>
+          <h2>NorthMan AI</h2>
+          <p>An AI research assistant designed to answer questions on markets, fundamentals, technical indicators, and company risk.</p>
+        </section>
+        <section>
+          <h2>NorthMan Learning Academy</h2>
+          <p>Financial education covering valuation ratios, risk factors, technical indicators, and investing concepts.</p>
+        </section>
+        <section>
+          <h2>Paper Trading Simulator</h2>
+          <p>Practice market execution with virtual capital and risk-aware analytics.</p>
+        </section>
+        <p>
+          Contact: northmananalytics@gmail.com · Website: https://northmananalytics.in
+        </p>
+      </main>
+      <!-- STATIC_FALLBACK_END -->
+    </div>
+
+    <noscript>
+      NorthMan Analytics requires JavaScript for the interactive terminal. You can still read about NorthMan Analytics,
+      NorthMan Indices, RiskRay, NorthMan AI, the Learning Academy, and Paper Trading above or contact
+      northmananalytics@gmail.com.
+    </noscript>
+
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

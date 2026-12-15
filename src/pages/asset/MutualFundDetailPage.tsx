@@ -1,0 +1,593 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { AlertTriangle, ArrowLeft, GitCompare, Plus, X } from 'lucide-react';
+import type {
+  MutualFundComparisonResponse,
+  MutualFundDetailResponse,
+} from '../../types/multiAsset';
+import { ProvenanceStrip, ProvenanceTag } from '../../components/multiasset/ProvenanceBadge';
+import {
+  DrawdownAreaChart,
+  MultiSeriesLineChart,
+} from '../../components/multiasset/TerminalCharts';
+import { MultiAssetRiskRayPanel } from '../../components/multiasset/MultiAssetRiskRayPanel';
+import { MultiAssetSharkLensPanel } from '../../components/multiasset/MultiAssetSharkLensPanel';
+import { computeMaxDrawdownAndRecovery } from '../../utils/multiAssetCalculations';
+import { AskNorthManAiButton } from '../../components/ai/AskNorthManAiButton';
+import { LearnTermButton } from '../../components/learning/LearnTermButton';
+import { useResolvedTheme } from '../../hooks/useResolvedTheme';
+import { cn } from '../../utils/cn';
+
+export function MutualFundDetailPage() {
+  const { schemeCode = '' } = useParams<{ schemeCode: string }>();
+  const { chartPalette } = useResolvedTheme();
+  const seriesColors = [chartPalette.green, chartPalette.blue, chartPalette.amber, '#9333EA', chartPalette.red];
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [detail, setDetail] = useState<MutualFundDetailResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<'overview' | 'risk' | 'portfolio' | 'compare'>(
+    searchParams.get('compare') ? 'compare' : 'overview'
+  );
+  const [compareInput, setCompareInput] = useState('');
+  const [comparison, setComparison] = useState<MutualFundComparisonResponse | null>(null);
+  const [comparing, setComparing] = useState(false);
+
+  const compareList = (searchParams.get('compare') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  useEffect(() => {
+    if (!schemeCode) return;
+    setLoading(true);
+    setError(null);
+    fetch(`/api/multi-asset/mutual-funds/${encodeURIComponent(schemeCode)}`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return (await r.json()) as MutualFundDetailResponse;
+      })
+      .then((d) => setDetail(d))
+      .catch(() => setError('Unable to load mutual fund research profile.'))
+      .finally(() => setLoading(false));
+  }, [schemeCode]);
+
+  useEffect(() => {
+    const codes = compareList.length > 0 ? compareList : schemeCode ? [schemeCode] : [];
+    if (tab !== 'compare' || codes.length === 0) return;
+    setComparing(true);
+    fetch(`/api/multi-asset/mutual-funds/compare?codes=${encodeURIComponent(codes.join(','))}`)
+      .then((r) => (r.ok ? (r.json() as Promise<MutualFundComparisonResponse>) : null))
+      .then((res) => {
+        if (res) setComparison(res);
+      })
+      .finally(() => setComparing(false));
+  }, [tab, schemeCode, searchParams]);
+
+  const addCompareCode = (code: string) => {
+    const clean = code.trim();
+    if (!clean) return;
+    const base = compareList.length > 0 ? compareList : [schemeCode];
+    const next = Array.from(new Set([...base, clean])).slice(0, 5);
+    setSearchParams({ compare: next.join(',') });
+    setCompareInput('');
+    setTab('compare');
+  };
+
+  const removeCompareCode = (code: string) => {
+    const next = compareList.filter((c) => c !== code);
+    if (next.length === 0) setSearchParams({});
+    else setSearchParams({ compare: next.join(',') });
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <div className="h-24 rounded-md border border-nm-border-subtle bg-nm-bg-card animate-pulse" />
+        <div className="h-64 rounded-md border border-nm-border-subtle bg-nm-bg-card animate-pulse" />
+      </div>
+    );
+  }
+
+  if (error || !detail) {
+    return (
+      <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-6 space-y-3">
+        <div className="text-sm font-semibold text-nm-red">{error ?? 'Scheme not found'}</div>
+        <Link to="/asset-intelligence/mutual-funds" className="text-xs text-nm-blue hover:underline">
+          ← Back to Mutual Fund Screener
+        </Link>
+      </div>
+    );
+  }
+
+  const { scheme, benchmark, navSeries, benchmarkSeries, periodicReturns, calendarYearReturns, rollingReturns, riskMetrics } = detail;
+  const ddObj = computeMaxDrawdownAndRecovery(navSeries.slice(-756));
+
+  return (
+    <div className="space-y-4 md:space-y-6">
+      {/* Header */}
+      <section className="border-b border-nm-border-subtle pb-4 md:pb-5 space-y-3">
+        <Link
+          to="/asset-intelligence/mutual-funds"
+          className="inline-flex items-center gap-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Mutual Fund Screener</span>
+        </Link>
+
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-nm-text-secondary">
+              <span className="font-mono text-nm-blue">AMFI #{scheme.schemeCode}</span>
+              <span>·</span>
+              <span>{scheme.amcName}</span>
+              <span>·</span>
+              <span className={scheme.plan === 'Direct' ? 'text-nm-green font-medium' : 'text-nm-amber font-medium'}>
+                {scheme.plan} Plan
+              </span>
+              <span>·</span>
+              <span>{scheme.option} Option</span>
+              {(scheme.isinGrowth || scheme.isinReinvestment) && (
+                <>
+                  <span>·</span>
+                  <span className="font-mono">{scheme.isinGrowth ?? scheme.isinReinvestment}</span>
+                </>
+              )}
+            </div>
+            <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+              {scheme.schemeName}
+            </h1>
+            <div className="text-xs text-nm-text-muted">
+              SEBI Category: <span className="text-nm-text-secondary">{scheme.sebiCategory}</span> · Benchmark Proxy:{' '}
+              <span className="text-nm-text-secondary">{benchmark.name}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-4 shrink-0 font-mono tabular-nums">
+            <div>
+              <div className="inline-flex items-center gap-1 text-[11px] text-nm-text-muted">
+                <span>Latest NAV</span>
+                <LearnTermButton term="NAV" />
+              </div>
+              <div className="text-2xl font-semibold text-nm-text-primary">
+                {scheme.nav !== null ? `₹${scheme.nav.toFixed(4)}` : '—'}
+              </div>
+              <div className="text-[11px] text-nm-text-muted">As of {scheme.navDate ?? 'Unavailable'}</div>
+            </div>
+            <AskNorthManAiButton
+              context={{
+                sourcePage: 'Mutual Fund Detail',
+                assetClass: 'mutual_fund',
+                market: 'india',
+                symbolOrId: scheme.schemeCode,
+                label: scheme.schemeName,
+                suggestedPrompt: `Analyze AMFI scheme ${scheme.schemeCode} (${scheme.schemeName}): trailing returns, Sharpe ratio, max drawdown, RiskRay score, and benchmark comparison.`,
+              }}
+            />
+          </div>
+        </div>
+
+        <ProvenanceStrip provenance={scheme.navProvenance} />
+
+        {/* Sub-navigation Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2">
+          {(
+            [
+              ['overview', 'Performance & NAV'],
+              ['risk', 'Risk Analytics & RiskRay'],
+              ['portfolio', 'Portfolio Disclosures & Shark Lens'],
+              ['compare', 'Scheme Comparator (Up to 5)'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={cn(
+                'rounded-md border px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap',
+                tab === id
+                  ? 'border-nm-green/40 bg-nm-green/10 text-nm-green'
+                  : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {tab === 'overview' && (
+        <div className="space-y-5">
+          {/* Quick KPI Strip */}
+          <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            {[
+              ['1Y CAGR', periodicReturns.find((r) => r.label === '1Y')?.fundReturnPct],
+              ['3Y CAGR', periodicReturns.find((r) => r.label === '3Y')?.fundReturnPct],
+              ['5Y CAGR', periodicReturns.find((r) => r.label === '5Y')?.fundReturnPct],
+              ['3Y Volatility', riskMetrics.volatilityPct],
+              ['Sharpe Ratio', riskMetrics.sharpeRatio],
+            ].map(([label, val]) => (
+              <div key={String(label)} className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5">
+                <div className="inline-flex items-center gap-1 text-[11px] text-nm-text-muted">
+                  <span>{label}</span>
+                  <LearnTermButton term={String(label)} />
+                </div>
+                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-nm-text-primary">
+                  {typeof val === 'number'
+                    ? label === 'Sharpe Ratio'
+                      ? val.toFixed(2)
+                      : `${val > 0 && label !== '3Y Volatility' ? '+' : ''}${val.toFixed(2)}%`
+                    : '—'}
+                </div>
+              </div>
+            ))}
+          </section>
+
+          <MultiSeriesLineChart
+            title="NAV Performance vs Benchmark Index"
+            subtitle={`Daily AMFI NAV history vs ${benchmark.name}`}
+            sourceLabel="MFAPI / AMFI Daily NAV & Yahoo Finance Benchmark"
+            series={[
+              { id: 'fund', label: scheme.schemeName.slice(0, 36), color: chartPalette.green, points: navSeries },
+              { id: 'bench', label: benchmark.name, color: chartPalette.blue, points: benchmarkSeries, dashed: true },
+            ]}
+          />
+
+          {/* Periodic & Rolling Returns */}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card overflow-hidden">
+              <div className="border-b border-nm-border-subtle bg-nm-bg-secondary px-4 py-2.5 flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-[0.05em] text-nm-text-primary">
+                  Trailing &amp; Since-Inception Returns
+                </h2>
+                <ProvenanceTag status="CALCULATED" />
+              </div>
+              <div className="overflow-x-auto [-webkit-overflow-scrolling:touch]">
+                <table className="w-full min-w-[440px] text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-nm-border-subtle text-nm-text-muted">
+                      <th className="py-2 px-3">Horizon</th>
+                      <th className="py-2 px-3">Method</th>
+                      <th className="py-2 px-3 text-right">Scheme</th>
+                      <th className="py-2 px-3 text-right">Benchmark</th>
+                      <th className="py-2 px-3 text-right">Alpha / Spread</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-nm-border-subtle font-mono tabular-nums">
+                    {periodicReturns.map((row) => (
+                      <tr key={row.label}>
+                        <td className="py-2 px-3 text-nm-text-primary">{row.label}</td>
+                        <td className="py-2 px-3 text-nm-text-muted">{row.type}</td>
+                        <td
+                          className={cn(
+                            'py-2 px-3 text-right',
+                            row.fundReturnPct === null
+                              ? 'text-nm-text-muted'
+                              : row.fundReturnPct >= 0
+                                ? 'text-nm-green'
+                                : 'text-nm-red'
+                          )}
+                        >
+                          {row.fundReturnPct !== null ? `${row.fundReturnPct.toFixed(2)}%` : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right text-nm-text-secondary">
+                          {row.benchmarkReturnPct !== null ? `${row.benchmarkReturnPct.toFixed(2)}%` : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right text-nm-text-primary">
+                          {row.excessReturnPct !== null
+                            ? `${row.excessReturnPct > 0 ? '+' : ''}${row.excessReturnPct.toFixed(2)}%`
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card overflow-hidden">
+                <div className="border-b border-nm-border-subtle bg-nm-bg-secondary px-4 py-2.5 flex items-center justify-between">
+                  <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.05em] text-nm-text-primary">
+                    <span>Rolling Return Consistency</span>
+                    <LearnTermButton term="Rolling Returns" />
+                  </h2>
+                  <ProvenanceTag status="CALCULATED" />
+                </div>
+                <div className="overflow-x-auto [-webkit-overflow-scrolling:touch]">
+                  <table className="w-full min-w-[440px] text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-nm-border-subtle text-nm-text-muted">
+                        <th className="py-2 px-3">Window</th>
+                        <th className="py-2 px-3 text-right">Mean</th>
+                        <th className="py-2 px-3 text-right">Min / Max</th>
+                        <th className="py-2 px-3 text-right">+ve %</th>
+                        <th className="py-2 px-3 text-right">Beat Bench</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-nm-border-subtle font-mono tabular-nums">
+                      {rollingReturns.map((r) => (
+                        <tr key={r.horizonLabel}>
+                          <td className="py-2 px-3 text-nm-text-primary">{r.horizonLabel}</td>
+                          <td className="py-2 px-3 text-right text-nm-green">
+                            {r.meanPct !== null ? `${r.meanPct.toFixed(2)}%` : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-right text-nm-text-secondary">
+                            {r.minPct !== null && r.maxPct !== null
+                              ? `${r.minPct.toFixed(1)}% / ${r.maxPct.toFixed(1)}%`
+                              : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-right text-nm-text-primary">
+                            {r.pctPositive !== null ? `${r.pctPositive.toFixed(0)}%` : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-right text-nm-blue">
+                            {r.pctBeatBenchmark !== null ? `${r.pctBeatBenchmark.toFixed(0)}%` : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-2">
+                <h2 className="text-xs font-semibold uppercase tracking-[0.05em] text-nm-text-primary">
+                  Calendar Year Returns
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs tabular-nums">
+                  {calendarYearReturns.map((cy) => (
+                    <div key={cy.year} className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-2.5">
+                      <div className="text-[11px] text-nm-text-muted">{cy.year}</div>
+                      <div
+                        className={cn(
+                          'font-semibold',
+                          cy.fundReturnPct === null
+                            ? 'text-nm-text-muted'
+                            : cy.fundReturnPct >= 0
+                              ? 'text-nm-green'
+                              : 'text-nm-red'
+                        )}
+                      >
+                        {cy.fundReturnPct !== null ? `${cy.fundReturnPct.toFixed(2)}%` : '—'}
+                      </div>
+                      <div className="text-[10px] text-nm-text-muted">
+                        Idx {cy.benchmarkReturnPct !== null ? `${cy.benchmarkReturnPct.toFixed(1)}%` : '—'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'risk' && (
+        <div className="space-y-5">
+          <section className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+            {[
+              ['Volatility (Ann.)', riskMetrics.volatilityPct !== null ? `${riskMetrics.volatilityPct}%` : '—'],
+              ['Sharpe Ratio', riskMetrics.sharpeRatio !== null ? String(riskMetrics.sharpeRatio) : '—'],
+              ['Sortino Ratio', riskMetrics.sortinoRatio !== null ? String(riskMetrics.sortinoRatio) : '—'],
+              ['Max Drawdown', riskMetrics.maxDrawdownPct !== null ? `${riskMetrics.maxDrawdownPct}%` : '—'],
+              ['Beta / Alpha', `${riskMetrics.beta ?? '—'} / ${riskMetrics.alphaPct !== null ? `${riskMetrics.alphaPct}%` : '—'}`],
+              ['Up / Down Capture', `${riskMetrics.upsideCapturePct ?? '—'}% / ${riskMetrics.downsideCapturePct ?? '—'}%`],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5">
+                <div className="inline-flex items-center gap-1 text-[11px] text-nm-text-muted">
+                  <span>{label}</span>
+                  <LearnTermButton term={label} />
+                </div>
+                <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-nm-text-primary">{value}</div>
+              </div>
+            ))}
+          </section>
+
+          <DrawdownAreaChart
+            title="Trailing 3Y Underwater Drawdown Curve"
+            drawdownSeries={ddObj.drawdownSeries}
+          />
+
+          <MultiAssetRiskRayPanel assessment={detail.riskRay} />
+        </div>
+      )}
+
+      {tab === 'portfolio' && (
+        <div className="space-y-5">
+          <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 md:p-5 space-y-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-nm-border-subtle pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-nm-text-primary">
+                  Scheme Factsheet &amp; Monthly SEBI Portfolio Disclosures
+                </h2>
+                <p className="text-xs text-nm-text-muted">{detail.schemeDetails.sourceNote}</p>
+              </div>
+              <ProvenanceTag status={detail.portfolioDisclosure.status} />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+                <div className="inline-flex items-center gap-1 text-nm-text-muted">
+                  <span>Total Expense Ratio (TER)</span>
+                  <LearnTermButton term="TER" />
+                </div>
+                <div className="mt-1 font-mono text-sm text-nm-text-muted">UNAVAILABLE</div>
+              </div>
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+                <div className="text-nm-text-muted">Scheme AUM</div>
+                <div className="mt-1 font-mono text-sm text-nm-text-muted">UNAVAILABLE</div>
+              </div>
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+                <div className="text-nm-text-muted">Monthly Holdings Sheet</div>
+                <div className="mt-1 font-mono text-sm text-nm-text-muted">SEBI T+10 AMC Excel</div>
+              </div>
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+                <div className="text-nm-text-muted">Verified ISIN(s)</div>
+                <div className="mt-1 font-mono text-xs text-nm-text-primary">
+                  {scheme.isinGrowth ?? scheme.isinReinvestment ?? '—'}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded border border-nm-border bg-nm-bg-secondary p-3.5 text-xs text-nm-text-secondary">
+              {detail.portfolioDisclosure.unavailableReason}
+            </div>
+          </section>
+
+          <MultiAssetSharkLensPanel panel={detail.sharkLens} />
+        </div>
+      )}
+
+      {tab === 'compare' && (
+        <div className="space-y-4">
+          <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-nm-text-primary flex items-center gap-2">
+                  <GitCompare className="h-4 w-4 text-nm-green" />
+                  <span>Compare Mutual Funds (Up to 5 AMFI Codes)</span>
+                </h2>
+                <p className="text-xs text-nm-text-muted">
+                  Add AMFI scheme codes (e.g. 122639, 118989, 120503) or pick from category peers below.
+                </p>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  addCompareCode(compareInput);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={compareInput}
+                  onChange={(e) => setCompareInput(e.target.value)}
+                  placeholder="AMFI Scheme Code..."
+                  className="h-9 rounded border border-nm-border bg-nm-bg-secondary px-3 font-mono text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1 rounded bg-nm-green px-3 h-9 text-xs font-semibold text-white dark:text-nm-bg-primary cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add</span>
+                </button>
+              </form>
+            </div>
+
+            {detail.categoryPeers.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-nm-text-muted">Quick peers:</span>
+                {detail.categoryPeers.slice(0, 5).map((p) => (
+                  <button
+                    key={p.schemeCode}
+                    type="button"
+                    onClick={() => addCompareCode(p.schemeCode)}
+                    className="rounded border border-nm-border bg-nm-bg-secondary px-2 py-1 text-nm-text-secondary hover:text-nm-green cursor-pointer"
+                  >
+                    + {p.schemeName.slice(0, 28)} ({p.schemeCode})
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {comparing && (
+            <div className="rounded border border-nm-border-subtle bg-nm-bg-card p-6 text-xs text-nm-text-muted">
+              Computing aligned NAV curves and correlations...
+            </div>
+          )}
+
+          {comparison && comparison.schemes.length > 0 && (
+            <>
+              {(comparison.categoryMismatchWarning || comparison.planMismatchWarning) && (
+                <div className="rounded-md border border-nm-amber/35 bg-nm-amber/10 p-3.5 space-y-1 text-xs text-nm-amber">
+                  {comparison.categoryMismatchWarning && (
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>{comparison.categoryMismatchWarning}</span>
+                    </div>
+                  )}
+                  {comparison.planMismatchWarning && (
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>{comparison.planMismatchWarning}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <MultiSeriesLineChart
+                title="Normalized Comparison (Base = 100)"
+                subtitle="Daily AMFI NAV comparison across selected schemes"
+                series={comparison.schemes.map((s, idx) => ({
+                  id: s.scheme.schemeCode,
+                  label: `${s.scheme.schemeName.slice(0, 28)} (${s.scheme.plan})`,
+                  color: seriesColors[idx % seriesColors.length],
+                  points: s.navSeries,
+                }))}
+              />
+
+              <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-nm-border-subtle bg-nm-bg-secondary text-nm-text-muted">
+                      <th className="py-2.5 px-3">Scheme</th>
+                      <th className="py-2.5 px-3">Category · Plan</th>
+                      <th className="py-2.5 px-3 text-right">1Y CAGR</th>
+                      <th className="py-2.5 px-3 text-right">3Y CAGR</th>
+                      <th className="py-2.5 px-3 text-right">Volatility</th>
+                      <th className="py-2.5 px-3 text-right">Sharpe</th>
+                      <th className="py-2.5 px-3 text-right">Max DD</th>
+                      <th className="py-2.5 px-3 text-right">RiskRay</th>
+                      <th className="py-2.5 px-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-nm-border-subtle font-mono tabular-nums">
+                    {comparison.schemes.map((s) => {
+                      const r1 = s.periodicReturns.find((p) => p.label === '1Y')?.fundReturnPct;
+                      const r3 = s.periodicReturns.find((p) => p.label === '3Y')?.fundReturnPct;
+                      return (
+                        <tr key={s.scheme.schemeCode}>
+                          <td className="py-2.5 px-3 font-sans">
+                            <div className="font-medium text-nm-text-primary">{s.scheme.schemeName}</div>
+                            <div className="text-[11px] text-nm-text-muted font-mono">#{s.scheme.schemeCode}</div>
+                          </td>
+                          <td className="py-2.5 px-3 font-sans text-nm-text-secondary">
+                            <div>{s.scheme.broadCategory}</div>
+                            <div className="text-[11px] text-nm-text-muted">{s.scheme.plan} · {s.scheme.option}</div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-nm-green">{r1 != null ? `${r1.toFixed(2)}%` : '—'}</td>
+                          <td className="py-2.5 px-3 text-right text-nm-green">{r3 != null ? `${r3.toFixed(2)}%` : '—'}</td>
+                          <td className="py-2.5 px-3 text-right">{s.riskMetrics.volatilityPct != null ? `${s.riskMetrics.volatilityPct}%` : '—'}</td>
+                          <td className="py-2.5 px-3 text-right">{s.riskMetrics.sharpeRatio ?? '—'}</td>
+                          <td className="py-2.5 px-3 text-right text-nm-red">{s.riskMetrics.maxDrawdownPct != null ? `${s.riskMetrics.maxDrawdownPct}%` : '—'}</td>
+                          <td className="py-2.5 px-3 text-right text-nm-amber">
+                            {s.riskRay.overallScore !== null ? `${s.riskRay.overallScore} (${s.riskRay.riskBand})` : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {comparison.schemes.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeCompareCode(s.scheme.schemeCode)}
+                                aria-label="Remove from comparison"
+                                className="text-nm-text-muted hover:text-nm-red cursor-pointer"
+                              >
+                                <X className="h-4 w-4 inline" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
