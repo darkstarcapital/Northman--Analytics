@@ -17,6 +17,7 @@ import {
   getRelatedConcepts,
   resolveLearningConceptId,
 } from '../../src/utils/learningEngine.ts';
+import { buildNewsArticleSlug, findNewsArticleBySlug } from '../../src/utils/newsSlug.ts';
 import { isSafeHttpUrl } from '../../src/utils/northmanAiMath.ts';
 import {
   buildNotFoundSeoMetadata,
@@ -114,26 +115,41 @@ export function resolvePublicOriginForServer(req?: Request): string {
   const configured =
     isValidPublicDomainUrl(process.env.VITE_SITE_URL) ||
     isValidPublicDomainUrl(process.env.APP_URL);
-  if (configured) {
-    return configured;
-  }
 
   const forwardedHostRaw = req?.headers['x-forwarded-host'];
   const forwardedHost = Array.isArray(forwardedHostRaw)
     ? forwardedHostRaw[0]
     : forwardedHostRaw;
   const candidateHost = (forwardedHost || req?.get('host') || '').split(',')[0].trim();
+  const protoRaw = req?.headers['x-forwarded-proto'];
+  const proto = (Array.isArray(protoRaw) ? protoRaw[0] : protoRaw || 'https')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const safeProto = proto === 'http' ? 'http' : 'https';
+  const validForwarded = candidateHost
+    ? isValidPublicDomainUrl(`${safeProto}://${candidateHost}`)
+    : null;
 
-  if (candidateHost) {
-    const protoRaw = req?.headers['x-forwarded-proto'];
-    const proto = (Array.isArray(protoRaw) ? protoRaw[0] : protoRaw || 'https')
-      .split(',')[0]
-      .trim()
-      .toLowerCase();
-    const safeProto = proto === 'http' ? 'http' : 'https';
-    const validForwarded = isValidPublicDomainUrl(`${safeProto}://${candidateHost}`);
-    if (validForwarded) return validForwarded;
+  if (configured) {
+    if (validForwarded) {
+      try {
+        const confUrl = new URL(configured);
+        const fwdUrl = new URL(validForwarded);
+        if (
+          fwdUrl.hostname === `www.${confUrl.hostname}` ||
+          confUrl.hostname === `www.${fwdUrl.hostname}`
+        ) {
+          return validForwarded;
+        }
+      } catch {
+        // Fallback to configured origin
+      }
+    }
+    return configured;
   }
+
+  if (validForwarded) return validForwarded;
 
   return getCanonicalSiteOrigin(undefined);
 }
@@ -220,6 +236,7 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
       etfDir,
       debtDir,
       sharkOverview,
+      newsFeed,
     ] = await withTimeout(
       Promise.all([
         getIndianIndexDirectory().catch(() => null),
@@ -234,9 +251,10 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
         etfResearchService.queryDirectory({ page: 1, pageSize: 40 }).catch(() => null),
         debtSecuritiesService.queryDirectory({ page: 1, pageSize: 40 }).catch(() => null),
         sharkLensService.getOverview().catch(() => null),
+        fetchLiveRssNews().catch(() => null),
       ]),
       2500,
-      [null, null, null, null, null, null, null, null]
+      [null, null, null, null, null, null, null, null, null]
     );
 
     for (const idx of indianIdx?.items ?? []) {
@@ -262,6 +280,9 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
     }
     for (const inst of sharkOverview?.us.institutionsTracked ?? []) {
       add(`/shark-lens/institutions/${encodeURIComponent(inst.id)}`, 'weekly', '0.65');
+    }
+    for (const article of newsFeed?.articles.slice(0, 25) ?? []) {
+      add(`/news/${encodeURIComponent(buildNewsArticleSlug(article))}`, 'daily', '0.7');
     }
   } catch {
     // Serve core & learning sitemap entries reliably even if optional caches fail
@@ -810,10 +831,11 @@ async function renderNewsHtml(): Promise<string> {
     articles.length > 0
       ? `<ul>${articles
           .map((a) => {
-            const safeLink = isSafeHttpUrl(a.url)
-              ? `<a href="${escapeHtml(a.url)}" rel="noopener noreferrer" style="color:#00d084">${escapeHtml(a.title)}</a>`
-              : `<strong>${escapeHtml(a.title)}</strong>`;
-            return `<li style="margin-bottom:12px">${safeLink}<br /><span style="font-size:13px;color:#9da5ae">${escapeHtml(a.source)} · ${escapeHtml(a.category)} · ${escapeHtml(a.publishedAt)}</span><br /><span>${escapeHtml(a.summary)}</span></li>`;
+            const internalHref = `/news/${encodeURIComponent(buildNewsArticleSlug(a))}`;
+            const externalSourceLink = isSafeHttpUrl(a.url)
+              ? ` · <a href="${escapeHtml(a.url)}" rel="noopener noreferrer" style="color:#9da5ae">Source</a>`
+              : '';
+            return `<li style="margin-bottom:12px"><a href="${internalHref}" style="color:#00d084"><strong>${escapeHtml(a.title)}</strong></a><br /><span style="font-size:13px;color:#9da5ae">${escapeHtml(a.source)} · ${escapeHtml(a.category)} · ${escapeHtml(a.publishedAt)}${externalSourceLink}</span><br /><span>${escapeHtml(a.summary)}</span></li>`;
           })
           .join('\n')}</ul>`
       : '<p>Live RSS news feeds refresh continuously across Indian markets, macroeconomics, banking, defence, and IT. Open the interactive terminal to reload fresh articles.</p>';
@@ -1111,6 +1133,78 @@ async function resolveDynamicSsrPayload(
     };
   }
 
+  // /news/:slug
+  if (cleanPath.startsWith('/news/')) {
+    const rawSlug = decodeURIComponent(cleanPath.slice('/news/'.length)).trim();
+    const feed = await withTimeout(fetchLiveRssNews(), 2200, null);
+    if (!feed) {
+      return {
+        httpStatus: 200,
+        meta: buildRouteSeoMetadata(cleanPath, origin),
+        bodyHtml: wrapSsrMain(`
+          <h1>Market News Dispatch — NorthMan Analytics</h1>
+          <p>Live financial news feeds are refreshing. Browse <a href="/news" style="color:#00d084">Market News</a> for categorized Indian equity and macroeconomic headlines.</p>
+        `),
+      };
+    }
+
+    const article = findNewsArticleBySlug(feed.articles, rawSlug);
+    if (!article) {
+      return {
+        httpStatus: 404,
+        meta: buildNotFoundSeoMetadata(origin),
+        bodyHtml: renderNotFoundSsrHtml(cleanPath),
+      };
+    }
+
+    const summaryText =
+      article.summary?.trim() ||
+      `${article.category} financial dispatch reported by ${article.source} on NorthMan Analytics.`;
+    const meta = buildRouteSeoMetadata(cleanPath, origin, {
+      title: `${article.title} — ${article.source} | NorthMan Market News`,
+      description: summaryText,
+    });
+    const newsLd = meta.jsonLd.find((entry) => entry['@type'] === 'NewsArticle');
+    if (newsLd) {
+      newsLd.headline = article.title;
+      newsLd.datePublished = article.publishedAt;
+      newsLd.articleSection = article.category;
+      newsLd.author = { '@type': 'Organization', name: article.source };
+      if (isSafeHttpUrl(article.imageUrl)) {
+        newsLd.image = [article.imageUrl];
+      }
+    }
+
+    const related = feed.articles
+      .filter((item) => item.id !== article.id)
+      .slice(0, 5)
+      .map(
+        (item) =>
+          `<li><a href="/news/${encodeURIComponent(buildNewsArticleSlug(item))}" style="color:#00d084">${escapeHtml(item.title)}</a> <span style="font-size:12px;color:#9da5ae">(${escapeHtml(item.source)})</span></li>`
+      )
+      .join('\n');
+
+    const safeExternal = isSafeHttpUrl(article.url)
+      ? `<p><a href="${escapeHtml(article.url)}" rel="noopener noreferrer" style="color:#00d084">Read Original Source (${escapeHtml(article.source)})</a></p>`
+      : '';
+
+    return {
+      httpStatus: 200,
+      meta,
+      bodyHtml: wrapSsrMain(`
+        <nav aria-label="Breadcrumb"><a href="/news" style="color:#00d084">Market News</a> &rsaquo; ${escapeHtml(article.category)}</nav>
+        <article>
+          <p style="font-size:13px;color:#9da5ae">${escapeHtml(article.source)} · ${escapeHtml(article.category)} · ${escapeHtml(article.publishedAt)}</p>
+          <h1>${escapeHtml(article.title)}</h1>
+          <p>${escapeHtml(summaryText)}</p>
+          ${article.tags?.length ? `<p><strong>Topics:</strong> ${article.tags.map((t) => escapeHtml(t)).join(', ')}</p>` : ''}
+          ${safeExternal}
+        </article>
+        ${related ? `<section style="margin:20px 0"><h2>Related Market Dispatches</h2><ul>${related}</ul></section>` : ''}
+      `),
+    };
+  }
+
   // /stocks/:symbol
   if (cleanPath.startsWith('/stocks/')) {
     const sym = decodeURIComponent(cleanPath.slice('/stocks/'.length)).trim();
@@ -1385,7 +1479,7 @@ async function resolveDynamicSsrPayload(
     }
     const s = detail.scheme;
     const meta = buildRouteSeoMetadata(cleanPath, origin, {
-      title: `${s.schemeName} — NAV, Rolling Returns & RiskRatios | NorthMan Analytics`,
+      title: `${s.schemeName} — NAV, Rolling Returns & Risk Ratios | NorthMan Analytics`,
       description: `${s.schemeName} (${s.amcName}, ${s.sebiCategory}): Latest NAV ₹${fmtNum(s.nav)} as of ${s.navDate ?? 'N/A'}, RiskRay band ${detail.riskRay.riskBand}.`,
     });
     const perfItems = detail.periodicReturns.slice(0, 6).map((p) => ({

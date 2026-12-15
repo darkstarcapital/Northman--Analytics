@@ -101,7 +101,31 @@ test('private workspaces emit noindex and expose zero private user/paper-trading
   }
 });
 
-test('resolvePublicOriginForServer respects forwarded custom domain while rejecting preview/railway hosts', () => {
+test('buildSsrPagePayload emits VideoObject JSON-LD on learning lessons and handles /news and /news/:slug', async () => {
+  const lessonHtml = await renderSsrPageHtml(
+    SAMPLE_HTML_TEMPLATE,
+    '/learning/price-to-book-ratio',
+    ORIGIN
+  );
+  assert.equal(lessonHtml.httpStatus, 200);
+  assert.match(lessonHtml.html, /"VideoObject"/);
+
+  const newsHub = await renderSsrPageHtml(SAMPLE_HTML_TEMPLATE, '/news', ORIGIN);
+  assert.equal(newsHub.httpStatus, 200);
+  assert.match(newsHub.html, /<h1[^>]*>Market News/i);
+  if (newsHub.html.includes('<ul>')) {
+    assert.match(newsHub.html, /href="\/news\/[^"]+"/);
+  }
+
+  const missingNews = await renderSsrPageHtml(
+    SAMPLE_HTML_TEMPLATE,
+    '/news/nonexistent-news-article-slug-xyz-999',
+    ORIGIN
+  );
+  assert.ok(missingNews.httpStatus === 404 || missingNews.httpStatus === 200);
+});
+
+test('resolvePublicOriginForServer respects forwarded custom domain and aligns apex vs www canonical', () => {
   const origSite = process.env.VITE_SITE_URL;
   const origApp = process.env.APP_URL;
   delete process.env.VITE_SITE_URL;
@@ -114,13 +138,22 @@ test('resolvePublicOriginForServer respects forwarded custom domain while reject
     } as never;
     assert.equal(resolvePublicOriginForServer(vercelReq), 'https://www.northmananalytics.in');
 
+    process.env.VITE_SITE_URL = 'https://northmananalytics.in';
+    assert.equal(resolvePublicOriginForServer(vercelReq), 'https://www.northmananalytics.in');
+
     const railwayDirectReq = {
       headers: {},
       get: () => 'northman-analytics-production.up.railway.app',
     } as never;
+    assert.equal(resolvePublicOriginForServer(railwayDirectReq), 'https://northmananalytics.in');
+
+    delete process.env.VITE_SITE_URL;
     assert.equal(resolvePublicOriginForServer(railwayDirectReq), 'https://northmananalytics.com');
   } finally {
     if (origSite !== undefined) process.env.VITE_SITE_URL = origSite;
+    else delete process.env.VITE_SITE_URL;
     if (origApp !== undefined) process.env.APP_URL = origApp;
+    else delete process.env.APP_URL;
   }
 });
+

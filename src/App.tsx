@@ -30,6 +30,7 @@ import {
 } from './pages/TrustLegalPages';
 import { IndexDetailPage } from './pages/IndexDetailPage';
 import { MarketNewsPage } from './pages/MarketNewsPage';
+import { NewsArticleDetailPage } from './pages/NewsArticleDetailPage';
 import { MarketsPage } from './pages/MarketsPage';
 import { StockDetailPage } from './pages/StockDetailPage';
 import { IndustryDetailPage } from './pages/IndustryDetailPage';
@@ -129,6 +130,7 @@ export default function App() {
                   <Route path="/index/it" element={<IndexDetailPage forcedIndexId="it" />} />
                   <Route path="/index/:id" element={<IndexDetailPage />} />
                   <Route path="/news" element={<MarketNewsPage />} />
+                  <Route path="/news/:slug" element={<NewsArticleDetailPage />} />
                   <Route path="/research" element={<CompanyResearchPage />} />
                   <Route path="/shark-lens" element={<SharkLensPage />} />
                   <Route path="/shark-lens/institutions/:institutionId" element={<SharkLensPage />} />

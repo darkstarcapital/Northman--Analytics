@@ -40,6 +40,7 @@ test('isKnownAppRouteShape distinguishes real routes from unknown Soft 404 paths
   assert.equal(isKnownAppRouteShape('/'), true);
   assert.equal(isKnownAppRouteShape('/about'), true);
   assert.equal(isKnownAppRouteShape('/learning/price-to-book-ratio'), true);
+  assert.equal(isKnownAppRouteShape('/news/rbi-holds-repo-rate--rss-1042'), true);
   assert.equal(isKnownAppRouteShape('/index/defense'), true);
   assert.equal(isKnownAppRouteShape('/paper/terminal'), true);
 
@@ -47,9 +48,10 @@ test('isKnownAppRouteShape distinguishes real routes from unknown Soft 404 paths
   assert.equal(isKnownAppRouteShape('/index/nonexistent'), false);
   assert.equal(isKnownAppRouteShape('/paper/does-not-exist'), false);
   assert.equal(isKnownAppRouteShape('/learning/a/b'), false);
+  assert.equal(isKnownAppRouteShape('/news/a/b'), false);
 });
 
-test('buildRouteSeoMetadata and buildNotFoundSeoMetadata emit accurate SEO & noindex tags', () => {
+test('buildRouteSeoMetadata emits Learning VideoObject, NewsArticle, and noindex/404 metadata accurately', () => {
   const aboutSeo = buildRouteSeoMetadata('/about', 'https://northmananalytics.com');
   assert.equal(aboutSeo.robots, 'index, follow');
   assert.equal(aboutSeo.canonicalUrl, 'https://northmananalytics.com/about');
@@ -59,6 +61,31 @@ test('buildRouteSeoMetadata and buildNotFoundSeoMetadata emit accurate SEO & noi
   };
   assert.equal(org?.identifier?.value, 'UDYAM-MH-17-0267029');
   assert.equal(org?.email, 'northmananalytics@gmail.com');
+
+  const learningSeo = buildRouteSeoMetadata(
+    '/learning/price-to-book-ratio',
+    'https://www.northmananalytics.in'
+  );
+  assert.equal(learningSeo.ogType, 'article');
+  const videoLd = learningSeo.jsonLd.find((d) => d['@type'] === 'VideoObject') as {
+    name?: string;
+    duration?: string;
+    transcript?: string;
+  };
+  assert.ok(videoLd?.name);
+  assert.match(videoLd?.duration ?? '', /^PT\d+S$/);
+  assert.ok((videoLd?.transcript ?? '').length > 20);
+
+  const newsSeo = buildRouteSeoMetadata(
+    '/news/rbi-holds-repo-rate--rss-1042',
+    'https://www.northmananalytics.in'
+  );
+  assert.equal(newsSeo.ogType, 'article');
+  assert.equal(
+    newsSeo.canonicalUrl,
+    'https://www.northmananalytics.in/news/rbi-holds-repo-rate--rss-1042'
+  );
+  assert.ok(newsSeo.jsonLd.some((d) => d['@type'] === 'NewsArticle'));
 
   const paperSeo = buildRouteSeoMetadata('/paper/terminal', 'https://northmananalytics.com');
   assert.equal(paperSeo.robots, 'noindex, nofollow');
@@ -71,3 +98,4 @@ test('buildRouteSeoMetadata and buildNotFoundSeoMetadata emit accurate SEO & noi
 
   assert.equal(normalizeCanonicalPath('/about/'), '/about');
 });
+

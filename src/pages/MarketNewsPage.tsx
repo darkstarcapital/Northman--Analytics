@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { useTerminalData } from '../hooks/useTerminalData';
 import type { NewsArticle, NewsCategory } from '../types/terminal';
 import { formatRelativeTime, formatTimestampIST } from '../utils/formatters';
 import { filterNewsArticles } from '../utils/marketMath';
+import { buildNewsArticleSlug } from '../utils/newsSlug';
 import { cn } from '../utils/cn';
 import { NewsArticleVisual } from '../components/news/NewsArticleVisual';
 import {
@@ -169,23 +170,23 @@ export function MarketNewsPage() {
         <div className="space-y-4 md:space-y-6">
           {/* Featured Story — Image strictly above headline & body */}
           {featured && (
-            <a
-              href={featured.url}
-              target="_blank"
-              rel="noopener noreferrer"
+            <article
               data-testid="news-featured-card"
               className="group flex flex-col gap-4 rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 md:p-5 transition-colors hover:border-nm-border"
             >
-              <NewsArticleVisual
-                src={featured.imageUrl}
-                alt={featured.title}
-                source={featured.source}
-                category={featured.category}
-                tags={featured.tags}
-                className="max-h-[300px]"
-              />
-              <div className="flex flex-col justify-between gap-3">
-                <div>
+              <Link
+                to={`/news/${encodeURIComponent(buildNewsArticleSlug(featured))}`}
+                className="flex flex-col gap-4"
+              >
+                <NewsArticleVisual
+                  src={featured.imageUrl}
+                  alt={featured.title}
+                  source={featured.source}
+                  category={featured.category}
+                  tags={featured.tags}
+                  className="max-h-[300px]"
+                />
+                <div className="flex flex-col justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-nm-text-muted">
                     <span className="font-semibold text-nm-green">Featured Dispatch</span>
                     <span aria-hidden="true">·</span>
@@ -197,41 +198,54 @@ export function MarketNewsPage() {
                       {formatRelativeTime(featured.timestampMs)}
                     </span>
                   </div>
-                  <h2 className="mt-2 text-lg md:text-xl font-semibold leading-snug text-nm-text-primary group-hover:text-nm-green transition-colors text-balance">
+                  <h2 className="text-lg md:text-xl font-semibold leading-snug text-nm-text-primary group-hover:text-nm-green transition-colors text-balance">
                     {featured.title}
                   </h2>
                   {featured.summary && (
-                    <p className="mt-2 text-xs md:text-sm leading-relaxed text-nm-text-secondary line-clamp-3">
+                    <p className="text-xs md:text-sm leading-relaxed text-nm-text-secondary line-clamp-3">
                       {featured.summary}
                     </p>
                   )}
                 </div>
+              </Link>
 
-                <div className="flex items-center justify-between gap-2 border-t border-nm-border-subtle pt-3 text-xs">
-                  <span className="text-nm-text-muted truncate">
-                    Topics: {featured.tags.join(' · ')}
-                  </span>
-                  <span className="inline-flex items-center gap-1 shrink-0 font-medium text-nm-text-primary group-hover:text-nm-green">
-                    <span>Read Original Article</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-nm-border-subtle pt-3 text-xs">
+                <span className="text-nm-text-muted truncate">
+                  Topics: {featured.tags.join(' · ')}
+                </span>
+                <div className="flex items-center gap-4 shrink-0">
+                  <Link
+                    to={`/news/${encodeURIComponent(buildNewsArticleSlug(featured))}`}
+                    className="font-medium text-nm-green hover:underline"
+                  >
+                    Read Dispatch
+                  </Link>
+                  <a
+                    href={featured.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-nm-text-secondary hover:text-nm-text-primary"
+                  >
+                    <span>Source</span>
                     <ExternalLink className="h-3.5 w-3.5" />
-                  </span>
+                  </a>
                 </div>
               </div>
-            </a>
+            </article>
           )}
 
           {/* Newsroom Grid — Image strictly above headline & body on every article */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {restArticles.map((article) => (
-              <a
+              <article
                 key={article.id}
-                href={article.url}
-                target="_blank"
-                rel="noopener noreferrer"
                 data-testid="news-article-card"
                 className="group flex flex-col justify-between rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 transition-colors hover:border-nm-border hover:bg-nm-bg-hover/60"
               >
-                <div className="space-y-3">
+                <Link
+                  to={`/news/${encodeURIComponent(buildNewsArticleSlug(article))}`}
+                  className="space-y-3 block"
+                >
                   <NewsArticleVisual
                     src={article.imageUrl}
                     alt={article.title}
@@ -256,16 +270,29 @@ export function MarketNewsPage() {
                       </p>
                     )}
                   </div>
-                </div>
+                </Link>
 
-                <div className="mt-4 flex items-center justify-between border-t border-nm-border-subtle pt-2.5 text-[11px] text-nm-text-muted">
+                <div className="mt-4 flex items-center justify-between gap-2 border-t border-nm-border-subtle pt-2.5 text-[11px] text-nm-text-muted">
                   <span className="truncate">{article.tags.join(' · ')}</span>
-                  <span className="inline-flex items-center gap-1 shrink-0 font-medium text-nm-text-secondary group-hover:text-nm-text-primary">
-                    <span>Read</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <Link
+                      to={`/news/${encodeURIComponent(buildNewsArticleSlug(article))}`}
+                      className="font-medium text-nm-green hover:underline"
+                    >
+                      Details
+                    </Link>
+                    <a
+                      href={article.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-nm-text-secondary hover:text-nm-text-primary"
+                    >
+                      <span>Source</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
                 </div>
-              </a>
+              </article>
             ))}
           </div>
         </div>

@@ -84,6 +84,7 @@ const KNOWN_PAPER_ROUTES = new Set<string>([
 
 const KNOWN_DYNAMIC_PREFIXES = [
   '/learning/',
+  '/news/',
   '/stocks/',
   '/global/stocks/',
   '/markets/indices/',
@@ -458,6 +459,67 @@ export function buildRouteSeoMetadata(
       { name: concept?.title ?? rawSlug, path: canonicalPath },
     ];
 
+    const jsonLd: Array<Record<string, unknown>> = [
+      orgJsonLd,
+      {
+        '@context': 'https://schema.org',
+        '@type': 'Article',
+        headline: lessonTitle,
+        description,
+        url: canonicalUrl,
+        author: { '@type': 'Organization', name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName },
+        publisher: { '@type': 'Organization', name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName, url: origin },
+        about: concept ? { '@type': 'DefinedTerm', name: concept.title, description: concept.shortMeaning } : undefined,
+      },
+      ...(concept
+        ? [
+            {
+              '@context': 'https://schema.org',
+              '@type': 'VideoObject',
+              name: concept.videoTitle,
+              description: concept.shortMeaning,
+              thumbnailUrl: `${origin}/pwa-512x512.png`,
+              uploadDate: NORTHMAN_ORGANIZATION_FACTS.commencementIso,
+              duration: `PT${concept.videoDurationSeconds}S`,
+              transcript: concept.videoScenes
+                .map((sc) => `${sc.title}: ${sc.narrationText}`)
+                .join(' '),
+              publisher: {
+                '@type': 'Organization',
+                name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName,
+                url: origin,
+              },
+            },
+          ]
+        : []),
+      buildBreadcrumbJsonLd(origin, breadcrumbs),
+    ];
+
+    return {
+      title,
+      description,
+      canonicalPath,
+      canonicalUrl,
+      robots,
+      ogType: 'article',
+      breadcrumbs,
+      jsonLd,
+    };
+  }
+
+  // Dynamic routes: /news/:slug
+  if (canonicalPath.startsWith('/news/')) {
+    const rawSlug = decodeURIComponent(canonicalPath.slice('/news/'.length));
+    const readable = rawSlug.split('--')[0].replace(/-/g, ' ').trim() || 'Market News Dispatch';
+    const title = overrides?.title ?? `${readable} | NorthMan Market News`;
+    const description =
+      overrides?.description ??
+      `Read financial market news coverage and source attribution for "${readable}" on NorthMan Analytics.`;
+    const breadcrumbs = [
+      { name: 'Home', path: '/' },
+      { name: 'Market News', path: '/news' },
+      { name: readable, path: canonicalPath },
+    ];
     return {
       title,
       description,
@@ -470,13 +532,15 @@ export function buildRouteSeoMetadata(
         orgJsonLd,
         {
           '@context': 'https://schema.org',
-          '@type': 'Article',
-          headline: lessonTitle,
+          '@type': 'NewsArticle',
+          headline: overrides?.title ?? readable,
           description,
           url: canonicalUrl,
-          author: { '@type': 'Organization', name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName },
-          publisher: { '@type': 'Organization', name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName, url: origin },
-          about: concept ? { '@type': 'DefinedTerm', name: concept.title, description: concept.shortMeaning } : undefined,
+          publisher: {
+            '@type': 'Organization',
+            name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName,
+            url: origin,
+          },
         },
         buildBreadcrumbJsonLd(origin, breadcrumbs),
       ],

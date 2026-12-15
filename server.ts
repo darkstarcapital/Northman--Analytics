@@ -1556,6 +1556,7 @@ async function startServer() {
           .status(ssr.httpStatus)
           .set({
             'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=0, must-revalidate',
             ...(ssr.httpStatus === 404 ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
           })
           .end(ssr.html);
@@ -1576,7 +1577,10 @@ async function startServer() {
       const ssr = await renderSsrPageHtml(distIndexHtml, '/', origin);
       res
         .status(ssr.httpStatus)
-        .set({ 'Content-Type': 'text/html; charset=utf-8' })
+        .set({
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=0, must-revalidate',
+        })
         .end(ssr.html);
     });
 
@@ -1600,6 +1604,7 @@ async function startServer() {
         .status(ssr.httpStatus)
         .set({
           'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=0, must-revalidate',
           ...(ssr.httpStatus === 404 ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
         })
         .end(ssr.html);
