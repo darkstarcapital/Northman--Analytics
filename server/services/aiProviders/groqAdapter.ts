@@ -1,0 +1,174 @@
+import {
+  AiProviderError,
+  parseRetryAfterHeader,
+  type AiFailureCategory,
+  type ProviderGenerateResult,
+  type SimpleTextMessage,
+  type TextGenerationProviderAdapter,
+} from './types.ts';
+
+const GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions';
+// Default to Groq's free-tier open-weights model; configurable via GROQ_MODEL without code changes
+const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
+
+export interface GroqAdapterOptions {
+  apiKey?: string;
+  model?: string;
+  fetchImpl?: typeof fetch;
+}
+
+function classifyGroqHttpFailure(status: number, bodyText: string): AiFailureCategory {
+  const lower = bodyText.toLowerCase();
+  if (status === 401 || status === 403 || lower.includes('invalid_api_key') || lower.includes('invalid api key')) {
+    return 'fatal_auth';
+  }
+  if (status === 400 || status === 404 || status === 422) {
+    return 'invalid_request';
+  }
+  if (status === 429) {
+    if (lower.includes('daily') || lower.includes('quota') || lower.includes('tokens per day') || lower.includes('requests per day')) {
+      return 'quota_exhausted';
+    }
+    return 'rate_limit';
+  }
+  if (status === 408 || status === 504) {
+    return 'timeout';
+  }
+  if (status === 500 || status === 502 || status === 503) {
+    return 'transient_demand';
+  }
+  return 'unknown';
+}
+
+export class GroqAdapter implements TextGenerationProviderAdapter {
+  readonly id = 'groq' as const;
+  readonly displayName = 'Groq';
+  private readonly explicitApiKey?: string;
+  private readonly explicitModel?: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(opts: GroqAdapterOptions = {}) {
+    this.explicitApiKey = opts.apiKey;
+    this.explicitModel = opts.model;
+    this.fetchImpl = opts.fetchImpl ?? fetch;
+  }
+
+  private getApiKey(): string {
+    return (this.explicitApiKey ?? process.env.GROQ_API_KEY ?? '').trim();
+  }
+
+  private getModel(): string {
+    const candidate = (this.explicitModel ?? process.env.GROQ_MODEL ?? '').trim();
+    if (!candidate) return DEFAULT_GROQ_MODEL;
+    // Allow safe alphanumeric/slash/hyphen/dot/underscore model IDs only
+    if (!/^[a-zA-Z0-9._:/-]{3,80}$/.test(candidate)) {
+      return DEFAULT_GROQ_MODEL;
+    }
+    return candidate;
+  }
+
+  isConfigured(): boolean {
+    return this.getApiKey().length > 0;
+  }
+
+  getModelLabel(): string {
+    return this.getModel();
+  }
+
+  async generateText(req: {
+    systemInstruction: string;
+    messages: SimpleTextMessage[];
+    maxOutputTokens: number;
+    timeoutMs: number;
+  }): Promise<ProviderGenerateResult> {
+    const apiKey = this.getApiKey();
+    if (!apiKey) {
+      throw new AiProviderError('groq', 'unavailable', 'Groq provider is not configured.');
+    }
+
+    const model = this.getModel();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), req.timeoutMs);
+
+    // Strip any unsupported OpenAI parameters (logprobs, logit_bias, top_logprobs, messages[].name)
+    const cleanMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+      { role: 'system', content: req.systemInstruction },
+      ...req.messages
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({
+          role: m.role,
+          content: String(m.content ?? '').slice(0, 6000),
+        })),
+    ];
+
+    try {
+      const response = await this.fetchImpl(GROQ_CHAT_COMPLETIONS_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: cleanMessages,
+          max_tokens: Math.min(2048, Math.max(128, Math.floor(req.maxOutputTokens))),
+          temperature: 0.25,
+          stream: false,
+        }),
+        signal: controller.signal,
+      });
+
+      const retryAfterMs = parseRetryAfterHeader(response.headers.get('retry-after'));
+
+      if (!response.ok) {
+        let errorSnippet = '';
+        try {
+          errorSnippet = (await response.text()).slice(0, 500);
+        } catch {
+          errorSnippet = '';
+        }
+        const category = classifyGroqHttpFailure(response.status, errorSnippet);
+        throw new AiProviderError(
+          'groq',
+          category,
+          `Groq HTTP ${response.status}`,
+          { statusCode: response.status, retryAfterMs }
+        );
+      }
+
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new AiProviderError('groq', 'malformed_response', 'Groq returned non-JSON payload.');
+      }
+
+      const choices = (payload as { choices?: Array<{ message?: { content?: unknown }; finish_reason?: string }> })?.choices;
+      const first = Array.isArray(choices) ? choices[0] : undefined;
+      const rawContent = first?.message?.content;
+      const text = typeof rawContent === 'string' ? rawContent.trim() : '';
+
+      if (!text) {
+        throw new AiProviderError('groq', 'malformed_response', 'Groq returned an empty or invalid message payload.');
+      }
+
+      return {
+        providerId: 'groq',
+        modelUsed: model,
+        text,
+        finishReason: typeof first?.finish_reason === 'string' ? first.finish_reason : undefined,
+      };
+    } catch (err) {
+      if (err instanceof AiProviderError) throw err;
+      if ((err as { name?: string })?.name === 'AbortError') {
+        throw new AiProviderError('groq', 'timeout', `Groq request timed out after ${req.timeoutMs}ms`);
+      }
+      const msg = String((err as Error)?.message ?? 'Groq network error').slice(0, 200);
+      throw new AiProviderError('groq', 'transient_demand', msg);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export const defaultGroqAdapter = new GroqAdapter();

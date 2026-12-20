@@ -232,8 +232,48 @@ export interface AiChatMessage {
   citations?: AiCitation[];
   followUpQuestions?: string[];
   modelUsed?: string;
+  providerId?: 'gemini' | 'groq' | 'data_assist';
+  providerStatus?:
+    | 'ai_available'
+    | 'fallback_provider'
+    | 'capacity_limited'
+    | 'personal_limit_reached'
+    | 'provider_quota_exhausted'
+    | 'data_assist'
+    | 'all_providers_unavailable';
+  isDataAssist?: boolean;
+  cached?: boolean;
   error?: string;
   createdAt: string;
+}
+
+export interface AiPublicStatusResponse {
+  status:
+    | 'ai_available'
+    | 'fallback_provider'
+    | 'capacity_limited'
+    | 'personal_limit_reached'
+    | 'provider_quota_exhausted'
+    | 'data_assist'
+    | 'all_providers_unavailable';
+  activeProvider: 'gemini' | 'groq' | 'data_assist';
+  providers: Array<{
+    id: 'gemini' | 'groq';
+    configured: boolean;
+    available: boolean;
+    modelLabel: string;
+    cooldownRemainingSec: number;
+  }>;
+  dataAssistAvailable: boolean;
+  limits: {
+    dailyLimit: number;
+    minuteLimit: number;
+    maxPromptChars: number;
+    usedToday: number;
+    remainingToday: number;
+    remainingThisMinute: number;
+  };
+  notice: string;
 }
 
 export interface AiConversationSummary {

@@ -153,6 +153,126 @@
   animation-play-state: paused;
 }
 
+@keyframes nm-intro-draw {
+  from {
+    stroke-dashoffset: 32;
+    opacity: 0.25;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes nm-intro-tip-draw {
+  from {
+    stroke-dashoffset: 14;
+    opacity: 0;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes nm-intro-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes nm-intro-fade-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+}
+
+@keyframes nm-route-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.nm-intro-stroke-main {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  animation: nm-intro-draw 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.nm-intro-stroke-tip {
+  stroke-dasharray: 14;
+  stroke-dashoffset: 14;
+  animation: nm-intro-tip-draw 220ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
+}
+
+.nm-intro-mark-box {
+  animation: nm-intro-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nm-intro-wordmark {
+  opacity: 0;
+  animation: nm-intro-rise 300ms cubic-bezier(0.22, 1, 0.36, 1) 180ms forwards;
+}
+
+.nm-intro-tagline {
+  opacity: 0;
+  animation: nm-intro-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) 290ms forwards;
+}
+
+.nm-intro-exit {
+  animation: nm-intro-fade-out 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.nm-route-enter {
+  animation: nm-route-enter 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nm-msg-enter {
+  animation: nm-route-enter 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nm-legal-document {
+  background-color: #faf9f6 !important;
+  color: #1e293b !important;
+}
+
+@media print {
+  .nm-legal-no-print,
+  .nm-intro-overlay {
+    display: none !important;
+  }
+
+  .nm-legal-document {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .nm-legal-document article {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  .nm-legal-document section {
+    break-inside: avoid;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -167,6 +287,15 @@
   }
 
   .nm-ticker-track {
+    animation: none !important;
+  }
+
+  .nm-intro-overlay {
+    display: none !important;
+  }
+
+  .nm-route-enter,
+  .nm-msg-enter {
     animation: none !important;
   }
 }

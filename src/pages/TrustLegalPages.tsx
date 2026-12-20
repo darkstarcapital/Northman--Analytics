@@ -1,265 +1,322 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, BookOpen, FileText, Lock, Mail, Scale, ShieldAlert } from 'lucide-react';
+import { ArrowRight, Mail } from 'lucide-react';
 import { NORTHMAN_ORGANIZATION_FACTS } from '../data/aboutNorthManData';
+import { LegalDocumentLayout } from '../components/legal/LegalDocumentLayout';
+import {
+  AI_DISCLOSURE_SECTIONS,
+  COOKIES_STORAGE_SECTIONS,
+  LEGAL_DOC_NAV_LINKS,
+  LEGAL_EFFECTIVE_DATE,
+  MARKET_DATA_SECTIONS,
+  PRIVACY_POLICY_SECTIONS,
+  PRIVACY_RIGHTS_SECTIONS,
+  RISK_DISCLOSURE_SECTIONS,
+  TERMS_OF_USE_SECTIONS,
+} from '../data/legalDocuments';
 
-function TrustShell({
-  badge,
-  title,
-  subtitle,
-  icon,
-  children,
-}: {
-  badge: string;
-  title: string;
-  subtitle: string;
-  icon: React.ReactNode;
-  children: React.ReactNode;
-}) {
+export function LegalCenterPage() {
+  const docs = LEGAL_DOC_NAV_LINKS.filter((d) => d.to !== '/legal');
   return (
-    <div className="mx-auto max-w-4xl space-y-5 pb-10">
-      <Link
-        to="/about"
-        className="inline-flex items-center gap-1.5 text-xs font-mono text-nm-text-secondary hover:text-nm-green transition-colors"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Back to About NorthMan Analytics</span>
-      </Link>
-
-      <header className="rounded-xl border border-nm-border bg-nm-bg-card p-6 space-y-2.5">
-        <div className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-nm-green">
-          {icon}
-          <span>{badge}</span>
-        </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-nm-text-primary">{title}</h1>
-        <p className="text-xs sm:text-sm text-nm-text-secondary leading-relaxed">{subtitle}</p>
-      </header>
-
-      <div className="rounded-xl border border-nm-border bg-nm-bg-card p-6 space-y-5 text-xs sm:text-[13.5px] leading-relaxed text-nm-text-secondary">
-        {children}
+    <LegalDocumentLayout
+      breadcrumbLabel="Legal & Governance"
+      categoryLabel="NorthMan Governance"
+      title="Legal & Governance Center"
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="Authoritative legal policies, privacy disclosures, risk notices, browser storage details, and third-party data boundaries governing NorthMan Analytics."
+      currentPath="/legal"
+    >
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+        {docs.map((doc) => (
+          <Link
+            key={doc.to}
+            to={doc.to}
+            className="group rounded-md border border-[#E2E8F0] bg-[#FAF9F6] p-5 hover:border-[#0F172A] hover:bg-white transition-colors space-y-2"
+          >
+            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#059669]">
+              {doc.category}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[17px] font-semibold text-[#0F172A] leading-snug">
+                {doc.label}
+              </h2>
+              <ArrowRight
+                className="h-4 w-4 text-[#64748B] group-hover:text-[#0F172A] shrink-0 transition-colors"
+                aria-hidden="true"
+              />
+            </div>
+            <p className="text-[13.5px] leading-relaxed text-[#475569]">{doc.summary}</p>
+          </Link>
+        ))}
       </div>
-    </div>
+
+      <div className="mt-8 border-t border-[#E2E8F0] pt-6 grid grid-cols-1 sm:grid-cols-3 gap-4 text-[13.5px]">
+        <Link
+          to="/methodology"
+          className="rounded-md border border-[#E2E8F0] bg-white p-4 hover:border-[#0F172A] transition-colors"
+        >
+          <div className="font-semibold text-[#0F172A]">Research Methodology</div>
+          <p className="mt-1 text-[12.5px] text-[#475569]">
+            Formulas, bond DCF conventions, and RiskRay structure.
+          </p>
+        </Link>
+        <Link
+          to="/editorial-standards"
+          className="rounded-md border border-[#E2E8F0] bg-white p-4 hover:border-[#0F172A] transition-colors"
+        >
+          <div className="font-semibold text-[#0F172A]">Editorial Standards</div>
+          <p className="mt-1 text-[12.5px] text-[#475569]">
+            Data freshness taxonomy and zero-fabrication rules.
+          </p>
+        </Link>
+        <Link
+          to="/contact"
+          className="rounded-md border border-[#E2E8F0] bg-white p-4 hover:border-[#0F172A] transition-colors"
+        >
+          <div className="font-semibold text-[#0F172A]">Official Contact</div>
+          <p className="mt-1 text-[12.5px] text-[#475569]">
+            Verified email channel and MSME registration details.
+          </p>
+        </Link>
+      </div>
+    </LegalDocumentLayout>
+  );
+}
+
+export function TermsPage() {
+  return (
+    <LegalDocumentLayout
+      breadcrumbLabel="Terms of Use"
+      categoryLabel="Platform Governance"
+      title="Terms of Use"
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="These Terms of Use define the rules, informational boundaries, account responsibilities, simulator limits, and legal framework governing access to NorthMan Analytics."
+      sections={TERMS_OF_USE_SECTIONS}
+      currentPath="/terms"
+    />
+  );
+}
+
+export function PrivacyPolicyPage() {
+  return (
+    <LegalDocumentLayout
+      breadcrumbLabel="Privacy Policy"
+      categoryLabel="Data Protection"
+      title="Privacy Policy"
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="This policy describes exactly what information NorthMan Analytics handles across public guest browsing, NorthMan AI prompts, optional Google Sign-In, and Paper Trading workspaces — without hiding behind vague boilerplate."
+      sections={PRIVACY_POLICY_SECTIONS}
+      currentPath="/privacy"
+    />
+  );
+}
+
+export function RiskDisclosurePage() {
+  return (
+    <LegalDocumentLayout
+      breadcrumbLabel="Risk Disclosure"
+      categoryLabel="Financial Information & Risk Disclaimer"
+      title="Financial Information & Risk Disclaimer"
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="Important notice explaining market risks, non-advisory regulatory boundaries, delayed or cached feeds, analytical formula limits, AI synthesis risks, and Paper Trading simulation constraints."
+      sections={RISK_DISCLOSURE_SECTIONS}
+      currentPath="/risk-disclosure"
+    />
+  );
+}
+
+export function AiDisclosurePage() {
+  return (
+    <LegalDocumentLayout
+      breadcrumbLabel="AI Disclosure"
+      categoryLabel="Automated Systems"
+      title="AI Use & Limitations Disclosure"
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="How NorthMan AI processes financial research queries across free-tier language models, how deterministic Data Assist operates during outages, and what limitations users should keep in mind."
+      sections={AI_DISCLOSURE_SECTIONS}
+      currentPath="/legal/ai-disclosure"
+    />
+  );
+}
+
+export function CookiesPolicyPage() {
+  return (
+    <LegalDocumentLayout
+      breadcrumbLabel="Cookies & Browser Storage"
+      categoryLabel="Browser Storage"
+      title="Cookies & Browser Storage Policy"
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="A complete, transparent inventory of browser storage, service-worker caches, and authentication SDK storage used by NorthMan Analytics. NorthMan sets zero tracking or advertising cookies."
+      sections={COOKIES_STORAGE_SECTIONS}
+      currentPath="/legal/cookies"
+    />
+  );
+}
+
+export function MarketDataNoticePage() {
+  return (
+    <LegalDocumentLayout
+      breadcrumbLabel="Market Data Notice"
+      categoryLabel="Third-Party Information"
+      title="Market Data & Third-Party Information Notice"
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="Details covering public and third-party financial data sources, freshness labels, exchange non-affiliation, proprietary sector groupings, and news attribution."
+      sections={MARKET_DATA_SECTIONS}
+      currentPath="/legal/market-data"
+    />
+  );
+}
+
+export function PrivacyRightsPage() {
+  return (
+    <LegalDocumentLayout
+      breadcrumbLabel="Privacy Rights & Grievance"
+      categoryLabel="User Rights"
+      title="Privacy Rights & Grievance Information"
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="Practical guide showing which data-deletion and export controls are available directly inside NorthMan Analytics today and how to submit privacy or grievance inquiries by email."
+      sections={PRIVACY_RIGHTS_SECTIONS}
+      currentPath="/legal/privacy-rights"
+    />
   );
 }
 
 export function ContactPage() {
   const facts = NORTHMAN_ORGANIZATION_FACTS;
   return (
-    <TrustShell
-      badge="Official Contact"
+    <LegalDocumentLayout
+      breadcrumbLabel="Contact"
+      categoryLabel="Official Contact"
       title="Contact NorthMan Analytics"
-      subtitle="Verified electronic contact channel and MSME operational jurisdiction."
-      icon={<Mail className="h-4 w-4" aria-hidden="true" />}
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="Verified electronic contact channel and MSME operational jurisdiction for platform support, editorial corrections, data inquiries, and legal notices."
+      currentPath="/contact"
     >
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="rounded-lg border border-nm-border-subtle bg-nm-bg-elevated p-4 space-y-2">
-          <div className="text-xs font-semibold text-nm-text-primary">Official Email</div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2">
+        <div className="rounded-md border border-[#E2E8F0] bg-[#FAF9F6] p-5 space-y-2.5">
+          <div className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B]">
+            Official Email
+          </div>
           <a
             href={`mailto:${facts.officialEmail}`}
-            className="inline-flex items-center gap-1.5 font-mono text-xs text-nm-green hover:underline break-all"
+            className="inline-flex items-center gap-2 font-mono text-[14px] font-medium text-[#059669] hover:underline break-all"
           >
-            <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <Mail className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{facts.officialEmail}</span>
           </a>
-          <p className="text-xs text-nm-text-muted">
-            Use this address for data verification queries, editorial corrections, and platform support.
+          <p className="text-[13.5px] leading-relaxed text-[#475569]">
+            Use this address for data verification queries, editorial corrections, privacy notices, and platform support.
           </p>
         </div>
 
-        <div className="rounded-lg border border-nm-border-subtle bg-nm-bg-elevated p-4 space-y-2">
-          <div className="text-xs font-semibold text-nm-text-primary">Registered Location</div>
-          <p className="text-xs text-nm-text-primary font-medium">
+        <div className="rounded-md border border-[#E2E8F0] bg-[#FAF9F6] p-5 space-y-2.5">
+          <div className="text-[12px] font-semibold uppercase tracking-wider text-[#64748B]">
+            Registered Operational Details
+          </div>
+          <p className="text-[14px] font-semibold text-[#0F172A]">
             {facts.registeredLocation.displayLine}
           </p>
-          <p className="text-xs font-mono text-nm-text-muted">
-            URN: {facts.udyamRegistrationNumber}
+          <p className="text-[13px] font-mono text-[#475569]">
+            MSME Udyam Reg: {facts.udyamRegistrationNumber}
+          </p>
+          <p className="text-[13px] text-[#475569]">
+            Classification: Micro Enterprise (Services · NIC 63121, 63122)
           </p>
         </div>
       </div>
 
-      <p className="text-xs text-nm-text-muted">
-        NorthMan Analytics does not solicit client funds, provide personalized portfolio management, or
-        offer brokerage onboarding.
+      <p className="mt-6 text-[13.5px] leading-relaxed text-[#475569]">
+        NorthMan Analytics does not solicit client funds, provide personalized portfolio management, or offer brokerage onboarding.
       </p>
-    </TrustShell>
-  );
-}
-
-export function PrivacyPolicyPage() {
-  return (
-    <TrustShell
-      badge="Privacy & Data Protection"
-      title="Privacy Policy"
-      subtitle="How NorthMan Analytics treats guest research sessions, browser storage, and optional Google Sign-In workspaces."
-      icon={<Lock className="h-4 w-4" aria-hidden="true" />}
-    >
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">1. Guest Research &amp; Local Preferences</h2>
-        <p>
-          Public market research, asset intelligence, learning lessons, and Sector Indices operate without
-          requiring an account. Browser local storage is used strictly to remember your theme choice
-          (Dark, Light, or System), watchlist items, and guest NorthMan AI thread identifier.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">2. Optional Google Sign-In &amp; Paper Trading</h2>
-        <p>
-          When you voluntarily sign in with Google for Paper Trading or theme/preference synchronization,
-          authentication tokens and workspace records are isolated per user UID in Firebase Authentication /
-          Firestore and the Paper Trading database.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">3. Data Deletion &amp; Contact</h2>
-        <p>
-          Signed-in users can delete Paper Trading accounts and conversation threads directly within settings.
-          Formal privacy compliance contact details beyond{' '}
-          <span className="font-mono text-nm-text-primary">northmananalytics@gmail.com</span> are marked
-          [Owner Review Required] before publication of any statutory Grievance Officer schedule.
-        </p>
-      </section>
-    </TrustShell>
-  );
-}
-
-export function TermsPage() {
-  return (
-    <TrustShell
-      badge="Platform Governance"
-      title="Terms of Use"
-      subtitle="Conditions governing informational use of NorthMan Analytics and its isolated simulator tools."
-      icon={<Scale className="h-4 w-4" aria-hidden="true" />}
-    >
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">1. Informational &amp; Educational Scope</h2>
-        <p>
-          NorthMan Analytics provides financial telemetry, structured calculators, RiskRay framework diagnostics,
-          educational videos, and AI research synthesis strictly for informational and educational study. Nothing
-          published on this platform constitutes personalized investment advice, buy/sell recommendations, or
-          tax/legal counsel.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">2. Paper Trading Simulator</h2>
-        <p>
-          NorthMan Paper Trading operates exclusively on virtual capital. Simulated fills, margin balances, and
-          journal statistics involve zero real-money execution and do not guarantee equivalent live brokerage liquidity.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">3. Governing Terms</h2>
-        <p>
-          Specific commercial licensing clauses and formal arbitration venue wording remain [Owner Review Required]
-          prior to commercial enterprise subscriptions.
-        </p>
-      </section>
-    </TrustShell>
-  );
-}
-
-export function RiskDisclosurePage() {
-  return (
-    <TrustShell
-      badge="Important Notice"
-      title="Risk Disclosure"
-      subtitle="Market volatility, feed latency boundaries, and regulatory classification clarity."
-      icon={<ShieldAlert className="h-4 w-4" aria-hidden="true" />}
-    >
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">1. Regulatory Classification</h2>
-        <p>{NORTHMAN_ORGANIZATION_FACTS.regulatoryBoundaryNote}</p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">2. Market &amp; Fixed-Income Risks</h2>
-        <p>
-          Equities, mutual funds, ETFs, and debt instruments carry capital, liquidity, credit-spread, and
-          interest-rate duration risks. Historical volatility or past scheme returns do not assure future results.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">3. Feed Status &amp; Offline Caching</h2>
-        <p>
-          Quotes may reflect delayed public exchange feeds or prior market-close snapshots depending on exchange
-          hours and connectivity. Cached PWA pages display an offline indicator and must never be treated as
-          real-time trading prices.
-        </p>
-      </section>
-    </TrustShell>
+    </LegalDocumentLayout>
   );
 }
 
 export function MethodologyPage() {
   return (
-    <TrustShell
-      badge="Quantitative Architecture"
+    <LegalDocumentLayout
+      breadcrumbLabel="Methodology"
+      categoryLabel="Quantitative Architecture"
       title="Research & Calculation Methodology"
-      subtitle="Transparent formulas, deterministic engines, and benchmark constructions across NorthMan Analytics."
-      icon={<FileText className="h-4 w-4" aria-hidden="true" />}
-    >
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">1. NorthMan Proprietary Indices</h2>
-        <p>
-          Defense, Bank, and IT benchmarks track curated NSE-listed sector constituents with transparent weightings,
-          aggregate valuation ratios, and market-status annotations.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">2. Fixed Income &amp; Bond DCF Engine</h2>
-        <p>
-          Debt valuations discount exact remaining coupon and principal cashflows using ACT/365, ACT/ACT, or 30/360
-          day-count conventions to compute YTM, Macaulay/Modified Duration, Convexity, DV01, and ±50/±100 bps shock tables.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">3. NorthMan AI Verification Workflow</h2>
-        <p>
-          NorthMan AI routes security lookups through deterministic backend analytical tools before synthesis, separates
-          fundamentals from technical momentum, and explicitly labels unavailable disclosures.
-        </p>
-      </section>
-    </TrustShell>
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="Transparent overview of formulas, deterministic engines, and benchmark constructions across NorthMan Analytics."
+      currentPath="/methodology"
+      sections={[
+        {
+          id: 'indices',
+          number: '1',
+          title: 'NorthMan Sector Benchmarks',
+          paragraphs: [
+            'Curated Defense, Bank, and IT views group listed NSE sector constituents with documented weightings, aggregate valuation multiples, and explicit market-status annotations. They are informational thematic views rather than official exchange-traded indices.',
+          ],
+        },
+        {
+          id: 'fixed-income',
+          number: '2',
+          title: 'Fixed Income & Bond DCF Engine',
+          paragraphs: [
+            'Debt valuations discount remaining coupon and principal cashflows using ACT/365, ACT/ACT, or 30/360 day-count conventions to compute YTM, Macaulay and Modified Duration, Convexity, DV01, and ±50/±100 bps shock tables.',
+          ],
+        },
+        {
+          id: 'ai-workflow',
+          number: '3',
+          title: 'NorthMan AI Verification Workflow',
+          paragraphs: [
+            'When primary AI services are active, NorthMan AI routes security lookups through deterministic backend analytical tools before synthesis, separates fundamental context from short-term technical momentum, and explicitly flags unavailable disclosures.',
+          ],
+        },
+      ]}
+    />
   );
 }
 
 export function EditorialStandardsPage() {
   return (
-    <TrustShell
-      badge="Transparency & Accuracy"
+    <LegalDocumentLayout
+      breadcrumbLabel="Editorial Standards"
+      categoryLabel="Transparency & Accuracy"
       title="Editorial & Data Integrity Standards"
-      subtitle="Principles governing data sourcing, citation, and zero fabrication across NorthMan Analytics."
-      icon={<BookOpen className="h-4 w-4" aria-hidden="true" />}
-    >
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">1. Zero Fabricated Market Figures</h2>
-        <p>
-          Missing fundamentals, institutional holdings, credit ratings, or intraday iNAV values are marked UNAVAILABLE
-          rather than substituted with estimates or zeros.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">2. Clear Status Taxonomy</h2>
-        <p>
-          Every widget communicates data freshness honestly (LIVE, DELAYED, CLOSED, HISTORICAL, DISCLOSED, CALCULATED,
-          ESTIMATED) alongside observation dates.
-        </p>
-      </section>
-
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-nm-text-primary">3. Illustrative Educational Examples</h2>
-        <p>
-          Every worked calculation inside the Learning Academy is explicitly labeled as an illustrative example rather
-          than live issuer performance.
-        </p>
-      </section>
-    </TrustShell>
+      effectiveDate={LEGAL_EFFECTIVE_DATE}
+      lastUpdated={LEGAL_EFFECTIVE_DATE}
+      intro="Principles governing data sourcing, freshness attribution, and zero fabrication across NorthMan Analytics."
+      currentPath="/editorial-standards"
+      sections={[
+        {
+          id: 'zero-fabrication',
+          number: '1',
+          title: 'Zero Fabricated Market Figures',
+          paragraphs: [
+            'Missing fundamentals, institutional holdings, credit ratings, or intraday iNAV values are marked UNAVAILABLE rather than substituted with estimates or zeros.',
+          ],
+        },
+        {
+          id: 'status-taxonomy',
+          number: '2',
+          title: 'Clear Status Taxonomy',
+          paragraphs: [
+            'Widgets communicate data freshness honestly (LIVE, DELAYED, CLOSED, HISTORICAL, DISCLOSED, CALCULATED, ESTIMATED, UNAVAILABLE) alongside observation dates.',
+          ],
+        },
+        {
+          id: 'illustrative-examples',
+          number: '3',
+          title: 'Illustrative Educational Examples',
+          paragraphs: [
+            'Every worked calculation inside the Learning Academy is explicitly labeled as an illustrative example rather than live issuer performance.',
+          ],
+        },
+      ]}
+    />
   );
 }

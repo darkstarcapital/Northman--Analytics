@@ -48,7 +48,8 @@ import { fixedIncomeService } from './server/services/fixedIncomeService.ts';
 import { searchAllAssetClasses } from './server/services/multiAssetSearchService.ts';
 import { fetchLiveRssNews } from './server/services/newsService.ts';
 import { isValidGuestSessionId, northmanAiStore, type CallerIdentity } from './server/services/northmanAiStore.ts';
-import { runNorthManAiTurn } from './server/services/northmanAiOrchestrator.ts';
+import { getNorthManAiPublicStatus, runNorthManAiTurn } from './server/services/northmanAiOrchestrator.ts';
+import { getAiLimitsConfig } from './server/services/aiProviders/types.ts';
 import { resolvePortfolioViaService } from './server/services/northmanAiTools.ts';
 import type { AiDepthMode, AiPageContext, ResearchPortfolioHoldingInput } from './src/types/northmanAi.ts';
 import type { DayCountConvention } from './src/types/multiAsset.ts';
@@ -1044,22 +1045,66 @@ app.post('/api/ai/portfolio/analyze', async (req, res) => {
   }
 });
 
+app.get('/api/ai/status', async (req, res) => {
+  try {
+    const resolved = await resolveAiCallerIdentity(req);
+    const callerKey =
+      resolved.ok && resolved.caller
+        ? resolved.caller.ownerUid
+          ? `u:${resolved.caller.ownerUid}`
+          : `g:${resolved.caller.guestSessionId}`
+        : `ip:${req.ip ?? 'anon'}`;
+    const status = getNorthManAiPublicStatus(callerKey);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(status);
+  } catch {
+    res.status(500).json({ error: 'Unable to check AI service status' });
+  }
+});
+
 app.post('/api/ai/chat', async (req, res) => {
   const resolved = await resolveAiCallerIdentity(req);
   if (!resolved.ok || !resolved.caller) {
     return res.status(resolved.status ?? 400).json({ error: resolved.error });
   }
 
-  const rateKey = resolved.caller.ownerUid ?? resolved.caller.guestSessionId ?? req.ip ?? 'anon';
-  const rl = northmanAiStore.checkRateLimit(`ai:${rateKey}`, 30, 5 * 60 * 1000);
-  if (!rl.allowed) {
-    res.setHeader('Retry-After', String(rl.retryAfterSec));
-    return res.status(429).json({ error: `Rate limit exceeded. Please wait ${rl.retryAfterSec}s before sending another query.` });
+  const limits = getAiLimitsConfig();
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+  if (!query || query.length > limits.maxPromptChars) {
+    return res.status(400).json({
+      error: `Query must be between 1 and ${limits.maxPromptChars.toLocaleString('en-IN')} characters.`,
+    });
   }
 
-  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-  if (!query || query.length > 2600) {
-    return res.status(400).json({ error: 'Query must be between 1 and 2,600 characters.' });
+  const callerKey = resolved.caller.ownerUid
+    ? `u:${resolved.caller.ownerUid}`
+    : `g:${resolved.caller.guestSessionId}`;
+
+  const quota = northmanAiStore.checkAndConsumePersistentQuota({
+    callerKey,
+    ipAddress: req.ip ?? null,
+    dailyLimit: limits.dailyLimit,
+    minuteLimit: limits.minuteLimit,
+    ipDailyLimit: limits.ipDailyLimit,
+    ipMinuteLimit: limits.ipMinuteLimit,
+    consume: true,
+  });
+
+  if (!quota.allowed) {
+    res.setHeader('Retry-After', String(quota.retryAfterSec));
+    const msg =
+      quota.reason === 'daily_limit'
+        ? `You have reached today's free NorthMan AI limit (${limits.dailyLimit} queries per day). Your terminal workspaces and RiskRay tools remain fully open.`
+        : quota.reason === 'minute_limit'
+          ? `Please wait ${quota.retryAfterSec}s before sending another question (limit: ${limits.minuteLimit} per minute).`
+          : `NorthMan AI is experiencing heavy traffic from your network. Please wait ${quota.retryAfterSec}s and try again.`;
+    return res.status(429).json({
+      error: msg,
+      code: quota.reason,
+      retryAfterSec: quota.retryAfterSec,
+      remainingToday: quota.remainingToday,
+      dailyLimit: quota.dailyLimit,
+    });
   }
 
   const rawDepth = req.body?.depthMode;

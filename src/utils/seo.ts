@@ -350,6 +350,36 @@ const STATIC_ROUTE_SEO: Record<string, StaticSeoEntry> = {
       'Learn how NorthMan Analytics distinguishes live feeds from historical snapshots and enforces zero fabricated financial data.',
     crumb: 'Editorial Standards',
   },
+  '/legal': {
+    title: 'Legal & Governance Center — NorthMan Analytics',
+    description:
+      'Access NorthMan Analytics Terms of Use, Privacy Policy, Risk Disclosure, AI Disclosure, Cookies & Storage Policy, Market Data Notice, and Privacy Rights.',
+    crumb: 'Legal Center',
+  },
+  '/legal/ai-disclosure': {
+    title: 'AI Use & Limitations Disclosure — NorthMan Analytics',
+    description:
+      'Understand how NorthMan AI routes requests across free-tier models, handles guest limits, and provides deterministic Data Assist fallback.',
+    crumb: 'AI Disclosure',
+  },
+  '/legal/cookies': {
+    title: 'Cookies & Browser Storage Policy — NorthMan Analytics',
+    description:
+      'Transparent inventory of zero tracking cookies, localStorage keys, Firebase authentication storage, and PWA caches used on NorthMan Analytics.',
+    crumb: 'Cookies & Storage',
+  },
+  '/legal/market-data': {
+    title: 'Market Data & Third-Party Information Notice — NorthMan Analytics',
+    description:
+      'Review financial data sources, freshness statuses, exchange non-affiliation, and news attribution on NorthMan Analytics.',
+    crumb: 'Market Data Notice',
+  },
+  '/legal/privacy-rights': {
+    title: 'Privacy Rights & Grievance Information — NorthMan Analytics',
+    description:
+      'Learn how to export or delete data inside NorthMan Analytics and reach our privacy and grievance contact channel.',
+    crumb: 'Privacy Rights',
+  },
   '/ai': {
     title: 'NorthMan AI — Financial Intelligence Analyst | NorthMan Analytics',
     description: 'Interactive multi-asset financial research workspace inside NorthMan Analytics.',

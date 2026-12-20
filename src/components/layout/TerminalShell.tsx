@@ -293,20 +293,30 @@ const MORE_SHEET_SECTIONS: {
 ];
 
 const MORE_TRUST_LINKS: { label: string; to: string }[] = [
-  { label: 'Editorial Standards', to: '/editorial-standards' },
+  { label: 'Legal Center', to: '/legal' },
+  { label: 'Terms of Use', to: '/terms' },
+  { label: 'Privacy Policy', to: '/privacy' },
   { label: 'Risk Disclosure', to: '/risk-disclosure' },
+  { label: 'AI Disclosure', to: '/legal/ai-disclosure' },
+  { label: 'Cookies & Storage', to: '/legal/cookies' },
+  { label: 'Market Data Notice', to: '/legal/market-data' },
+  { label: 'Privacy Rights', to: '/legal/privacy-rights' },
+  { label: 'Editorial Standards', to: '/editorial-standards' },
   { label: 'Contact', to: '/contact' },
-  { label: 'Privacy', to: '/privacy' },
-  { label: 'Terms', to: '/terms' },
 ];
 
 const ROUTE_BREADCRUMBS: Record<string, string[]> = {
   '/': ['Overview', 'Terminal Overview'],
   '/about': ['Platform', 'About NorthMan'],
   '/contact': ['Platform', 'Contact'],
+  '/legal': ['Legal', 'Legal Center'],
   '/privacy': ['Legal', 'Privacy Policy'],
   '/terms': ['Legal', 'Terms of Use'],
   '/risk-disclosure': ['Legal', 'Risk Disclosure'],
+  '/legal/ai-disclosure': ['Legal', 'AI Disclosure'],
+  '/legal/cookies': ['Legal', 'Cookies & Storage'],
+  '/legal/market-data': ['Legal', 'Market Data Notice'],
+  '/legal/privacy-rights': ['Legal', 'Privacy Rights'],
   '/methodology': ['Platform', 'Methodology'],
   '/editorial-standards': ['Platform', 'Editorial Standards'],
   '/markets': ['Markets', 'Market Monitor'],
@@ -352,9 +362,14 @@ const RESEARCH_PATHS = [
 const MORE_PATHS = [
   '/about',
   '/contact',
+  '/legal',
   '/privacy',
   '/terms',
   '/risk-disclosure',
+  '/legal/ai-disclosure',
+  '/legal/cookies',
+  '/legal/market-data',
+  '/legal/privacy-rights',
   '/methodology',
   '/editorial-standards',
   '/ai',
@@ -1009,7 +1024,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         <LiveMarketTicker />
 
         <main className="flex-1 px-3 pt-3.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:px-6 lg:py-6 max-w-[1600px] w-full mx-auto">
-          {children}
+          <div key={location.pathname} className="nm-route-enter">
+            {children}
+          </div>
         </main>
 
         <DesktopFooter />

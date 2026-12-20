@@ -12,6 +12,38 @@ import type {
 const NORTHMAN_AI_DB_PATH =
   process.env.NORTHMAN_AI_DB_PATH || path.join(os.tmpdir(), 'northman-ai.sqlite');
 
+// Process-scoped random salt fallback when NORTHMAN_AI_RATE_SALT is not configured (never hardcode secrets)
+const RUNTIME_RATE_SALT = process.env.NORTHMAN_AI_RATE_SALT?.trim() || crypto.randomBytes(32).toString('hex');
+
+export function hashRateLimitKey(raw: string): string {
+  return crypto.createHmac('sha256', RUNTIME_RATE_SALT).update(raw).digest('hex').slice(0, 32);
+}
+
+export interface PersistentQuotaResult {
+  allowed: boolean;
+  reason?: 'minute_limit' | 'daily_limit' | 'ip_minute_limit' | 'ip_daily_limit';
+  retryAfterSec: number;
+  usedToday: number;
+  dailyLimit: number;
+  remainingToday: number;
+  minuteLimit: number;
+  remainingThisMinute: number;
+}
+
+export interface CachedAiResponseEntry {
+  cacheKey: string;
+  normalizedQuery: string;
+  providerId: string;
+  modelUsed: string;
+  content: string;
+  researchIntent?: string;
+  followUpQuestions: string[];
+  dataUpdatedLabel?: string;
+  isDataAssist: boolean;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
 export interface CallerIdentity {
   ownerUid: string | null;
   guestSessionId: string | null;
@@ -70,7 +102,256 @@ export class NorthManAiSqliteStore {
         holdings_json TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS ai_rate_windows (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        key_hash TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ai_rate_lookup ON ai_rate_windows(key_hash, scope, created_at_ms);
+
+      CREATE TABLE IF NOT EXISTS ai_response_cache (
+        cache_key TEXT PRIMARY KEY,
+        normalized_query TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        model_used TEXT NOT NULL,
+        response_json TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        expires_at_ms INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ai_cache_exp ON ai_response_cache(expires_at_ms);
     `);
+  }
+
+  private countWindowHits(keyHash: string, scope: string, sinceMs: number): { count: number; oldestMs: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt, MIN(created_at_ms) AS oldest
+         FROM ai_rate_windows
+         WHERE key_hash = ? AND scope = ? AND created_at_ms >= ?`
+      )
+      .get(keyHash, scope, sinceMs) as { cnt: number; oldest: number | null } | undefined;
+    return {
+      count: Number(row?.cnt ?? 0),
+      oldestMs: Number(row?.oldest ?? Date.now()),
+    };
+  }
+
+  pruneMaintenance(nowMs = Date.now()): void {
+    const dayAgo = nowMs - 24 * 60 * 60 * 1000;
+    this.db.prepare('DELETE FROM ai_rate_windows WHERE created_at_ms < ?').run(dayAgo);
+    this.db.prepare('DELETE FROM ai_response_cache WHERE expires_at_ms < ?').run(nowMs);
+  }
+
+  getUsageQuotaStatus(params: {
+    callerKey: string;
+    dailyLimit: number;
+    minuteLimit: number;
+    nowMs?: number;
+  }): { usedToday: number; dailyLimit: number; remainingToday: number; minuteLimit: number; remainingThisMinute: number } {
+    const nowMs = params.nowMs ?? Date.now();
+    const callerHash = hashRateLimitKey(`caller:${params.callerKey}`);
+    const dayHits = this.countWindowHits(callerHash, 'caller', nowMs - 24 * 60 * 60 * 1000);
+    const minHits = this.countWindowHits(callerHash, 'caller', nowMs - 60 * 1000);
+    return {
+      usedToday: dayHits.count,
+      dailyLimit: params.dailyLimit,
+      remainingToday: Math.max(0, params.dailyLimit - dayHits.count),
+      minuteLimit: params.minuteLimit,
+      remainingThisMinute: Math.max(0, params.minuteLimit - minHits.count),
+    };
+  }
+
+  checkAndConsumePersistentQuota(params: {
+    callerKey: string;
+    ipAddress?: string | null;
+    dailyLimit: number;
+    minuteLimit: number;
+    ipDailyLimit: number;
+    ipMinuteLimit: number;
+    consume?: boolean;
+    nowMs?: number;
+  }): PersistentQuotaResult {
+    const nowMs = params.nowMs ?? Date.now();
+    const minuteMs = 60 * 1000;
+    const dayMs = 24 * 60 * 60 * 1000;
+
+    // Periodic lightweight pruning (~1 in 20 checks)
+    if (Math.random() < 0.05) {
+      try {
+        this.pruneMaintenance(nowMs);
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    const callerHash = hashRateLimitKey(`caller:${params.callerKey}`);
+    const callerDay = this.countWindowHits(callerHash, 'caller', nowMs - dayMs);
+    const callerMin = this.countWindowHits(callerHash, 'caller', nowMs - minuteMs);
+
+    if (callerMin.count >= params.minuteLimit) {
+      const retryAfterSec = Math.max(1, Math.ceil((callerMin.oldestMs + minuteMs - nowMs) / 1000));
+      return {
+        allowed: false,
+        reason: 'minute_limit',
+        retryAfterSec,
+        usedToday: callerDay.count,
+        dailyLimit: params.dailyLimit,
+        remainingToday: Math.max(0, params.dailyLimit - callerDay.count),
+        minuteLimit: params.minuteLimit,
+        remainingThisMinute: 0,
+      };
+    }
+
+    if (callerDay.count >= params.dailyLimit) {
+      const retryAfterSec = Math.max(1, Math.ceil((callerDay.oldestMs + dayMs - nowMs) / 1000));
+      return {
+        allowed: false,
+        reason: 'daily_limit',
+        retryAfterSec,
+        usedToday: callerDay.count,
+        dailyLimit: params.dailyLimit,
+        remainingToday: 0,
+        minuteLimit: params.minuteLimit,
+        remainingThisMinute: Math.max(0, params.minuteLimit - callerMin.count),
+      };
+    }
+
+    const cleanIp = params.ipAddress?.trim();
+    const ipHash = cleanIp ? hashRateLimitKey(`ip:${cleanIp}`) : null;
+    if (ipHash) {
+      const ipMin = this.countWindowHits(ipHash, 'ip', nowMs - minuteMs);
+      if (ipMin.count >= params.ipMinuteLimit) {
+        const retryAfterSec = Math.max(1, Math.ceil((ipMin.oldestMs + minuteMs - nowMs) / 1000));
+        return {
+          allowed: false,
+          reason: 'ip_minute_limit',
+          retryAfterSec,
+          usedToday: callerDay.count,
+          dailyLimit: params.dailyLimit,
+          remainingToday: Math.max(0, params.dailyLimit - callerDay.count),
+          minuteLimit: params.minuteLimit,
+          remainingThisMinute: Math.max(0, params.minuteLimit - callerMin.count),
+        };
+      }
+      const ipDay = this.countWindowHits(ipHash, 'ip', nowMs - dayMs);
+      if (ipDay.count >= params.ipDailyLimit) {
+        const retryAfterSec = Math.max(1, Math.ceil((ipDay.oldestMs + dayMs - nowMs) / 1000));
+        return {
+          allowed: false,
+          reason: 'ip_daily_limit',
+          retryAfterSec,
+          usedToday: callerDay.count,
+          dailyLimit: params.dailyLimit,
+          remainingToday: Math.max(0, params.dailyLimit - callerDay.count),
+          minuteLimit: params.minuteLimit,
+          remainingThisMinute: Math.max(0, params.minuteLimit - callerMin.count),
+        };
+      }
+    }
+
+    if (params.consume !== false) {
+      const insert = this.db.prepare(
+        'INSERT INTO ai_rate_windows (key_hash, scope, created_at_ms) VALUES (?, ?, ?)'
+      );
+      insert.run(callerHash, 'caller', nowMs);
+      if (ipHash) {
+        insert.run(ipHash, 'ip', nowMs);
+      }
+      return {
+        allowed: true,
+        retryAfterSec: 0,
+        usedToday: callerDay.count + 1,
+        dailyLimit: params.dailyLimit,
+        remainingToday: Math.max(0, params.dailyLimit - (callerDay.count + 1)),
+        minuteLimit: params.minuteLimit,
+        remainingThisMinute: Math.max(0, params.minuteLimit - (callerMin.count + 1)),
+      };
+    }
+
+    return {
+      allowed: true,
+      retryAfterSec: 0,
+      usedToday: callerDay.count,
+      dailyLimit: params.dailyLimit,
+      remainingToday: Math.max(0, params.dailyLimit - callerDay.count),
+      minuteLimit: params.minuteLimit,
+      remainingThisMinute: Math.max(0, params.minuteLimit - callerMin.count),
+    };
+  }
+
+  getCachedResponse(cacheKey: string, nowMs = Date.now()): CachedAiResponseEntry | null {
+    const row = this.db
+      .prepare(
+        `SELECT cache_key, normalized_query, provider_id, model_used, response_json, created_at_ms, expires_at_ms
+         FROM ai_response_cache
+         WHERE cache_key = ?`
+      )
+      .get(cacheKey) as
+      | {
+          cache_key: string;
+          normalized_query: string;
+          provider_id: string;
+          model_used: string;
+          response_json: string;
+          created_at_ms: number;
+          expires_at_ms: number;
+        }
+      | undefined;
+    if (!row) return null;
+    if (Number(row.expires_at_ms) <= nowMs) {
+      this.db.prepare('DELETE FROM ai_response_cache WHERE cache_key = ?').run(cacheKey);
+      return null;
+    }
+    const parsed = safeJsonParse<{
+      content?: string;
+      researchIntent?: string;
+      followUpQuestions?: string[];
+      dataUpdatedLabel?: string;
+      isDataAssist?: boolean;
+    } | null>(row.response_json, null);
+    if (!parsed?.content) return null;
+    return {
+      cacheKey: row.cache_key,
+      normalizedQuery: row.normalized_query,
+      providerId: row.provider_id,
+      modelUsed: row.model_used,
+      content: parsed.content,
+      researchIntent: parsed.researchIntent,
+      followUpQuestions: Array.isArray(parsed.followUpQuestions) ? parsed.followUpQuestions : [],
+      dataUpdatedLabel: parsed.dataUpdatedLabel,
+      isDataAssist: Boolean(parsed.isDataAssist),
+      createdAtMs: Number(row.created_at_ms),
+      expiresAtMs: Number(row.expires_at_ms),
+    };
+  }
+
+  setCachedResponse(entry: CachedAiResponseEntry): void {
+    const payload = JSON.stringify({
+      content: entry.content,
+      researchIntent: entry.researchIntent,
+      followUpQuestions: entry.followUpQuestions,
+      dataUpdatedLabel: entry.dataUpdatedLabel,
+      isDataAssist: entry.isDataAssist,
+    });
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO ai_response_cache
+         (cache_key, normalized_query, provider_id, model_used, response_json, created_at_ms, expires_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        entry.cacheKey,
+        entry.normalizedQuery.slice(0, 500),
+        entry.providerId,
+        entry.modelUsed,
+        payload,
+        entry.createdAtMs,
+        entry.expiresAtMs
+      );
   }
 
   checkRateLimit(key: string, maxRequests = 30, windowMs = 5 * 60 * 1000): {

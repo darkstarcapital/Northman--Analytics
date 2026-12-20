@@ -20,11 +20,17 @@ import { PaperAuthGate } from './components/paper/PaperAuthGate';
 import { TerminalShell } from './components/layout/TerminalShell';
 import { TerminalOverviewPage } from './pages/TerminalOverviewPage';
 import { AboutPage } from './pages/AboutPage';
+import { BrandIntroOverlay } from './components/ui/BrandIntroOverlay';
 import {
+  AiDisclosurePage,
   ContactPage,
+  CookiesPolicyPage,
   EditorialStandardsPage,
+  LegalCenterPage,
+  MarketDataNoticePage,
   MethodologyPage,
   PrivacyPolicyPage,
+  PrivacyRightsPage,
   RiskDisclosurePage,
   TermsPage,
 } from './pages/TrustLegalPages';
@@ -107,17 +113,30 @@ export default function App() {
             <PaperTradingProvider>
               <CapacitorLifecycle />
               <SeoHead />
-              <TerminalShell>
-                <Routes>
-                  {/* 100% Public / Guest-Accessible Financial Research Platform */}
-                  <Route path="/" element={<TerminalOverviewPage />} />
-                  <Route path="/about" element={<AboutPage />} />
-                  <Route path="/contact" element={<ContactPage />} />
-                  <Route path="/privacy" element={<PrivacyPolicyPage />} />
-                  <Route path="/terms" element={<TermsPage />} />
-                  <Route path="/risk-disclosure" element={<RiskDisclosurePage />} />
-                  <Route path="/methodology" element={<MethodologyPage />} />
-                  <Route path="/editorial-standards" element={<EditorialStandardsPage />} />
+              <BrandIntroOverlay />
+              <Routes>
+                {/* Standalone White-Document Legal & Governance Suite (Immune to Dark Theme) */}
+                <Route path="/legal" element={<LegalCenterPage />} />
+                <Route path="/legal/ai-disclosure" element={<AiDisclosurePage />} />
+                <Route path="/legal/cookies" element={<CookiesPolicyPage />} />
+                <Route path="/legal/market-data" element={<MarketDataNoticePage />} />
+                <Route path="/legal/privacy-rights" element={<PrivacyRightsPage />} />
+                <Route path="/contact" element={<ContactPage />} />
+                <Route path="/privacy" element={<PrivacyPolicyPage />} />
+                <Route path="/terms" element={<TermsPage />} />
+                <Route path="/risk-disclosure" element={<RiskDisclosurePage />} />
+                <Route path="/methodology" element={<MethodologyPage />} />
+                <Route path="/editorial-standards" element={<EditorialStandardsPage />} />
+
+                {/* Terminal Application Shell */}
+                <Route
+                  path="*"
+                  element={
+                    <TerminalShell>
+                      <Routes>
+                        {/* 100% Public / Guest-Accessible Financial Research Platform */}
+                        <Route path="/" element={<TerminalOverviewPage />} />
+                        <Route path="/about" element={<AboutPage />} />
                   <Route path="/markets" element={<MarketsPage />} />
                   <Route path="/markets/industries/:slug" element={<IndustryDetailPage />} />
                   <Route path="/markets/indices/:slug" element={<IndianIndexDetailPage />} />
@@ -164,9 +183,12 @@ export default function App() {
                   <Route path="/paper/journal" element={<PaperAuthGate><PaperJournalPage /></PaperAuthGate>} />
                   <Route path="/paper/account" element={<PaperAuthGate><PaperAccountSettingsPage /></PaperAuthGate>} />
 
-                  <Route path="*" element={<NotFoundPage />} />
-                </Routes>
-              </TerminalShell>
+                        <Route path="*" element={<NotFoundPage />} />
+                      </Routes>
+                    </TerminalShell>
+                  }
+                />
+              </Routes>
             </PaperTradingProvider>
           </TerminalProvider>
         </AuthProvider>

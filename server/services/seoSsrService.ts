@@ -225,6 +225,11 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
   add('/privacy', 'yearly', '0.4');
   add('/terms', 'yearly', '0.4');
   add('/risk-disclosure', 'yearly', '0.5');
+  add('/legal', 'monthly', '0.5');
+  add('/legal/ai-disclosure', 'monthly', '0.4');
+  add('/legal/cookies', 'yearly', '0.4');
+  add('/legal/market-data', 'yearly', '0.4');
+  add('/legal/privacy-rights', 'yearly', '0.4');
 
   // All Learning Academy Lessons
   for (const concept of COMPLETED_LEARNING_CONCEPTS) {
@@ -472,6 +477,54 @@ function renderTrustLegalHtml(pathname: string, meta: RouteSeoMetadata): string 
       <section><h2>1. Guest Research &amp; Local Preferences</h2><p>Public market research, asset intelligence, learning lessons, and proprietary indices work without login. Browser storage retains appearance preferences, watchlists, and guest workspace state.</p></section>
       <section><h2>2. Optional Google Sign-In &amp; Paper Trading</h2><p>If you choose Google Sign-In for Paper Trading or cloud preference sync, records are isolated per authenticated UID in Firebase and the simulator database.</p></section>
       <section><h2>3. Contact</h2><p>Privacy questions can be sent to <a href="mailto:${escapeHtml(facts.officialEmail)}" style="color:#00d084">${escapeHtml(facts.officialEmail)}</a>.</p></section>
+    `);
+  }
+
+  if (pathname === '/legal') {
+    return wrapSsrMain(`
+      <h1>Legal &amp; Governance Center</h1>
+      <p>${escapeHtml(meta.description)}</p>
+      <ul>
+        <li><a href="/terms">Terms of Use</a></li>
+        <li><a href="/privacy">Privacy Policy</a></li>
+        <li><a href="/risk-disclosure">Financial Information &amp; Risk Disclaimer</a></li>
+        <li><a href="/legal/ai-disclosure">AI Use &amp; Limitations Disclosure</a></li>
+        <li><a href="/legal/cookies">Cookies &amp; Browser Storage Policy</a></li>
+        <li><a href="/legal/market-data">Market Data &amp; Third-Party Information Notice</a></li>
+        <li><a href="/legal/privacy-rights">Privacy Rights &amp; Grievance Information</a></li>
+      </ul>
+    `);
+  }
+
+  if (pathname === '/legal/ai-disclosure') {
+    return wrapSsrMain(`
+      <h1>AI Use &amp; Limitations Disclosure</h1>
+      <p>${escapeHtml(meta.description)}</p>
+      <p>NorthMan AI routes queries across free-tier generative models (Google Gemini and optional Groq backup) with deterministic local Data Assist fallback when live AI services are unavailable.</p>
+    `);
+  }
+
+  if (pathname === '/legal/cookies') {
+    return wrapSsrMain(`
+      <h1>Cookies &amp; Browser Storage Policy</h1>
+      <p>${escapeHtml(meta.description)}</p>
+      <p>NorthMan Analytics sets zero tracking or advertising cookies and uses localStorage, sessionStorage, Firebase SDK storage (when signed in), and Workbox PWA caches strictly for functional operation.</p>
+    `);
+  }
+
+  if (pathname === '/legal/market-data') {
+    return wrapSsrMain(`
+      <h1>Market Data &amp; Third-Party Information Notice</h1>
+      <p>${escapeHtml(meta.description)}</p>
+      <p>Market feeds, AMFI NAVs, RBI/Treasury curves, SEC EDGAR filings, and RSS headlines remain the property of their respective sources and are labeled with honest freshness statuses.</p>
+    `);
+  }
+
+  if (pathname === '/legal/privacy-rights') {
+    return wrapSsrMain(`
+      <h1>Privacy Rights &amp; Grievance Information</h1>
+      <p>${escapeHtml(meta.description)}</p>
+      <p>Contact <a href="mailto:${escapeHtml(facts.officialEmail)}">${escapeHtml(facts.officialEmail)}</a> for privacy inquiries, erasure requests, or grievances.</p>
     `);
   }
 
@@ -1630,6 +1683,11 @@ export async function buildSsrPagePayload(
     case '/privacy':
     case '/terms':
     case '/risk-disclosure':
+    case '/legal':
+    case '/legal/ai-disclosure':
+    case '/legal/cookies':
+    case '/legal/market-data':
+    case '/legal/privacy-rights':
       return { httpStatus: 200, meta, bodyHtml: renderTrustLegalHtml(cleanPath, meta) };
     case '/learning':
       return { httpStatus: 200, meta, bodyHtml: renderLearningHubHtml() };

@@ -30,6 +30,7 @@ import type {
   AiDepthMode,
   AiPageContext,
   AiProgressStage,
+  AiPublicStatusResponse,
   ResearchPortfolioHoldingInput,
 } from '../types/northmanAi';
 import { AiMarkdownRenderer } from '../components/ai/AiMarkdownRenderer';
@@ -191,6 +192,7 @@ export function NorthManAiPage() {
   } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openMethodology, setOpenMethodology] = useState<Record<string, boolean>>({});
+  const [aiStatus, setAiStatus] = useState<AiPublicStatusResponse | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -239,10 +241,23 @@ export function NorthManAiPage() {
     }
   }, [buildAuthHeaders]);
 
+  const loadAiStatus = useCallback(async () => {
+    try {
+      const headers = await buildAuthHeaders();
+      const res = await fetch('/api/ai/status', { headers });
+      if (!res.ok) return;
+      const json = (await res.json()) as AiPublicStatusResponse;
+      setAiStatus(json);
+    } catch {
+      // Non-blocking
+    }
+  }, [buildAuthHeaders]);
+
   useEffect(() => {
     void loadConversations();
     void loadSavedPortfolio();
-  }, [loadConversations, loadSavedPortfolio]);
+    void loadAiStatus();
+  }, [loadConversations, loadSavedPortfolio, loadAiStatus]);
 
   useEffect(() => {
     if (routeState.aiContext) {
@@ -445,6 +460,7 @@ export function NorthManAiPage() {
           }
         }
         void loadConversations();
+        void loadAiStatus();
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
           setStreamError(sanitizeClientError((err as Error)?.message));
@@ -469,6 +485,7 @@ export function NorthManAiPage() {
       pageContext,
       routeState.aiContext,
       loadConversations,
+      loadAiStatus,
     ]
   );
 
@@ -829,12 +846,29 @@ export function NorthManAiPage() {
                   (msg.specialists && msg.specialists.length > 0);
 
                 return (
-                  <article key={msg.id} className="space-y-4">
+                  <article key={msg.id} className="space-y-4 nm-msg-enter">
                     {/* Quiet Inline Analyst Meta */}
                     <div className="flex flex-wrap items-center justify-between gap-3 text-[11.5px] text-nm-text-muted">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-nm-text-secondary">NorthMan AI</span>
-                        {msg.mode && (
+                        <span className="font-semibold text-nm-text-secondary">
+                          {msg.isDataAssist ? 'NorthMan Data Assist' : 'NorthMan AI'}
+                        </span>
+                        {msg.isDataAssist && (
+                          <span className="rounded border border-nm-amber/40 bg-nm-amber/10 px-1.5 py-0.5 text-[10px] font-medium text-nm-amber">
+                            Deterministic Fallback
+                          </span>
+                        )}
+                        {!msg.isDataAssist && msg.providerStatus === 'fallback_provider' && (
+                          <span className="rounded border border-nm-blue/30 bg-nm-blue/10 px-1.5 py-0.5 text-[10px] font-medium text-nm-blue">
+                            Backup Provider
+                          </span>
+                        )}
+                        {msg.cached && (
+                          <span className="rounded border border-nm-border-subtle bg-nm-bg-elevated px-1.5 py-0.5 text-[10px] text-nm-text-muted">
+                            Cached
+                          </span>
+                        )}
+                        {msg.mode && !msg.isDataAssist && (
                           <span className="rounded border border-nm-border-subtle bg-nm-bg-elevated px-1.5 py-0.5 font-mono text-[10px] uppercase text-nm-text-secondary">
                             {msg.mode}
                           </span>
@@ -1210,9 +1244,20 @@ export function NorthManAiPage() {
             </button>
           </form>
 
-          <p className="text-center text-[10.5px] text-nm-text-muted">
-            Informational research only — not investment advice. Verify primary exchange and regulatory disclosures.
-          </p>
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[10.5px] text-nm-text-muted">
+            <span>Informational research only — not investment advice. Verify primary exchange and regulatory disclosures.</span>
+            {aiStatus && (
+              <span className="font-mono text-[10px] text-nm-text-secondary">
+                {aiStatus.activeProvider === 'data_assist'
+                  ? 'Data Assist Mode'
+                  : aiStatus.status === 'fallback_provider'
+                    ? 'Backup AI Active'
+                    : 'AI Ready'}
+                {' · '}
+                {aiStatus.limits.remainingToday}/{aiStatus.limits.dailyLimit} today
+              </span>
+            )}
+          </div>
         </footer>
       </div>
     </div>
