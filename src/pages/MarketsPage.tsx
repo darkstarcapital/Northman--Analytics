@@ -90,14 +90,14 @@ export function MarketsPage() {
         </div>
 
         <div className="flex items-center gap-3 w-full sm:w-auto">
-          <div className="inline-flex w-full sm:w-auto rounded-md border border-nm-border-subtle bg-nm-bg-secondary p-1">
+          <div className="inline-flex w-full sm:w-auto rounded-lg md:rounded-md border border-nm-border-subtle bg-nm-bg-secondary p-1">
             <button
               type="button"
               onClick={() => setSearchParams({})}
               className={cn(
-                'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded px-3 min-h-[40px] md:min-h-0 md:py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md md:rounded px-3 min-h-[40px] md:min-h-0 md:py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                 region === 'india'
-                  ? 'bg-nm-bg-elevated text-nm-green border border-nm-border'
+                  ? 'bg-nm-bg-card md:bg-nm-bg-elevated text-nm-green border border-nm-border shadow-2xs md:shadow-none'
                   : 'text-nm-text-secondary hover:text-nm-text-primary border border-transparent'
               )}
             >
@@ -108,9 +108,9 @@ export function MarketsPage() {
               type="button"
               onClick={() => setSearchParams({ region: 'global' })}
               className={cn(
-                'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded px-3 min-h-[40px] md:min-h-0 md:py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md md:rounded px-3 min-h-[40px] md:min-h-0 md:py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
                 region === 'global'
-                  ? 'bg-nm-bg-elevated text-nm-blue border border-nm-border'
+                  ? 'bg-nm-bg-card md:bg-nm-bg-elevated text-nm-blue border border-nm-border shadow-2xs md:shadow-none'
                   : 'text-nm-text-secondary hover:text-nm-text-primary border border-transparent'
               )}
             >
@@ -123,52 +123,54 @@ export function MarketsPage() {
 
       {region === 'india' ? (
         <>
-          {/* Indian Equity Sub-Navigation Tabs */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar border-b border-nm-border-subtle pb-2">
+          {/* Indian Equity Sub-Navigation Tabs (clean underline bar on mobile, existing chips on desktop) */}
+          <div className="flex items-center gap-4 md:gap-2 overflow-x-auto no-scrollbar border-b border-nm-border-subtle md:pb-2">
             <button
               type="button"
               onClick={() => selectIndiaTab('overview')}
               className={cn(
-                'inline-flex items-center gap-2 rounded-md border px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                'inline-flex items-center gap-1.5 md:gap-2 border-b-2 md:border-b md:rounded-md md:border px-0.5 md:px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
                 activeTab === 'overview'
-                  ? 'border-nm-green/40 bg-nm-bg-elevated text-nm-green'
-                  : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+                  ? 'border-nm-green md:border-nm-green/40 md:bg-nm-bg-elevated text-nm-green'
+                  : 'border-transparent md:border-nm-border-subtle md:bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
               )}
             >
-              <Building2 className="h-3.5 w-3.5 shrink-0" />
-              <span>Market Overview</span>
+              <Building2 className="h-3.5 w-3.5 shrink-0 hidden md:inline" />
+              <span><span className="hidden md:inline">Market </span>Overview</span>
             </button>
 
             <button
               type="button"
               onClick={() => selectIndiaTab('indices')}
               className={cn(
-                'inline-flex items-center gap-2 rounded-md border px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                'inline-flex items-center gap-1.5 md:gap-2 border-b-2 md:border-b md:rounded-md md:border px-0.5 md:px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
                 activeTab === 'indices'
-                  ? 'border-nm-green/40 bg-nm-bg-elevated text-nm-green'
-                  : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+                  ? 'border-nm-green md:border-nm-green/40 md:bg-nm-bg-elevated text-nm-green'
+                  : 'border-transparent md:border-nm-border-subtle md:bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
               )}
             >
-              <LineChart className="h-3.5 w-3.5 shrink-0" />
-              <span>Indian Indices</span>
+              <LineChart className="h-3.5 w-3.5 shrink-0 hidden md:inline" />
+              <span><span className="hidden md:inline">Indian </span>Indices</span>
             </button>
 
             <button
               type="button"
               onClick={() => selectIndiaTab('stocks')}
               className={cn(
-                'inline-flex items-center gap-2 rounded-md border px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                'inline-flex items-center gap-1.5 md:gap-2 border-b-2 md:border-b md:rounded-md md:border px-0.5 md:px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
                 activeTab === 'stocks'
-                  ? 'border-nm-green/40 bg-nm-bg-elevated text-nm-green'
-                  : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+                  ? 'border-nm-green md:border-nm-green/40 md:bg-nm-bg-elevated text-nm-green'
+                  : 'border-transparent md:border-nm-border-subtle md:bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
               )}
             >
-              <SearchCheck className="h-3.5 w-3.5 shrink-0" />
+              <SearchCheck className="h-3.5 w-3.5 shrink-0 hidden md:inline" />
               <span>
                 All Stocks
-                {indiaOverview
-                  ? ` (${formatIndianNumber(indiaOverview.universeStats.totalListedCompanies, 0)})`
-                  : ''}
+                {indiaOverview ? (
+                  <span className="hidden md:inline">
+                    {` (${formatIndianNumber(indiaOverview.universeStats.totalListedCompanies, 0)})`}
+                  </span>
+                ) : null}
               </span>
             </button>
 
@@ -176,13 +178,13 @@ export function MarketsPage() {
               type="button"
               onClick={() => selectIndiaTab('industries')}
               className={cn(
-                'inline-flex items-center gap-2 rounded-md border px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+                'inline-flex items-center gap-1.5 md:gap-2 border-b-2 md:border-b md:rounded-md md:border px-0.5 md:px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
                 activeTab === 'industries'
-                  ? 'border-nm-green/40 bg-nm-bg-elevated text-nm-green'
-                  : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+                  ? 'border-nm-green md:border-nm-green/40 md:bg-nm-bg-elevated text-nm-green'
+                  : 'border-transparent md:border-nm-border-subtle md:bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
               )}
             >
-              <Layers className="h-3.5 w-3.5 shrink-0" />
+              <Layers className="h-3.5 w-3.5 shrink-0 hidden md:inline" />
               <span>Industries</span>
             </button>
           </div>

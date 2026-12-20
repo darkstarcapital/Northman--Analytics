@@ -140,7 +140,35 @@ export function AboutPage() {
         </div>
       </section>
 
-      {/* 3. Verified MSME Udyam Registration Profile */}
+      {/* 3. Founder & Developer */}
+      <section
+        aria-labelledby="founder-heading"
+        className="rounded-xl border border-nm-border bg-nm-bg-card p-5 sm:p-6 space-y-3"
+      >
+        <div className="border-b border-nm-border-subtle pb-3">
+          <h2
+            id="founder-heading"
+            className="text-base sm:text-lg font-semibold text-nm-text-primary"
+          >
+            Founder &amp; Developer
+          </h2>
+        </div>
+        <div className="space-y-1.5">
+          <div className="text-lg sm:text-xl font-semibold tracking-tight text-nm-text-primary">
+            Manas Shukla
+          </div>
+          <div className="text-xs sm:text-sm font-medium text-nm-green">
+            Founder &amp; Developer, NorthMan Analytics.
+          </div>
+          <p className="max-w-2xl pt-1 text-xs sm:text-[13px] leading-relaxed text-nm-text-secondary">
+            Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market
+            research, multi-asset intelligence, and clear financial education into a unified web
+            terminal.
+          </p>
+        </div>
+      </section>
+
+      {/* 4. Verified MSME Udyam Registration Profile */}
       <section
         aria-labelledby="udyam-registry-heading"
         className="rounded-xl border border-nm-border bg-nm-bg-card p-5 sm:p-6 space-y-5"

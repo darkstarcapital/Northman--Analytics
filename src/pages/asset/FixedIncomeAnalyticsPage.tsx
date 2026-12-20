@@ -161,12 +161,12 @@ export function FixedIncomeAnalyticsPage() {
             {/* Yield Curve Switcher & Interactive Curve Chart */}
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full pb-0.5 md:pb-0">
                   <button
                     type="button"
                     onClick={() => setActiveCurve('india')}
                     className={cn(
-                      'rounded-md border px-3 py-1.5 text-xs font-medium cursor-pointer',
+                      'rounded-md border px-3 min-h-[40px] md:min-h-0 md:py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0',
                       activeCurve === 'india'
                         ? 'border-nm-green/40 bg-nm-green/10 text-nm-green'
                         : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary'
@@ -178,7 +178,7 @@ export function FixedIncomeAnalyticsPage() {
                     type="button"
                     onClick={() => setActiveCurve('us')}
                     className={cn(
-                      'rounded-md border px-3 py-1.5 text-xs font-medium cursor-pointer',
+                      'rounded-md border px-3 min-h-[40px] md:min-h-0 md:py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0',
                       activeCurve === 'us'
                         ? 'border-nm-blue/40 bg-nm-blue/10 text-nm-blue'
                         : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary'
@@ -275,42 +275,42 @@ export function FixedIncomeAnalyticsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
               <div>
                 <label className="block text-nm-text-secondary mb-1">ISIN</label>
-                <input value={formIsin} onChange={(e) => setFormIsin(e.target.value)} className="h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 font-mono text-nm-text-primary" />
+                <input value={formIsin} onChange={(e) => setFormIsin(e.target.value)} className="h-10 md:h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 font-mono text-base md:text-xs text-nm-text-primary" />
               </div>
               <div>
                 <label className="block text-nm-text-secondary mb-1">Bond Name</label>
-                <input value={formName} onChange={(e) => setFormName(e.target.value)} className="h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 text-nm-text-primary" />
+                <input value={formName} onChange={(e) => setFormName(e.target.value)} className="h-10 md:h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 text-base md:text-xs text-nm-text-primary" />
               </div>
               <div>
                 <label className="block text-nm-text-secondary mb-1">Issuer</label>
-                <input value={formIssuer} onChange={(e) => setFormIssuer(e.target.value)} className="h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 text-nm-text-primary" />
+                <input value={formIssuer} onChange={(e) => setFormIssuer(e.target.value)} className="h-10 md:h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 text-base md:text-xs text-nm-text-primary" />
               </div>
               <div>
                 <label className="block text-nm-text-secondary mb-1">Category &amp; Rating</label>
                 <div className="flex gap-1.5">
-                  <select value={formCategory} onChange={(e) => setFormCategory(e.target.value as DebtCategory)} className="h-8 flex-1 rounded border border-nm-border bg-nm-bg-card px-2 text-nm-text-primary">
+                  <select value={formCategory} onChange={(e) => setFormCategory(e.target.value as DebtCategory)} className="h-10 md:h-8 flex-1 rounded border border-nm-border bg-nm-bg-card px-2 text-base md:text-xs text-nm-text-primary">
                     <option value="G-Sec">G-Sec</option>
                     <option value="T-Bill">T-Bill</option>
                     <option value="SDL">SDL</option>
                     <option value="Corporate Bond / NCD">Corp NCD</option>
                     <option value="Tax-Free Bond">Tax-Free</option>
                   </select>
-                  <input value={formRating} onChange={(e) => setFormRating(e.target.value)} className="h-8 w-16 rounded border border-nm-border bg-nm-bg-card px-2 font-mono text-nm-text-primary" />
+                  <input value={formRating} onChange={(e) => setFormRating(e.target.value)} className="h-10 md:h-8 w-16 rounded border border-nm-border bg-nm-bg-card px-2 font-mono text-base md:text-xs text-nm-text-primary" />
                 </div>
               </div>
               <div>
                 <label className="block text-nm-text-secondary mb-1">Units</label>
-                <input type="number" value={formQty} onChange={(e) => setFormQty(e.target.value)} className="h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 font-mono text-nm-text-primary" />
+                <input type="number" value={formQty} onChange={(e) => setFormQty(e.target.value)} className="h-10 md:h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 font-mono text-base md:text-xs text-nm-text-primary" />
               </div>
               <div>
                 <label className="block text-nm-text-secondary mb-1">Face Value (₹)</label>
-                <input type="number" value={formFace} onChange={(e) => setFormFace(e.target.value)} className="h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 font-mono text-nm-text-primary" />
+                <input type="number" value={formFace} onChange={(e) => setFormFace(e.target.value)} className="h-10 md:h-8 w-full rounded border border-nm-border bg-nm-bg-card px-2.5 font-mono text-base md:text-xs text-nm-text-primary" />
               </div>
               <div>
                 <label className="block text-nm-text-secondary mb-1">Coupon % &amp; Freq</label>
                 <div className="flex gap-1.5">
-                  <input type="number" step="0.01" value={formCoupon} onChange={(e) => setFormCoupon(e.target.value)} className="h-8 flex-1 rounded border border-nm-border bg-nm-bg-card px-2 font-mono text-nm-text-primary" />
-                  <select value={formFreq} onChange={(e) => setFormFreq(Number(e.target.value) as CouponFrequency)} className="h-8 w-20 rounded border border-nm-border bg-nm-bg-card px-1.5 text-nm-text-primary">
+                  <input type="number" step="0.01" value={formCoupon} onChange={(e) => setFormCoupon(e.target.value)} className="h-10 md:h-8 flex-1 rounded border border-nm-border bg-nm-bg-card px-2 font-mono text-base md:text-xs text-nm-text-primary" />
+                  <select value={formFreq} onChange={(e) => setFormFreq(Number(e.target.value) as CouponFrequency)} className="h-10 md:h-8 w-20 rounded border border-nm-border bg-nm-bg-card px-1.5 text-base md:text-xs text-nm-text-primary">
                     <option value={2}>Semi</option>
                     <option value={1}>Annual</option>
                     <option value={0}>Zero</option>
@@ -320,13 +320,13 @@ export function FixedIncomeAnalyticsPage() {
               <div>
                 <label className="block text-nm-text-secondary mb-1">Maturity &amp; Clean/100</label>
                 <div className="flex gap-1.5">
-                  <input type="date" value={formMatDate} onChange={(e) => setFormMatDate(e.target.value)} className="h-8 flex-1 rounded border border-nm-border bg-nm-bg-card px-1.5 font-mono text-nm-text-primary" />
-                  <input type="number" step="0.01" value={formCleanPrice} onChange={(e) => setFormCleanPrice(e.target.value)} className="h-8 w-20 rounded border border-nm-border bg-nm-bg-card px-2 font-mono text-nm-text-primary" />
+                  <input type="date" value={formMatDate} onChange={(e) => setFormMatDate(e.target.value)} className="h-10 md:h-8 flex-1 rounded border border-nm-border bg-nm-bg-card px-1.5 font-mono text-base md:text-xs text-nm-text-primary" />
+                  <input type="number" step="0.01" value={formCleanPrice} onChange={(e) => setFormCleanPrice(e.target.value)} className="h-10 md:h-8 w-20 rounded border border-nm-border bg-nm-bg-card px-2 font-mono text-base md:text-xs text-nm-text-primary" />
                 </div>
               </div>
             </div>
             <div className="flex justify-end gap-2">
-              <button type="submit" className="rounded bg-nm-green px-4 py-1.5 text-xs font-semibold text-white dark:text-nm-bg-primary cursor-pointer">
+              <button type="submit" className="rounded bg-nm-green px-4 min-h-[40px] md:min-h-0 md:py-1.5 w-full sm:w-auto text-xs font-semibold text-white dark:text-nm-bg-primary cursor-pointer">
                 Add To Research Portfolio
               </button>
             </div>
@@ -361,7 +361,50 @@ export function FixedIncomeAnalyticsPage() {
               ))}
             </div>
 
-            <div className="overflow-x-auto rounded border border-nm-border-subtle">
+            {/* Mobile Holding Rows (< md) */}
+            <div className="md:hidden rounded border border-nm-border-subtle divide-y divide-nm-border-subtle">
+              {portfolio.evaluatedHoldings.map((h) => (
+                <div key={`mob-${h.id}`} className="p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <Link to={`/asset-intelligence/debt/${encodeURIComponent(h.isin)}`} className="font-mono text-xs font-semibold text-nm-blue hover:underline">
+                        {h.isin}
+                      </Link>
+                      <div className="text-[11px] text-nm-text-secondary truncate">{h.name}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHoldings((prev) => prev.filter((x) => x.id !== h.id))}
+                      aria-label={`Remove ${h.isin}`}
+                      className="inline-flex h-10 w-10 -mr-1 -mt-1 items-center justify-center rounded border border-nm-border bg-nm-bg-secondary text-nm-text-muted hover:text-nm-red cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 text-[11px] font-mono tabular-nums border-t border-nm-border-subtle pt-2">
+                    <div>
+                      <div className="text-[10px] font-sans text-nm-text-muted">Rating</div>
+                      <div className="text-nm-text-primary">{h.creditRating}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-nm-text-muted">Mkt Val</div>
+                      <div className="text-nm-text-primary">₹{h.marketValue.toLocaleString('en-IN')}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-nm-text-muted">Wt / Dur</div>
+                      <div className="text-nm-text-primary">{h.weightPct.toFixed(1)}% · {h.modifiedDuration ?? '—'}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] font-sans text-nm-text-muted">Rem. Yrs</div>
+                      <div className="text-nm-text-primary">{h.remainingYears ?? '—'}</div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto rounded border border-nm-border-subtle">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-nm-border-subtle bg-nm-bg-secondary text-nm-text-muted">

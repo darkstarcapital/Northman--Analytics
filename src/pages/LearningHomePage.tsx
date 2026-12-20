@@ -130,7 +130,7 @@ export const LearningHomePage: React.FC = () => {
               placeholder="Search any metric, ratio, or abbreviation (e.g., P/B, ROCE, YTM, Duration, 13F, RSI)..."
               aria-label="Search financial concepts and metrics"
               data-testid="learning-search-input"
-              className="w-full pl-9 pr-9 py-2.5 bg-nm-bg-secondary border border-nm-border rounded text-sm text-nm-text-primary placeholder:text-nm-text-muted focus:outline-none focus:border-nm-green"
+              className="w-full pl-9 pr-9 py-2.5 bg-nm-bg-secondary border border-nm-border rounded text-base md:text-sm text-nm-text-primary placeholder:text-nm-text-muted focus:outline-none focus:border-nm-green"
             />
             {query && (
               <button
@@ -172,14 +172,14 @@ export const LearningHomePage: React.FC = () => {
         </div>
 
         {/* Quick Search Shortcuts */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="text-nm-text-muted font-mono uppercase mr-1">Popular lookups:</span>
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar md:flex-wrap md:overflow-visible text-[11px]">
+          <span className="text-nm-text-muted font-mono uppercase mr-1 shrink-0 whitespace-nowrap">Popular lookups:</span>
           {QUICK_SEARCH_CHIPS.map((chip) => (
             <button
               key={chip}
               type="button"
               onClick={() => setQuery(chip)}
-              className="px-2 py-0.5 border border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:border-nm-green/50 hover:text-nm-green font-mono cursor-pointer transition-colors rounded"
+              className="px-2.5 md:px-2 min-h-[34px] md:min-h-0 md:py-0.5 border border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:border-nm-green/50 hover:text-nm-green font-mono cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap"
             >
               {chip}
             </button>
@@ -205,12 +205,12 @@ export const LearningHomePage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5 md:flex-wrap md:overflow-visible md:pb-0">
             <button
               type="button"
               onClick={() => setSelectedCategory('all')}
               data-testid="category-filter-all"
-              className={`px-2.5 py-1.5 border text-xs cursor-pointer transition-colors rounded ${
+              className={`px-2.5 min-h-[40px] md:min-h-0 md:py-1.5 border text-xs cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap ${
                 selectedCategory === 'all'
                   ? 'border-nm-green bg-nm-green/15 text-nm-green font-semibold'
                   : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
@@ -227,7 +227,7 @@ export const LearningHomePage: React.FC = () => {
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
                   data-testid={`category-filter-${cat.id}`}
-                  className={`px-2.5 py-1.5 border text-xs cursor-pointer transition-colors rounded ${
+                  className={`px-2.5 min-h-[40px] md:min-h-0 md:py-1.5 border text-xs cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap ${
                     active
                       ? 'border-nm-green bg-nm-green/15 text-nm-green font-semibold'
                       : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'

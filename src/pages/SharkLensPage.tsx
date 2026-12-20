@@ -156,7 +156,41 @@ export function SharkLensPage() {
         </div>
 
         {/* 4 Evidence Category Legend (Module 10 Transparency Standard) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 pt-2 border-t border-nm-border-subtle">
+        <details className="sm:hidden border-t border-nm-border-subtle pt-2.5 group">
+          <summary className="flex min-h-[36px] cursor-pointer list-none items-center justify-between text-[11.5px] font-medium text-nm-text-secondary">
+            <span>Evidence Classification Legend (4 Categories)</span>
+            <span className="text-nm-text-muted group-open:hidden">Show</span>
+            <span className="text-nm-text-muted hidden group-open:inline">Hide</span>
+          </summary>
+          <div className="mt-2 grid grid-cols-1 gap-2">
+            <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-2.5 space-y-1">
+              <EvidenceClassBadge evidenceClass="CONFIRMED DISCLOSED TRANSACTION" />
+              <div className="text-[11px] text-nm-text-muted">
+                SEC Form 4 insider trades, Bulk/Block deals, SC 13D/13G filings.
+              </div>
+            </div>
+            <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-2.5 space-y-1">
+              <EvidenceClassBadge evidenceClass="REPORTED HOLDING CHANGE" />
+              <div className="text-[11px] text-nm-text-muted">
+                Periodic SEC Form 13F-HR &amp; Mutual Fund scheme ownership updates (lagged).
+              </div>
+            </div>
+            <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-2.5 space-y-1">
+              <EvidenceClassBadge evidenceClass="AGGREGATE MARKET FLOW" />
+              <div className="text-[11px] text-nm-text-muted">
+                NSE/BSE/NSDL exchange-level FII/FPI vs DII market cash-flow summaries.
+              </div>
+            </div>
+            <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-2.5 space-y-1">
+              <EvidenceClassBadge evidenceClass="DERIVED INSTITUTIONAL SIGNAL" />
+              <div className="text-[11px] text-nm-text-muted">
+                Multi-filing consensus computed from verified regulatory disclosures.
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <div className="hidden sm:grid sm:grid-cols-2 xl:grid-cols-4 gap-2 pt-2 border-t border-nm-border-subtle">
           <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-2.5 space-y-1">
             <EvidenceClassBadge evidenceClass="CONFIRMED DISCLOSED TRANSACTION" />
             <div className="text-[11px] text-nm-text-muted">
@@ -187,7 +221,7 @@ export function SharkLensPage() {
       {/* Module Tabs */}
       <nav
         aria-label="Shark Lens intelligence modules"
-        className="flex items-center gap-2 overflow-x-auto no-scrollbar border-b border-nm-border-subtle pb-2"
+        className="flex items-center gap-4 md:gap-2 overflow-x-auto no-scrollbar border-b border-nm-border-subtle md:pb-2"
       >
         {TABS.map((t) => (
           <button
@@ -195,10 +229,10 @@ export function SharkLensPage() {
             type="button"
             onClick={() => setActiveTab(t.id)}
             className={cn(
-              'rounded-md border px-3.5 min-h-[40px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+              'border-b-2 md:border-b md:rounded-md md:border px-0.5 md:px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
               activeTab === t.id
-                ? 'border-nm-green/40 bg-nm-bg-elevated text-nm-green'
-                : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+                ? 'border-nm-green md:border-nm-green/40 md:bg-nm-bg-elevated text-nm-green'
+                : 'border-transparent md:border-nm-border-subtle md:bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
             )}
           >
             {t.label}
@@ -552,21 +586,21 @@ export function SharkLensPage() {
                   <span>Filter Institutional Disclosures (Periodic &amp; Event-Driven Filings)</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-                  <div className="lg:col-span-2 flex items-center gap-2 rounded border border-nm-border bg-nm-bg-secondary px-2.5 h-9">
-                    <Search className="h-3.5 w-3.5 text-nm-text-muted" />
+                  <div className="lg:col-span-2 flex items-center gap-2 rounded border border-nm-border bg-nm-bg-secondary px-2.5 h-10 md:h-9">
+                    <Search className="h-3.5 w-3.5 text-nm-text-muted shrink-0" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Ticker, company, institution, AMC..."
-                      className="w-full bg-transparent text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:outline-none"
+                      className="w-full bg-transparent text-base md:text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:outline-none"
                     />
                   </div>
 
                   <select
                     value={marketFilter}
                     onChange={(e) => setMarketFilter(e.target.value as 'All' | 'US' | 'India')}
-                    className="h-9 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
+                    className="h-10 md:h-9 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
                   >
                     <option value="All">All Markets</option>
                     <option value="US">United States</option>
@@ -576,7 +610,7 @@ export function SharkLensPage() {
                   <select
                     value={sectorFilter}
                     onChange={(e) => setSectorFilter(e.target.value)}
-                    className="h-9 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
+                    className="h-10 md:h-9 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
                   >
                     {sectors.map((s) => (
                       <option key={s} value={s}>
@@ -588,7 +622,7 @@ export function SharkLensPage() {
                   <select
                     value={categoryFilter}
                     onChange={(e) => setCategoryFilter(e.target.value)}
-                    className="h-9 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
+                    className="h-10 md:h-9 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
                   >
                     <option value="All">All Investor Categories</option>
                     <option value="Institutional Manager">Institutional Manager</option>
@@ -599,7 +633,7 @@ export function SharkLensPage() {
                   <select
                     value={evidenceFilter}
                     onChange={(e) => setEvidenceFilter(e.target.value as 'All' | EvidenceClass)}
-                    className="h-9 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
+                    className="h-10 md:h-9 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
                   >
                     <option value="All">All Evidence Classes</option>
                     <option value="REPORTED HOLDING CHANGE">REPORTED HOLDING CHANGE</option>

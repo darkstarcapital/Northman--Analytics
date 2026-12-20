@@ -150,7 +150,7 @@ export function RiskRayPage() {
       </section>
 
       {/* Asset-Class Switcher */}
-      <section className="flex flex-wrap items-center gap-1.5">
+      <section className="flex items-center gap-1.5 overflow-x-auto no-scrollbar md:flex-wrap pb-0.5">
         {(
           [
             ['equity', 'Equities (Original Model)'],
@@ -165,7 +165,7 @@ export function RiskRayPage() {
             type="button"
             onClick={() => setAssetTab(id)}
             className={cn(
-              'rounded-md border px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap',
+              'rounded-md border px-3 min-h-[40px] md:min-h-0 md:py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0',
               assetTab === id
                 ? 'border-nm-amber/45 bg-nm-amber/10 text-nm-amber'
                 : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
@@ -203,10 +203,10 @@ export function RiskRayPage() {
               </select>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:gap-4 md:grid-cols-4">
-              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3.5 md:p-4">
+            <div className="grid grid-cols-2 gap-2.5 md:gap-4 md:grid-cols-4">
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3 md:p-4">
                 <div className="text-[11px] text-nm-text-muted">Overall Risk Assessment</div>
-                <div className="mt-1.5 font-mono text-lg font-semibold text-nm-text-muted">
+                <div className="mt-1 font-mono text-[15px] md:text-lg font-semibold text-nm-text-muted">
                   Pending Engine
                 </div>
                 <div className="mt-1 text-[11px] text-nm-text-secondary">
@@ -311,9 +311,9 @@ export function RiskRayPage() {
 
       {assetTab === 'mutual_fund' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between rounded border border-nm-border-subtle bg-nm-bg-card px-4 py-3 text-xs text-nm-text-secondary">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded border border-nm-border-subtle bg-nm-bg-card px-4 py-3 text-xs text-nm-text-secondary">
             <span>Inspect live RiskRay scoring on any mutual fund research profile (Example below: Parag Parikh Flexi Cap Direct).</span>
-            <Link to="/asset-intelligence/mutual-funds/122639" className="inline-flex items-center gap-1 text-nm-green hover:underline whitespace-nowrap">
+            <Link to="/asset-intelligence/mutual-funds/122639" className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 text-nm-green hover:underline whitespace-nowrap shrink-0">
               <span>Open Live MF Dossier</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -324,9 +324,9 @@ export function RiskRayPage() {
 
       {assetTab === 'etf' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between rounded border border-nm-border-subtle bg-nm-bg-card px-4 py-3 text-xs text-nm-text-secondary">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded border border-nm-border-subtle bg-nm-bg-card px-4 py-3 text-xs text-nm-text-secondary">
             <span>Inspect live RiskRay scoring on any NSE ETF research page (Example below: NIFTYBEES).</span>
-            <Link to="/asset-intelligence/etfs/NIFTYBEES" className="inline-flex items-center gap-1 text-nm-green hover:underline whitespace-nowrap">
+            <Link to="/asset-intelligence/etfs/NIFTYBEES" className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 text-nm-green hover:underline whitespace-nowrap shrink-0">
               <span>Open Live ETF Dossier</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -337,9 +337,9 @@ export function RiskRayPage() {
 
       {assetTab === 'corporate_bond' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between rounded border border-nm-border-subtle bg-nm-bg-card px-4 py-3 text-xs text-nm-text-secondary">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded border border-nm-border-subtle bg-nm-bg-card px-4 py-3 text-xs text-nm-text-secondary">
             <span>Inspect live RiskRay scoring on any Corporate Bond ISIN (Example below: IRFC 7.37% 2029 INE053F08411).</span>
-            <Link to="/asset-intelligence/debt/INE053F08411" className="inline-flex items-center gap-1 text-nm-green hover:underline whitespace-nowrap">
+            <Link to="/asset-intelligence/debt/INE053F08411" className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 text-nm-green hover:underline whitespace-nowrap shrink-0">
               <span>Open Live Bond Dossier</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -350,9 +350,9 @@ export function RiskRayPage() {
 
       {assetTab === 'gsec_tbill' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between rounded border border-nm-border-subtle bg-nm-bg-card px-4 py-3 text-xs text-nm-text-secondary">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded border border-nm-border-subtle bg-nm-bg-card px-4 py-3 text-xs text-nm-text-secondary">
             <span>Inspect live Sovereign RiskRay scoring on any G-Sec or T-Bill ISIN (Example below: GOI 6.79% 2034 IN0020240126).</span>
-            <Link to="/asset-intelligence/debt/IN0020240126" className="inline-flex items-center gap-1 text-nm-green hover:underline whitespace-nowrap">
+            <Link to="/asset-intelligence/debt/IN0020240126" className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 text-nm-green hover:underline whitespace-nowrap shrink-0">
               <span>Open Live G-Sec Dossier</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>

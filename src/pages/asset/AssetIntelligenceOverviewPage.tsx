@@ -93,8 +93,8 @@ export function AssetIntelligenceOverviewPage() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search across Stocks (HAL, AAPL), Mutual Funds (Parag Parikh, 122639), ETFs (NIFTYBEES), or Debt ISINs (IN0020240126, IRFC)..."
-            className="h-11 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-10 pr-24 text-sm text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+            placeholder="Search Stocks, Mutual Funds, ETFs, or Debt ISINs..."
+            className="h-11 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-10 pr-24 text-base md:text-sm text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
           />
           {searching && (
             <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-[11px] text-nm-text-muted">
@@ -131,39 +131,39 @@ export function AssetIntelligenceOverviewPage() {
       </section>
 
       {/* Live Macro & Coverage Strip */}
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4 font-mono tabular-nums">
-        <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4">
-          <div className="font-sans text-xs text-nm-text-muted">AMFI Mutual Funds</div>
-          <div className="mt-1 text-xl font-semibold text-nm-text-primary">
+      <section className="grid grid-cols-2 gap-2.5 md:gap-3 lg:grid-cols-4 font-mono tabular-nums">
+        <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3 md:p-4">
+          <div className="font-sans text-[11px] md:text-xs text-nm-text-muted">AMFI Mutual Funds</div>
+          <div className="mt-1 text-lg md:text-xl font-semibold text-nm-text-primary">
             {counts ? counts.mutualFundsTotal.toLocaleString('en-IN') : '—'}
           </div>
-          <div className="font-sans text-[11px] text-nm-text-muted mt-1">
+          <div className="font-sans text-[10.5px] md:text-[11px] text-nm-text-muted mt-1 truncate">
             {counts ? `${counts.mutualFundsAmcs} AMCs · NAV ${counts.latestNavDate ?? ''}` : 'Loading AMFI registry'}
           </div>
         </div>
-        <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4">
-          <div className="font-sans text-xs text-nm-text-muted">NSE Listed ETFs</div>
-          <div className="mt-1 text-xl font-semibold text-nm-text-primary">
+        <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3 md:p-4">
+          <div className="font-sans text-[11px] md:text-xs text-nm-text-muted">NSE Listed ETFs</div>
+          <div className="mt-1 text-lg md:text-xl font-semibold text-nm-text-primary">
             {counts ? counts.etfsTotal.toLocaleString('en-IN') : '—'}
           </div>
-          <div className="font-sans text-[11px] text-nm-text-muted mt-1">Market Price vs AMFI NAV</div>
+          <div className="font-sans text-[10.5px] md:text-[11px] text-nm-text-muted mt-1">Market Price vs AMFI NAV</div>
         </div>
-        <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4">
-          <div className="font-sans text-xs text-nm-text-muted">Active Debt ISINs</div>
-          <div className="mt-1 text-xl font-semibold text-nm-text-primary">
+        <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3 md:p-4">
+          <div className="font-sans text-[11px] md:text-xs text-nm-text-muted">Active Debt ISINs</div>
+          <div className="mt-1 text-lg md:text-xl font-semibold text-nm-text-primary">
             {counts ? counts.debtTotal.toLocaleString('en-IN') : '—'}
           </div>
-          <div className="font-sans text-[11px] text-nm-text-muted mt-1">
+          <div className="font-sans text-[10.5px] md:text-[11px] text-nm-text-muted mt-1 truncate">
             {counts ? `${counts.gsecCount} G-Secs · ${counts.corporateBondCount} Corp NCDs` : 'Loading ISINs'}
           </div>
         </div>
-        <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4">
-          <div className="font-sans text-xs text-nm-text-muted">RBI Repo / Long G-Sec / US 10Y</div>
-          <div className="mt-1 text-lg font-semibold text-nm-green">
+        <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3 md:p-4">
+          <div className="font-sans text-[11px] md:text-xs text-nm-text-muted">RBI Repo / Long G-Sec</div>
+          <div className="mt-1 text-base md:text-lg font-semibold text-nm-green">
             {repoRate != null ? `${repoRate.toFixed(2)}%` : '—'} · {gsecRate != null ? `${gsecRate.toFixed(2)}%` : '—'}
           </div>
-          <div className="font-sans text-[11px] text-nm-text-muted mt-1">
-            US 10Y Treasury: {us10Rate != null ? `${us10Rate.toFixed(2)}%` : '—'}
+          <div className="font-sans text-[10.5px] md:text-[11px] text-nm-text-muted mt-1">
+            US 10Y: {us10Rate != null ? `${us10Rate.toFixed(2)}%` : '—'}
           </div>
         </div>
       </section>
@@ -211,18 +211,18 @@ export function AssetIntelligenceOverviewPage() {
             ],
           },
         ].map((card) => (
-          <div key={card.title} className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-5 flex flex-col justify-between space-y-4">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  {card.icon}
-                  <h2 className="text-base font-semibold text-nm-text-primary">{card.title}</h2>
+          <div key={card.title} className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 md:p-5 flex flex-col justify-between space-y-3.5 md:space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="shrink-0">{card.icon}</span>
+                  <h2 className="text-[15px] md:text-base font-semibold text-nm-text-primary">{card.title}</h2>
                 </div>
                 <Link
                   to={card.to}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-nm-green hover:underline whitespace-nowrap"
+                  className="inline-flex min-h-[36px] md:min-h-0 items-center gap-1 text-xs font-medium text-nm-green hover:underline whitespace-nowrap shrink-0"
                 >
-                  <span>Open Module</span>
+                  <span>Open</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
@@ -234,7 +234,7 @@ export function AssetIntelligenceOverviewPage() {
                 <Link
                   key={ql.to}
                   to={ql.to}
-                  className="rounded border border-nm-border bg-nm-bg-secondary px-2.5 py-1 text-[11px] text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-blue/40"
+                  className="inline-flex min-h-[36px] md:min-h-0 items-center rounded border border-nm-border bg-nm-bg-secondary px-2.5 py-1 text-[11px] text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-blue/40"
                 >
                   {ql.label}
                 </Link>

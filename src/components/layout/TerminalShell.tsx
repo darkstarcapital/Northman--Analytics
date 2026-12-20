@@ -9,6 +9,7 @@ import {
   CandlestickChart,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Cpu,
   Eye,
   FileSearch,
@@ -125,50 +126,101 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+const RESEARCH_PRIMARY_ITEMS: {
+  label: string;
+  subtitle: string;
+  to: string;
+  icon: React.ReactNode;
+  badge?: string;
+}[] = [
+  {
+    label: 'Company Research',
+    subtitle: 'Fundamentals, statements & peer comparison',
+    to: '/research',
+    icon: <FileSearch className="h-[18px] w-[18px] text-nm-blue" />,
+  },
+  {
+    label: 'RiskRay',
+    subtitle: 'Structured multi-factor risk framework',
+    to: '/riskray',
+    icon: <ShieldAlert className="h-[18px] w-[18px] text-nm-amber" />,
+    badge: 'Beta',
+  },
+  {
+    label: 'Shark Lens',
+    subtitle: 'Institutional ownership, flows & 13F filings',
+    to: '/shark-lens',
+    icon: <Radar className="h-[18px] w-[18px] text-nm-green" />,
+  },
+  {
+    label: 'Asset Intelligence',
+    subtitle: 'Multi-asset hub across funds, ETFs & debt',
+    to: '/asset-intelligence',
+    icon: <Layers className="h-[18px] w-[18px] text-nm-blue" />,
+  },
+];
+
+const RESEARCH_ASSET_ITEMS: {
+  label: string;
+  to: string;
+  icon: React.ReactNode;
+}[] = [
+  {
+    label: 'Mutual Funds',
+    to: '/asset-intelligence/mutual-funds',
+    icon: <PieChart className="h-4 w-4 text-nm-green" />,
+  },
+  {
+    label: 'ETF Research',
+    to: '/asset-intelligence/etfs',
+    icon: <BarChart3 className="h-4 w-4 text-nm-blue" />,
+  },
+  {
+    label: 'Debt Securities',
+    to: '/asset-intelligence/debt',
+    icon: <Landmark className="h-4 w-4 text-nm-amber" />,
+  },
+  {
+    label: 'Fixed Income',
+    to: '/asset-intelligence/fixed-income',
+    icon: <TrendingUp className="h-4 w-4 text-nm-green" />,
+  },
+];
+
+const RESEARCH_SECONDARY_ITEMS: {
+  label: string;
+  subtitle: string;
+  to: string;
+  icon: React.ReactNode;
+  badge?: string;
+}[] = [
+  {
+    label: 'Analytics',
+    subtitle: 'Weights & valuation',
+    to: '/analytics',
+    icon: <BarChart3 className="h-4 w-4 text-nm-blue" />,
+  },
+  {
+    label: 'NorthMan AI',
+    subtitle: 'Research analyst',
+    to: '/ai',
+    icon: <Sparkles className="h-4 w-4 text-nm-green" />,
+    badge: 'AI',
+  },
+];
+
 const MORE_SHEET_SECTIONS: {
   title: string;
   items: { label: string; subtitle: string; to: string; icon: React.ReactNode; badge?: string }[];
 }[] = [
   {
-    title: 'Research & Intelligence',
+    title: 'Discover & Learning',
     items: [
       {
-        label: 'Company Research',
-        subtitle: 'Fundamentals & peers',
-        to: '/research',
-        icon: <FileSearch className="h-4 w-4 text-nm-blue" />,
-      },
-      {
-        label: 'Shark Lens',
-        subtitle: 'Institutional flows & 13F',
-        to: '/shark-lens',
-        icon: <Radar className="h-4 w-4 text-nm-green" />,
-      },
-      {
-        label: 'Analytics',
-        subtitle: 'Weights & valuation',
-        to: '/analytics',
-        icon: <BarChart3 className="h-4 w-4 text-nm-blue" />,
-      },
-      {
-        label: 'RiskRay',
-        subtitle: 'Risk framework',
-        to: '/riskray',
-        icon: <ShieldAlert className="h-4 w-4 text-nm-amber" />,
-        badge: 'Beta',
-      },
-      {
-        label: 'NorthMan AI',
-        subtitle: 'Financial intelligence analyst',
-        to: '/ai',
-        icon: <Sparkles className="h-4 w-4 text-nm-green" />,
-        badge: 'AI',
-      },
-      {
-        label: 'Learning',
-        subtitle: 'Video-first finance academy',
-        to: '/learning',
-        icon: <GraduationCap className="h-4 w-4 text-nm-blue" />,
+        label: 'NorthMan Indices',
+        subtitle: 'Explore all benchmarks',
+        to: '/indices',
+        icon: <Layers className="h-4 w-4 text-nm-green" />,
       },
       {
         label: 'International Markets',
@@ -176,40 +228,18 @@ const MORE_SHEET_SECTIONS: {
         to: '/markets?region=global',
         icon: <Globe className="h-4 w-4 text-nm-blue" />,
       },
-    ],
-  },
-  {
-    title: 'Asset Intelligence',
-    items: [
       {
-        label: 'Asset Overview',
-        subtitle: 'Multi-asset search & macro',
-        to: '/asset-intelligence',
-        icon: <Layers className="h-4 w-4 text-nm-green" />,
+        label: 'Learning Academy',
+        subtitle: 'Video-first finance lessons',
+        to: '/learning',
+        icon: <GraduationCap className="h-4 w-4 text-nm-blue" />,
       },
       {
-        label: 'Mutual Funds',
-        subtitle: 'AMFI screener & NAV analytics',
-        to: '/asset-intelligence/mutual-funds',
-        icon: <PieChart className="h-4 w-4 text-nm-green" />,
-      },
-      {
-        label: 'ETF Research',
-        subtitle: 'Price vs NAV & liquidity',
-        to: '/asset-intelligence/etfs',
-        icon: <BarChart3 className="h-4 w-4 text-nm-blue" />,
-      },
-      {
-        label: 'Debt Securities',
-        subtitle: 'ISIN G-Secs, SDLs & NCDs',
-        to: '/asset-intelligence/debt',
-        icon: <Landmark className="h-4 w-4 text-nm-amber" />,
-      },
-      {
-        label: 'Fixed Income',
-        subtitle: 'Yield curves & bond portfolio',
-        to: '/asset-intelligence/fixed-income',
-        icon: <TrendingUp className="h-4 w-4 text-nm-green" />,
+        label: 'NorthMan AI',
+        subtitle: 'Financial intelligence analyst',
+        to: '/ai',
+        icon: <Sparkles className="h-4 w-4 text-nm-green" />,
+        badge: 'AI',
       },
     ],
   },
@@ -262,6 +292,14 @@ const MORE_SHEET_SECTIONS: {
   },
 ];
 
+const MORE_TRUST_LINKS: { label: string; to: string }[] = [
+  { label: 'Editorial Standards', to: '/editorial-standards' },
+  { label: 'Risk Disclosure', to: '/risk-disclosure' },
+  { label: 'Contact', to: '/contact' },
+  { label: 'Privacy', to: '/privacy' },
+  { label: 'Terms', to: '/terms' },
+];
+
 const ROUTE_BREADCRUMBS: Record<string, string[]> = {
   '/': ['Overview', 'Terminal Overview'],
   '/about': ['Platform', 'About NorthMan'],
@@ -303,6 +341,14 @@ const ROUTE_BREADCRUMBS: Record<string, string[]> = {
   '/paper/account': ['Paper Trading', 'Account & Settings'],
 };
 
+const RESEARCH_PATHS = [
+  '/research',
+  '/riskray',
+  '/shark-lens',
+  '/analytics',
+  '/asset-intelligence',
+];
+
 const MORE_PATHS = [
   '/about',
   '/contact',
@@ -311,17 +357,9 @@ const MORE_PATHS = [
   '/risk-disclosure',
   '/methodology',
   '/editorial-standards',
-  '/research',
-  '/shark-lens',
-  '/analytics',
-  '/riskray',
   '/ai',
   '/learning',
-  '/asset-intelligence',
-  '/asset-intelligence/mutual-funds',
-  '/asset-intelligence/etfs',
-  '/asset-intelligence/debt',
-  '/asset-intelligence/fixed-income',
+  '/indices',
   '/portfolio',
   '/watchlist',
   '/settings',
@@ -357,15 +395,28 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(
     workspace.settings.sidebarCollapsedDefault
   );
+  const [researchOpen, setResearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
 
+  const closeMobileSheets = () => {
+    setResearchOpen(false);
+    setMoreOpen(false);
+  };
+
   React.useEffect(() => {
-    if (!moreOpen && !notifOpen && !profileOpen) return;
+    setResearchOpen(false);
+    setMoreOpen(false);
+    setNotifOpen(false);
+  }, [location.pathname, location.search]);
+
+  React.useEffect(() => {
+    if (!moreOpen && !researchOpen && !notifOpen && !profileOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setResearchOpen(false);
         setMoreOpen(false);
         setNotifOpen(false);
         setProfileOpen(false);
@@ -373,7 +424,16 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [moreOpen, notifOpen, profileOpen]);
+  }, [moreOpen, researchOpen, notifOpen, profileOpen]);
+
+  React.useEffect(() => {
+    if (!moreOpen && !researchOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [moreOpen, researchOpen]);
 
   const breadcrumbs = useMemo(() => {
     if (location.pathname.startsWith('/shark-lens/institutions/')) {
@@ -449,16 +509,23 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   };
 
   const isBottomHomeActive = location.pathname === '/';
-  const isBottomMarketsActive = location.pathname === '/markets';
-  const isBottomIndicesActive =
-    location.pathname === '/indices' || location.pathname.startsWith('/index/');
-  const isBottomNewsActive = location.pathname === '/news';
+  const isBottomMarketsActive =
+    location.pathname === '/markets' ||
+    location.pathname.startsWith('/markets/indices/') ||
+    location.pathname.startsWith('/global/') ||
+    location.pathname.startsWith('/stocks/');
+  const isBottomResearchActive =
+    researchOpen ||
+    RESEARCH_PATHS.some(
+      (p) => location.pathname === p || location.pathname.startsWith(`${p}/`)
+    );
+  const isBottomNewsActive =
+    location.pathname === '/news' || location.pathname.startsWith('/news/');
   const isBottomMoreActive =
     moreOpen ||
     MORE_PATHS.some((p) => location.pathname === p) ||
+    location.pathname.startsWith('/index/') ||
     location.pathname.startsWith('/learning') ||
-    location.pathname.startsWith('/shark-lens') ||
-    location.pathname.startsWith('/asset-intelligence') ||
     location.pathname.startsWith('/paper');
 
   const notifications = useMemo(() => {
@@ -604,14 +671,14 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Compact Mobile Header (< lg) */}
-        <header className="lg:hidden sticky top-0 z-30 flex h-11 items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-secondary/95 px-3 backdrop-blur-md">
+        <header className="lg:hidden sticky top-0 z-30 flex h-11 items-center justify-between gap-1.5 border-b border-nm-border-subtle bg-nm-bg-secondary/95 px-2.5 sm:px-3 backdrop-blur-md">
           <Link
             to="/"
             onClick={() => {
-              setMoreOpen(false);
+              closeMobileSheets();
               setNotifOpen(false);
             }}
-            className="flex items-center gap-2 min-w-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green rounded"
+            className="flex items-center gap-1.5 sm:gap-2 min-w-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green rounded"
             aria-label="NorthMan Analytics Home"
           >
             <div className="flex h-7 shrink-0 items-center justify-center rounded-md border border-nm-border-subtle bg-[#F3F6FA] p-0.5">
@@ -621,14 +688,14 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 className="h-full w-auto object-contain"
               />
             </div>
-            <span className="text-[11px] font-semibold tracking-[0.05em] text-nm-text-primary whitespace-nowrap truncate">
+            <span className="text-[11px] font-semibold tracking-[0.04em] text-nm-text-primary whitespace-nowrap truncate">
               NORTHMAN<span className="hidden min-[440px]:inline"> ANALYTICS</span>
             </span>
           </Link>
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            <div className="mr-1 flex items-center rounded border border-nm-border-subtle bg-nm-bg-card px-2 py-1">
-              <FeedStatusLabel status={feedStatus} compact className="text-[11px]" />
+          <div className="flex items-center shrink-0">
+            <div className="mr-0.5 flex items-center rounded border border-nm-border-subtle bg-nm-bg-card px-1.5 py-0.5">
+              <FeedStatusLabel status={feedStatus} compact className="text-[10.5px]" />
             </div>
 
             {!isNativeAndroid && (
@@ -636,14 +703,14 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => {
                   setNotifOpen(false);
-                  setMoreOpen(false);
+                  closeMobileSheets();
                   setInstallModalOpen(true);
                 }}
                 aria-label="Get NorthMan Android App"
                 data-testid="mobile-get-app-btn"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-nm-green hover:bg-nm-bg-card active:bg-nm-bg-elevated transition-colors cursor-pointer"
+                className="inline-flex min-h-[44px] min-w-[40px] sm:min-w-[44px] items-center justify-center rounded-md text-nm-green hover:bg-nm-bg-card active:bg-nm-bg-elevated transition-colors cursor-pointer"
               >
-                <Smartphone className="h-[18px] w-[18px]" aria-hidden="true" />
+                <Smartphone className="h-[17px] w-[17px]" aria-hidden="true" />
               </button>
             )}
 
@@ -651,26 +718,26 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => {
                 setNotifOpen(false);
-                setMoreOpen(false);
+                closeMobileSheets();
                 setCommandPaletteOpen(true);
               }}
               aria-label="Search terminal"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary active:bg-nm-bg-card transition-colors cursor-pointer"
+              className="inline-flex min-h-[44px] min-w-[40px] sm:min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary active:bg-nm-bg-card transition-colors cursor-pointer"
             >
-              <Search className="h-[18px] w-[18px]" aria-hidden="true" />
+              <Search className="h-[17px] w-[17px]" aria-hidden="true" />
             </button>
 
             <button
               type="button"
               onClick={() => {
-                setMoreOpen(false);
+                closeMobileSheets();
                 setNotifOpen((o) => !o);
               }}
               aria-label="Notifications"
               aria-expanded={notifOpen}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary active:bg-nm-bg-card transition-colors cursor-pointer"
+              className="inline-flex min-h-[44px] min-w-[40px] sm:min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary active:bg-nm-bg-card transition-colors cursor-pointer"
             >
-              <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
+              <Bell className="h-[17px] w-[17px]" aria-hidden="true" />
             </button>
           </div>
         </header>
@@ -948,7 +1015,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         <DesktopFooter />
       </div>
 
-      {/* Fixed Bottom Navigation Bar (< lg) */}
+      {/* Fixed Bottom Navigation Bar (< lg): HOME | MARKETS | RESEARCH | NEWS | MORE */}
       <nav
         aria-label="Mobile navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-nm-border bg-nm-bg-sidebar/95 backdrop-blur-md pb-safe"
@@ -956,13 +1023,15 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto grid max-w-2xl grid-cols-5 h-[56px] items-stretch">
           <NavLink
             to="/"
-            onClick={() => setMoreOpen(false)}
+            onClick={closeMobileSheets}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors whitespace-nowrap',
-              isBottomHomeActive && !moreOpen ? 'text-nm-green' : 'text-nm-text-secondary'
+              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap min-h-[44px]',
+              isBottomHomeActive && !moreOpen && !researchOpen
+                ? 'text-nm-green'
+                : 'text-nm-text-secondary'
             )}
           >
-            {isBottomHomeActive && !moreOpen && (
+            {isBottomHomeActive && !moreOpen && !researchOpen && (
               <span className="absolute top-0 h-0.5 w-7 rounded-full bg-nm-green" aria-hidden="true" />
             )}
             <Activity className="h-[19px] w-[19px]" aria-hidden="true" />
@@ -971,43 +1040,57 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
           <NavLink
             to="/markets"
-            onClick={() => setMoreOpen(false)}
+            onClick={closeMobileSheets}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors whitespace-nowrap',
-              isBottomMarketsActive && !moreOpen ? 'text-nm-green' : 'text-nm-text-secondary'
+              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap min-h-[44px]',
+              isBottomMarketsActive && !moreOpen && !researchOpen
+                ? 'text-nm-green'
+                : 'text-nm-text-secondary'
             )}
           >
-            {isBottomMarketsActive && !moreOpen && (
+            {isBottomMarketsActive && !moreOpen && !researchOpen && (
               <span className="absolute top-0 h-0.5 w-7 rounded-full bg-nm-green" aria-hidden="true" />
             )}
             <TrendingUp className="h-[19px] w-[19px]" aria-hidden="true" />
             <span>Markets</span>
           </NavLink>
 
-          <NavLink
-            to="/indices"
-            onClick={() => setMoreOpen(false)}
+          <button
+            type="button"
+            onClick={() => {
+              setNotifOpen(false);
+              setMoreOpen(false);
+              setResearchOpen((v) => !v);
+            }}
+            aria-expanded={researchOpen}
+            aria-haspopup="dialog"
+            aria-label="Open Research Hub"
+            data-testid="mobile-nav-research-btn"
             className={cn(
-              'relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors whitespace-nowrap',
-              isBottomIndicesActive && !moreOpen ? 'text-nm-green' : 'text-nm-text-secondary'
+              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap min-h-[44px]',
+              isBottomResearchActive && !moreOpen
+                ? 'text-nm-green'
+                : 'text-nm-text-secondary'
             )}
           >
-            {isBottomIndicesActive && !moreOpen && (
+            {isBottomResearchActive && !moreOpen && (
               <span className="absolute top-0 h-0.5 w-7 rounded-full bg-nm-green" aria-hidden="true" />
             )}
-            <Layers className="h-[19px] w-[19px]" aria-hidden="true" />
-            <span>Indices</span>
-          </NavLink>
+            <Compass className="h-[19px] w-[19px]" aria-hidden="true" />
+            <span>Research</span>
+          </button>
 
           <NavLink
             to="/news"
-            onClick={() => setMoreOpen(false)}
+            onClick={closeMobileSheets}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors whitespace-nowrap',
-              isBottomNewsActive && !moreOpen ? 'text-nm-green' : 'text-nm-text-secondary'
+              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap min-h-[44px]',
+              isBottomNewsActive && !moreOpen && !researchOpen
+                ? 'text-nm-green'
+                : 'text-nm-text-secondary'
             )}
           >
-            {isBottomNewsActive && !moreOpen && (
+            {isBottomNewsActive && !moreOpen && !researchOpen && (
               <span className="absolute top-0 h-0.5 w-7 rounded-full bg-nm-green" aria-hidden="true" />
             )}
             <Newspaper className="h-[19px] w-[19px]" aria-hidden="true" />
@@ -1016,15 +1099,23 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
           <button
             type="button"
-            onClick={() => setMoreOpen((v) => !v)}
+            onClick={() => {
+              setNotifOpen(false);
+              setResearchOpen(false);
+              setMoreOpen((v) => !v);
+            }}
             aria-expanded={moreOpen}
+            aria-haspopup="dialog"
             aria-label="More terminal sections"
+            data-testid="mobile-nav-more-btn"
             className={cn(
-              'relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-              isBottomMoreActive ? 'text-nm-green' : 'text-nm-text-secondary'
+              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap min-h-[44px]',
+              isBottomMoreActive && !researchOpen
+                ? 'text-nm-green'
+                : 'text-nm-text-secondary'
             )}
           >
-            {isBottomMoreActive && (
+            {isBottomMoreActive && !researchOpen && (
               <span className="absolute top-0 h-0.5 w-7 rounded-full bg-nm-green" aria-hidden="true" />
             )}
             <LayoutGrid className="h-[19px] w-[19px]" aria-hidden="true" />
@@ -1033,6 +1124,159 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
+      {/* Mobile "Research Hub" Bottom Sheet */}
+      {researchOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 dark:bg-black/75 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Research Hub"
+          data-testid="mobile-research-sheet"
+          onClick={() => setResearchOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-t-2xl border-t border-nm-border bg-nm-bg-sidebar pb-safe shadow-2xl max-h-[82dvh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mt-2.5 mb-1 h-1 w-10 rounded-full bg-nm-border" aria-hidden="true" />
+
+            <div className="flex items-center justify-between border-b border-nm-border-subtle px-4 py-2.5">
+              <div>
+                <div className="text-sm font-semibold text-nm-text-primary">Research Hub</div>
+                <div className="text-[11px] text-nm-text-muted">
+                  Equity, risk, ownership &amp; multi-asset intelligence
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResearchOpen(false)}
+                aria-label="Close Research Hub"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto px-4 py-3.5 space-y-4">
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold tracking-[0.04em] text-nm-text-muted">
+                  Primary Workspaces
+                </div>
+                <div className="divide-y divide-nm-border-subtle overflow-hidden rounded-xl border border-nm-border-subtle bg-nm-bg-card">
+                  {RESEARCH_PRIMARY_ITEMS.map((item) => {
+                    const active =
+                      location.pathname === item.to ||
+                      location.pathname.startsWith(`${item.to}/`);
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setResearchOpen(false)}
+                        className={cn(
+                          'flex min-h-[58px] items-center gap-3 px-3.5 py-2.5 transition-colors active:bg-nm-bg-elevated',
+                          active ? 'bg-nm-bg-elevated/80' : 'hover:bg-nm-bg-elevated/50'
+                        )}
+                      >
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-nm-border-subtle bg-nm-bg-secondary">
+                          {item.icon}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={cn(
+                                'truncate text-[13.5px] font-semibold',
+                                active ? 'text-nm-green' : 'text-nm-text-primary'
+                              )}
+                            >
+                              {item.label}
+                            </span>
+                            {item.badge && (
+                              <span className="font-mono text-[10px] font-medium text-nm-amber">
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11.5px] text-nm-text-muted">
+                            {item.subtitle}
+                          </div>
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-nm-text-muted" aria-hidden="true" />
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold tracking-[0.04em] text-nm-text-muted">
+                  Multi-Asset Categories
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {RESEARCH_ASSET_ITEMS.map((item) => {
+                    const active = isNavItemActive(item.to);
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setResearchOpen(false)}
+                        className={cn(
+                          'flex min-h-[46px] items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors active:bg-nm-bg-elevated',
+                          active
+                            ? 'border-nm-green/50 bg-nm-bg-card text-nm-green'
+                            : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-primary'
+                        )}
+                      >
+                        <span className="shrink-0">{item.icon}</span>
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5 border-t border-nm-border-subtle pt-3">
+                <div className="text-[11px] font-semibold tracking-[0.04em] text-nm-text-muted">
+                  Supporting Tools
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {RESEARCH_SECONDARY_ITEMS.map((item) => {
+                    const active = isNavItemActive(item.to);
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setResearchOpen(false)}
+                        className={cn(
+                          'flex min-h-[50px] items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors active:bg-nm-bg-elevated',
+                          active
+                            ? 'border-nm-green/50 bg-nm-bg-card text-nm-text-primary'
+                            : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-primary'
+                        )}
+                      >
+                        <span className="shrink-0">{item.icon}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-xs font-semibold">{item.label}</span>
+                            {item.badge && (
+                              <span className="font-mono text-[10px] text-nm-amber">
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11px] text-nm-text-muted">
+                            {item.subtitle}
+                          </div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mobile "More" Bottom Sheet */}
       {moreOpen && (
         <div
@@ -1040,6 +1284,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           role="dialog"
           aria-modal="true"
           aria-label="More terminal destinations"
+          data-testid="mobile-more-sheet"
           onClick={() => setMoreOpen(false)}
         >
           <div
@@ -1062,7 +1307,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => void handleRefreshAll()}
                   aria-label="Refresh feeds"
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
                 >
                   <RefreshCw className={cn('h-4 w-4', indicesLoading && 'animate-spin')} />
                 </button>
@@ -1070,7 +1315,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => setMoreOpen(false)}
                   aria-label="Close more menu"
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1079,8 +1324,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
             <div className="overflow-y-auto px-4 py-3.5 space-y-4">
               {MORE_SHEET_SECTIONS.map((section) => (
-                <div key={section.title} className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-nm-text-muted">
+                <div key={section.title} className="space-y-1.5">
+                  <div className="text-[11px] font-semibold tracking-[0.04em] text-nm-text-muted">
                     {section.title}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -1092,7 +1337,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                           to={item.to}
                           onClick={() => setMoreOpen(false)}
                           className={cn(
-                            'flex min-h-[54px] items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors',
+                            'flex min-h-[52px] items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors',
                             active
                               ? 'border-nm-green/50 bg-nm-bg-card text-nm-text-primary'
                               : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-primary active:bg-nm-bg-elevated'
@@ -1117,15 +1362,15 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 </div>
               ))}
 
-              <div className="space-y-2 border-t border-nm-border-subtle pt-3">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-nm-text-muted">
+              <div className="space-y-1.5 border-t border-nm-border-subtle pt-3">
+                <div className="text-[11px] font-semibold tracking-[0.04em] text-nm-text-muted">
                   Direct NorthMan Benchmarks
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <Link
                     to="/index/defense"
                     onClick={() => setMoreOpen(false)}
-                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md border border-nm-border-subtle bg-nm-bg-card px-2 text-xs font-medium text-nm-text-primary"
+                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md border border-nm-border-subtle bg-nm-bg-card px-2 text-xs font-medium text-nm-text-primary active:bg-nm-bg-elevated"
                   >
                     <Shield className="h-3.5 w-3.5 text-nm-green shrink-0" />
                     <span>Defense</span>
@@ -1133,7 +1378,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                   <Link
                     to="/index/bank"
                     onClick={() => setMoreOpen(false)}
-                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md border border-nm-border-subtle bg-nm-bg-card px-2 text-xs font-medium text-nm-text-primary"
+                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md border border-nm-border-subtle bg-nm-bg-card px-2 text-xs font-medium text-nm-text-primary active:bg-nm-bg-elevated"
                   >
                     <Landmark className="h-3.5 w-3.5 text-nm-blue shrink-0" />
                     <span>Bank</span>
@@ -1141,12 +1386,25 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                   <Link
                     to="/index/it"
                     onClick={() => setMoreOpen(false)}
-                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md border border-nm-border-subtle bg-nm-bg-card px-2 text-xs font-medium text-nm-text-primary"
+                    className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md border border-nm-border-subtle bg-nm-bg-card px-2 text-xs font-medium text-nm-text-primary active:bg-nm-bg-elevated"
                   >
                     <Cpu className="h-3.5 w-3.5 text-nm-blue shrink-0" />
                     <span>IT</span>
                   </Link>
                 </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-nm-border-subtle pt-3 text-[11px] text-nm-text-muted">
+                {MORE_TRUST_LINKS.map((link) => (
+                  <Link
+                    key={link.to}
+                    to={link.to}
+                    onClick={() => setMoreOpen(false)}
+                    className="py-1 hover:text-nm-text-primary transition-colors"
+                  >
+                    {link.label}
+                  </Link>
+                ))}
               </div>
             </div>
           </div>

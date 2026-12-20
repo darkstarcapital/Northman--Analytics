@@ -10,6 +10,7 @@ import {
   Coins,
   Globe,
   Search,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   fetchGlobalMarketsOverview,
@@ -71,6 +72,7 @@ export function GlobalMarketsSection() {
   const [page, setPage] = useState(1);
   const [universe, setUniverse] = useState<GlobalUniverseResponse | null>(null);
   const [universeLoading, setUniverseLoading] = useState(false);
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -136,6 +138,11 @@ export function GlobalMarketsSection() {
   };
 
   const usdInr = overview?.fxSnapshot?.usdInr ?? universe?.fxSnapshot?.usdInr ?? null;
+  const activeGlobalFilters =
+    (sectorFilter !== 'All' ? 1 : 0) +
+    (securityTypeFilter !== 'All' ? 1 : 0) +
+    (minMcapB ? 1 : 0) +
+    (maxPe ? 1 : 0);
 
   return (
     <div className="space-y-4 md:space-y-5">
@@ -199,7 +206,7 @@ export function GlobalMarketsSection() {
       </section>
 
       {/* Regional Navigation Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar border-b border-nm-border-subtle pb-2">
+      <div className="flex items-center gap-4 md:gap-2 overflow-x-auto no-scrollbar border-b border-nm-border-subtle md:pb-2">
         {REGION_TABS.map((t) => (
           <button
             key={t.id}
@@ -209,20 +216,70 @@ export function GlobalMarketsSection() {
               setPage(1);
             }}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-md border px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
+              'inline-flex items-center gap-1.5 border-b-2 md:border-b md:rounded-md md:border px-0.5 md:px-3.5 min-h-[42px] md:min-h-0 md:py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0',
               tab === t.id
-                ? 'border-nm-blue/50 bg-nm-bg-elevated text-nm-blue'
-                : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+                ? 'border-nm-blue md:border-nm-blue/50 md:bg-nm-bg-elevated text-nm-blue'
+                : 'border-transparent md:border-nm-border-subtle md:bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
             )}
           >
-            <Globe className="h-3.5 w-3.5 shrink-0" />
+            <Globe className="h-3.5 w-3.5 shrink-0 hidden md:inline" />
             <span>{t.label}</span>
           </button>
         ))}
       </div>
 
-      {/* Regional Benchmark Indices Grid */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 md:gap-4">
+      {/* Regional Benchmark Indices — Compact Rows on Mobile (< md) */}
+      <section className="md:hidden">
+        {overviewLoading && !overview ? (
+          <div className="h-44 rounded-lg border border-nm-border-subtle bg-nm-bg-card animate-pulse" />
+        ) : (
+          <div className="divide-y divide-nm-border-subtle overflow-hidden rounded-lg border border-nm-border-subtle bg-nm-bg-card">
+            {(overview?.benchmarks ?? []).map((bm) => (
+              <Link
+                key={`mob-${bm.id}`}
+                to={`/global/indices/${encodeURIComponent(bm.id)}`}
+                className="flex min-h-[54px] items-center justify-between gap-3 px-3.5 py-2.5 active:bg-nm-bg-elevated transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-semibold text-nm-text-primary truncate">
+                      {bm.symbol}
+                    </span>
+                    <span className="font-mono text-[10px] text-nm-text-muted">{bm.currency}</span>
+                  </div>
+                  <div className="truncate text-[11px] text-nm-text-muted">
+                    {bm.name} ·{' '}
+                    <span className={bm.marketOpen ? 'text-nm-green' : 'text-nm-text-muted'}>
+                      {bm.sessionLabel}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-right font-mono tabular-nums shrink-0">
+                  <div className="text-[13.5px] font-semibold text-nm-text-primary">
+                    {bm.value !== null
+                      ? numFmt === 'indian'
+                        ? formatIndianNumber(bm.value, 2)
+                        : formatInternationalNumber(bm.value, 2)
+                      : 'Unavailable'}
+                  </div>
+                  {bm.changePercent !== null && (
+                    <div className="flex justify-end">
+                      <ChangeIndicator
+                        percent={bm.changePercent}
+                        absText={bm.changeAbs !== null ? bm.changeAbs.toFixed(2) : undefined}
+                        size="xs"
+                      />
+                    </div>
+                  )}
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Regional Benchmark Indices Grid (Desktop >= md, preserved) */}
+      <section className="hidden md:grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 md:gap-4">
         {overviewLoading && !overview ? (
           Array.from({ length: 4 }).map((_, idx) => (
             <div key={idx} className="h-28 rounded-md border border-nm-border-subtle bg-nm-bg-card animate-pulse" />
@@ -369,72 +426,107 @@ export function GlobalMarketsSection() {
           )}
         </div>
 
-        {/* Search & Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <div className="relative lg:col-span-2">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-nm-text-muted" />
-            <input
-              type="search"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search ticker (AAPL, NVDA, ASML.AS), name or SEC CIK..."
-              aria-label="Search global equities"
-              className="h-10 md:h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-8 pr-3 text-base md:text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
-            />
+        {/* Search & Filters (secondary filters collapsible on mobile < md) */}
+        <div className="space-y-2.5">
+          <div className="flex items-center gap-2 md:hidden">
+            <div className="relative flex-1 min-w-0">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-nm-text-muted" />
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search ticker, name or CIK..."
+                aria-label="Search global equities"
+                className="h-11 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-8 pr-3 text-base text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setFiltersExpanded((v) => !v)}
+              aria-expanded={filtersExpanded}
+              className={cn(
+                'inline-flex h-11 items-center gap-1.5 rounded-md border px-3 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0',
+                filtersExpanded || activeGlobalFilters > 0
+                  ? 'border-nm-blue/50 bg-nm-bg-elevated text-nm-blue'
+                  : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary'
+              )}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filters{activeGlobalFilters > 0 ? ` (${activeGlobalFilters})` : ''}</span>
+            </button>
           </div>
 
-          <select
-            value={sectorFilter}
-            onChange={(e) => {
-              setSectorFilter(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Filter by sector"
-            className="h-10 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+          <div
+            className={cn(
+              'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5',
+              filtersExpanded ? 'grid' : 'hidden md:grid'
+            )}
           >
-            <option value="All">All Sectors</option>
-            {(universe?.facets.sectors ?? []).map((sec) => (
-              <option key={sec} value={sec}>
-                {sec}
-              </option>
-            ))}
-          </select>
+            <div className="hidden md:block relative lg:col-span-2">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-nm-text-muted" />
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search ticker (AAPL, NVDA, ASML.AS), name or SEC CIK..."
+                aria-label="Search global equities"
+                className="h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-8 pr-3 text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+              />
+            </div>
 
-          <select
-            value={securityTypeFilter}
-            onChange={(e) => {
-              setSecurityTypeFilter(e.target.value as typeof securityTypeFilter);
-              setPage(1);
-            }}
-            aria-label="Filter by listing type"
-            className="h-10 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
-          >
-            <option value="All">Ordinary + ADR</option>
-            <option value="Ordinary Equity">Ordinary Equity Only</option>
-            <option value="ADR">ADR Only</option>
-          </select>
-
-          <div className="flex gap-2">
-            <input
-              type="number"
-              value={minMcapB}
+            <select
+              value={sectorFilter}
               onChange={(e) => {
-                setMinMcapB(e.target.value);
+                setSectorFilter(e.target.value);
                 setPage(1);
               }}
-              placeholder="Min MCap ($B)"
-              className="h-10 md:h-9 w-1/2 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
-            />
-            <input
-              type="number"
-              value={maxPe}
+              aria-label="Filter by sector"
+              className="h-10 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+            >
+              <option value="All">All Sectors</option>
+              {(universe?.facets.sectors ?? []).map((sec) => (
+                <option key={sec} value={sec}>
+                  {sec}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={securityTypeFilter}
               onChange={(e) => {
-                setMaxPe(e.target.value);
+                setSecurityTypeFilter(e.target.value as typeof securityTypeFilter);
                 setPage(1);
               }}
-              placeholder="Max P/E"
-              className="h-10 md:h-9 w-1/2 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
-            />
+              aria-label="Filter by listing type"
+              className="h-10 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+            >
+              <option value="All">Ordinary + ADR</option>
+              <option value="Ordinary Equity">Ordinary Equity Only</option>
+              <option value="ADR">ADR Only</option>
+            </select>
+
+            <div className="flex gap-2">
+              <input
+                type="number"
+                value={minMcapB}
+                onChange={(e) => {
+                  setMinMcapB(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Min MCap ($B)"
+                className="h-10 md:h-9 w-1/2 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+              />
+              <input
+                type="number"
+                value={maxPe}
+                onChange={(e) => {
+                  setMaxPe(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Max P/E"
+                className="h-10 md:h-9 w-1/2 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+              />
+            </div>
           </div>
         </div>
 

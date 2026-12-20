@@ -176,7 +176,74 @@ export function EtfsDirectoryPage() {
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile ETF Rows (< md) */}
+        <div className="md:hidden divide-y divide-nm-border-subtle">
+          {(data?.items ?? []).map((item) => {
+            const checked = compareSymbols.includes(item.symbol);
+            return (
+              <div key={`mob-${item.isin}`} className="flex items-start gap-2.5 p-3.5">
+                <button
+                  type="button"
+                  onClick={() => toggleCompare(item.symbol)}
+                  aria-label={`Select ${item.symbol}`}
+                  className="inline-flex min-h-[40px] min-w-[36px] items-center justify-center text-nm-text-secondary hover:text-nm-green shrink-0 cursor-pointer"
+                >
+                  {checked ? <CheckSquare className="h-4 w-4 text-nm-green" /> : <Square className="h-4 w-4" />}
+                </button>
+                <Link
+                  to={`/asset-intelligence/etfs/${encodeURIComponent(item.symbol)}`}
+                  className="min-w-0 flex-1 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-mono">
+                        <span className="text-[13px] font-semibold text-nm-blue">{item.symbol}</span>
+                        <span className="text-[10px] text-nm-text-muted truncate">{item.category}</span>
+                      </div>
+                      <div className="text-xs font-medium text-nm-text-primary truncate">{item.name}</div>
+                      <div className="text-[10.5px] text-nm-text-muted truncate">{item.underlyingBenchmark}</div>
+                    </div>
+                    <div className="text-right font-mono tabular-nums shrink-0">
+                      <div className="text-[13px] font-semibold text-nm-text-primary">
+                        {item.marketPrice !== null ? `₹${item.marketPrice.toFixed(2)}` : '—'}
+                      </div>
+                      {item.changePercent !== null && (
+                        <div className={item.changePercent >= 0 ? 'text-[10.5px] text-nm-green' : 'text-[10.5px] text-nm-red'}>
+                          {item.changePercent > 0 ? '+' : ''}
+                          {item.changePercent.toFixed(2)}%
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-nm-text-muted">
+                    <span>
+                      NAV {item.officialNav !== null ? `₹${item.officialNav.toFixed(2)}` : '—'}
+                      {' · '}
+                      <span
+                        className={cn(
+                          item.premiumDiscountPct === null
+                            ? 'text-nm-text-muted'
+                            : Math.abs(item.premiumDiscountPct) <= 0.35
+                              ? 'text-nm-green'
+                              : 'text-nm-amber'
+                        )}
+                      >
+                        P/D{' '}
+                        {item.premiumDiscountPct !== null
+                          ? `${item.premiumDiscountPct > 0 ? '+' : ''}${item.premiumDiscountPct.toFixed(2)}%`
+                          : '—'}
+                      </span>
+                    </span>
+                    <span>Vol {item.volume !== null ? item.volume.toLocaleString('en-IN') : '—'}</span>
+                  </div>
+                </Link>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Table (>= md, preserved) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-nm-border-subtle bg-nm-bg-secondary text-[11px] uppercase tracking-[0.05em] text-nm-text-muted">

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckSquare, GitCompare, Search, Square } from 'lucide-react';
+import { ArrowLeft, CheckSquare, GitCompare, Search, SlidersHorizontal, Square } from 'lucide-react';
 import type { MutualFundSummary } from '../../types/multiAsset';
 import { ProvenanceTag } from '../../components/multiasset/ProvenanceBadge';
 import { cn } from '../../utils/cn';
@@ -35,6 +35,7 @@ export function MutualFundsDirectoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [compareCodes, setCompareCodes] = useState<string[]>([]);
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -112,8 +113,38 @@ export function MutualFundsDirectoryPage() {
 
       {/* Filter Toolbar */}
       <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-          <div className="md:col-span-4 relative">
+        <div className="flex items-center gap-2 md:hidden">
+          <div className="relative flex-1 min-w-0">
+            <Search className="h-4 w-4 text-nm-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search scheme, code, ISIN, AMC..."
+              className="h-11 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-9 pr-3 text-base text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setFiltersExpanded((v) => !v)}
+            aria-expanded={filtersExpanded}
+            className={cn(
+              'inline-flex h-11 items-center gap-1.5 rounded-md border px-3 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0',
+              filtersExpanded || broadCategory !== 'All' || sebiCategory !== 'All' || amc !== 'All'
+                ? 'border-nm-green/40 bg-nm-bg-elevated text-nm-green'
+                : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary'
+            )}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filters</span>
+          </button>
+        </div>
+
+        <div className={cn('grid-cols-1 gap-3 md:grid-cols-12', filtersExpanded ? 'grid' : 'hidden md:grid')}>
+          <div className="hidden md:block md:col-span-4 relative">
             <Search className="h-4 w-4 text-nm-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -123,7 +154,7 @@ export function MutualFundsDirectoryPage() {
                 setPage(1);
               }}
               placeholder="Search scheme name, AMFI code, ISIN, or AMC..."
-              className="h-10 md:h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-9 pr-3 text-sm md:text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+              className="h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-9 pr-3 text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
             />
           </div>
 
@@ -274,7 +305,64 @@ export function MutualFundsDirectoryPage() {
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Mutual Fund Rows (< md) */}
+        <div className="md:hidden divide-y divide-nm-border-subtle">
+          {loading && !data ? (
+            <div className="py-8 px-4 text-center text-xs text-nm-text-muted">Loading AMFI registry...</div>
+          ) : (data?.items.length ?? 0) === 0 ? (
+            <div className="py-8 px-4 text-center text-xs text-nm-text-muted">
+              No mutual fund schemes match these filters.
+            </div>
+          ) : (
+            data!.items.map((item) => {
+              const checked = compareCodes.includes(item.schemeCode);
+              return (
+                <div key={`mob-${item.schemeCode}`} className="flex items-start gap-2.5 p-3.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleCompare(item.schemeCode)}
+                    aria-label={`Select ${item.schemeName} for comparison`}
+                    className="inline-flex min-h-[40px] min-w-[36px] items-center justify-center text-nm-text-secondary hover:text-nm-green shrink-0 cursor-pointer"
+                  >
+                    {checked ? <CheckSquare className="h-4 w-4 text-nm-green" /> : <Square className="h-4 w-4" />}
+                  </button>
+                  <Link
+                    to={`/asset-intelligence/mutual-funds/${item.schemeCode}`}
+                    className="min-w-0 flex-1 space-y-1"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-semibold text-nm-text-primary leading-snug line-clamp-2">
+                          {item.schemeName}
+                        </div>
+                        <div className="text-[11px] text-nm-text-muted truncate">{item.amcName}</div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0">
+                        <div className="text-[13px] font-semibold text-nm-text-primary">
+                          {item.nav !== null ? `₹${item.nav.toFixed(4)}` : '—'}
+                        </div>
+                        <div className="text-[10px] text-nm-text-muted">{item.navDate ?? '—'}</div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-nm-text-muted">
+                      <span className="text-nm-blue">{item.schemeCode}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={item.plan === 'Direct' ? 'text-nm-green' : 'text-nm-amber'}>
+                        {item.plan}
+                      </span>
+                      <span>{item.option}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{item.broadCategory}</span>
+                    </div>
+                  </Link>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table (>= md, preserved) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-nm-border-subtle bg-nm-bg-secondary text-[11px] uppercase tracking-[0.05em] text-nm-text-muted">

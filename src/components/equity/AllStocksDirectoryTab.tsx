@@ -129,6 +129,16 @@ export function AllStocksDirectoryTab({
     setQuery(DEFAULT_QUERY);
   };
 
+  const activeFilterCount =
+    (query.exchange && query.exchange !== 'All' ? 1 : 0) +
+    (query.segment && query.segment !== 'All' ? 1 : 0) +
+    (query.movement && query.movement !== 'All' ? 1 : 0) +
+    (query.macroSector && query.macroSector !== 'All' ? 1 : 0) +
+    (query.industry && query.industry !== 'All' ? 1 : 0) +
+    (query.mcapCategory && query.mcapCategory !== 'All' ? 1 : 0) +
+    (query.maxPe !== undefined ? 1 : 0) +
+    (query.maxPb !== undefined ? 1 : 0);
+
   return (
     <div className="space-y-4">
       {/* Directory Header Stats */}
@@ -172,6 +182,7 @@ export function AllStocksDirectoryTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Desktop inline primary selects (>= md) */}
             <select
               aria-label="Exchange filter"
               value={query.exchange ?? 'All'}
@@ -182,7 +193,7 @@ export function AllStocksDirectoryTab({
                   page: 1,
                 }))
               }
-              className="h-11 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
+              className="hidden md:block h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
             >
               <option value="All">All Exchanges</option>
               <option value="NSE">NSE Listed</option>
@@ -200,7 +211,7 @@ export function AllStocksDirectoryTab({
                   page: 1,
                 }))
               }
-              className="h-11 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
+              className="hidden md:block h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
             >
               <option value="All">Mainboard &amp; SME</option>
               <option value="Mainboard">Mainboard Only</option>
@@ -217,7 +228,7 @@ export function AllStocksDirectoryTab({
                   page: 1,
                 }))
               }
-              className="h-11 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
+              className="hidden md:block h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
             >
               <option value="All">All Movers</option>
               <option value="Gainers">Gainers Only</option>
@@ -227,22 +238,27 @@ export function AllStocksDirectoryTab({
             <button
               type="button"
               onClick={() => setFiltersExpanded((v) => !v)}
+              aria-expanded={filtersExpanded}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md border px-3 h-11 md:h-9 text-xs font-medium cursor-pointer whitespace-nowrap',
-                filtersExpanded
+                'flex-1 md:flex-initial inline-flex items-center justify-center gap-1.5 rounded-md border px-3 h-11 md:h-9 text-xs font-medium cursor-pointer whitespace-nowrap',
+                filtersExpanded || activeFilterCount > 0
                   ? 'border-nm-green/40 bg-nm-bg-elevated text-nm-green'
                   : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
               )}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Screener Filters</span>
+              <span>
+                <span className="md:hidden">Filters</span>
+                <span className="hidden md:inline">Screener Filters</span>
+                {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={resetFilters}
               aria-label="Reset filters"
-              className="inline-flex items-center gap-1 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 h-11 md:h-9 text-xs text-nm-text-secondary hover:text-nm-text-primary cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1 rounded-md border border-nm-border bg-nm-bg-secondary px-3 md:px-2.5 h-11 md:h-9 text-xs text-nm-text-secondary hover:text-nm-text-primary cursor-pointer whitespace-nowrap"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset</span>
@@ -252,6 +268,65 @@ export function AllStocksDirectoryTab({
 
         {filtersExpanded && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-nm-border-subtle">
+            {/* Mobile progressive-disclosure primary selects (< md) */}
+            <label className="md:hidden space-y-1 text-[11px] text-nm-text-muted">
+              <span>Exchange</span>
+              <select
+                value={query.exchange ?? 'All'}
+                onChange={(e) =>
+                  setQuery((p) => ({
+                    ...p,
+                    exchange: e.target.value as StockUniverseQuery['exchange'],
+                    page: 1,
+                  }))
+                }
+                className="h-10 w-full rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
+              >
+                <option value="All">All Exchanges</option>
+                <option value="NSE">NSE Listed</option>
+                <option value="BSE">BSE Listed</option>
+                <option value="Both">Dual (NSE + BSE)</option>
+              </select>
+            </label>
+
+            <label className="md:hidden space-y-1 text-[11px] text-nm-text-muted">
+              <span>Market Segment</span>
+              <select
+                value={query.segment ?? 'All'}
+                onChange={(e) =>
+                  setQuery((p) => ({
+                    ...p,
+                    segment: e.target.value as StockUniverseQuery['segment'],
+                    page: 1,
+                  }))
+                }
+                className="h-10 w-full rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
+              >
+                <option value="All">Mainboard &amp; SME</option>
+                <option value="Mainboard">Mainboard Only</option>
+                <option value="SME">SME Emerge / BSE SME</option>
+              </select>
+            </label>
+
+            <label className="md:hidden space-y-1 text-[11px] text-nm-text-muted">
+              <span>Movement</span>
+              <select
+                value={query.movement ?? 'All'}
+                onChange={(e) =>
+                  setQuery((p) => ({
+                    ...p,
+                    movement: e.target.value as StockUniverseQuery['movement'],
+                    page: 1,
+                  }))
+                }
+                className="h-10 w-full rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary"
+              >
+                <option value="All">All Movers</option>
+                <option value="Gainers">Gainers Only</option>
+                <option value="Losers">Losers Only</option>
+              </select>
+            </label>
+
             <label className="space-y-1 text-[11px] text-nm-text-muted">
               <span>Macro Sector</span>
               <select

@@ -94,30 +94,32 @@ export function TerminalOverviewPage() {
           </div>
         </section>
 
-        {/* B. Horizontally Scrollable Market Ticker */}
+        {/* B. Compact 2-Column Benchmark Dashboard (no forced swipe) */}
         <section aria-label="Benchmark market tickers">
-          <div className="-mx-3 px-3 flex gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory">
+          <div className="grid grid-cols-2 gap-2">
             {tickers.map((t) => {
               const isPos = t.changePercent >= 0;
               return (
                 <Link
                   key={t.id}
                   to={resolveBenchmarkIndexRoute(t.id, t.symbol, t.region)}
-                  className="shrink-0 snap-start min-w-[126px] min-h-[44px] rounded-lg border border-nm-border-subtle bg-nm-bg-card px-2.5 py-2 active:bg-nm-bg-elevated hover:border-nm-green/40 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                  className="min-w-0 min-h-[44px] rounded-lg border border-nm-border-subtle bg-nm-bg-card px-2.5 py-2 active:bg-nm-bg-elevated hover:border-nm-green/40 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
                 >
-                  <div className="flex items-center justify-between gap-2 text-[10.5px] text-nm-text-muted">
+                  <div className="flex items-center justify-between gap-1.5 text-[10px] text-nm-text-muted">
                     <span className="font-semibold text-nm-text-secondary truncate">{t.symbol}</span>
-                    <span>{t.region}</span>
+                    <span className="shrink-0">{t.region}</span>
                   </div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-nm-text-primary">
-                    {formatNum(t.value)}
-                  </div>
-                  <div
-                    className={`mt-0.5 font-mono text-[11px] tabular-nums ${
-                      isPos ? 'text-nm-green' : 'text-nm-red'
-                    }`}
-                  >
-                    {formatSignedPercent(t.changePercent)}
+                  <div className="mt-1 flex items-baseline justify-between gap-1.5 font-mono tabular-nums">
+                    <span className="text-[13px] font-semibold text-nm-text-primary truncate">
+                      {formatNum(t.value)}
+                    </span>
+                    <span
+                      className={`text-[10.5px] font-medium shrink-0 ${
+                        isPos ? 'text-nm-green' : 'text-nm-red'
+                      }`}
+                    >
+                      {formatSignedPercent(t.changePercent)}
+                    </span>
                   </div>
                 </Link>
               );
@@ -128,12 +130,12 @@ export function TerminalOverviewPage() {
         {/* NorthMan AI Entry Point */}
         <OverviewAiEntryCard compact />
 
-        {/* C. NorthMan Indices Horizontal Swipeable Carousel */}
-        <section aria-labelledby="mobile-indices-heading" className="space-y-2">
+        {/* C. NorthMan Indices Compact Comparative Rows */}
+        <section aria-labelledby="mobile-indices-heading" className="space-y-1.5">
           <div className="flex items-center justify-between">
             <h2
               id="mobile-indices-heading"
-              className="text-xs font-semibold uppercase tracking-[0.08em] text-nm-text-secondary"
+              className="text-xs font-semibold uppercase tracking-[0.06em] text-nm-text-secondary"
             >
               NorthMan Indices
             </h2>
@@ -141,12 +143,12 @@ export function TerminalOverviewPage() {
               to="/indices"
               className="inline-flex min-h-[40px] items-center gap-1 text-xs font-medium text-nm-blue whitespace-nowrap"
             >
-              <span>Compare all</span>
+              <span>Explore all</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
-          <div className="-mx-3 px-3 flex gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory">
+          <div className="divide-y divide-nm-border-subtle overflow-hidden rounded-lg border border-nm-border-subtle bg-nm-bg-card">
             {indexList.map((idx) => {
               const isDefense = idx.id === 'defense';
               const sparkTone = isDefense ? 'green' : 'blue';
@@ -155,34 +157,42 @@ export function TerminalOverviewPage() {
                 <Link
                   key={idx.id}
                   to={`/index/${idx.id}`}
-                  className="group shrink-0 snap-start w-[78vw] max-w-[296px] rounded-lg border border-nm-border-subtle bg-nm-bg-card p-3.5 flex flex-col justify-between gap-2.5 active:bg-nm-bg-elevated hover:border-nm-green/40 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                  className="group block px-3 py-2.5 space-y-1.5 active:bg-nm-bg-elevated hover:bg-nm-bg-elevated/50 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
                 >
-                  <div>
-                    <div className="flex items-center justify-between text-[11px] text-nm-text-muted">
-                      <span>{idx.constituentCount} Constituents</span>
-                      <span className="font-mono tabular-nums text-nm-green">
-                        1Y {formatSignedPercent(idx.indexReturn1Y, 1)}
-                      </span>
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-semibold text-nm-text-primary group-hover:text-nm-green transition-colors truncate">
+                        {idx.name}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] font-mono tabular-nums text-nm-text-muted">
+                        <span>{idx.constituentCount} stocks</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-nm-green">
+                          1Y {formatSignedPercent(idx.indexReturn1Y, 1)}
+                        </span>
+                      </div>
                     </div>
-                    <h3 className="mt-1 text-[14px] font-semibold text-nm-text-primary group-hover:text-nm-green transition-colors">
-                      {idx.name}
-                    </h3>
-                    <div className="mt-2 flex items-baseline justify-between gap-2">
-                      <span className="font-mono text-xl font-semibold tabular-nums text-nm-text-primary">
+
+                    <div className="w-[64px] shrink-0 hidden min-[360px]:block">
+                      <Sparkline values={sparkPoints} tone={sparkTone} height={26} />
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div className="font-mono text-[13.5px] font-semibold tabular-nums text-nm-text-primary">
                         {formatNum(idx.value)}
-                      </span>
-                      <ChangeIndicator percent={idx.changePercent} size="sm" />
+                      </div>
+                      <div className="flex justify-end">
+                        <ChangeIndicator percent={idx.changePercent} size="xs" />
+                      </div>
                     </div>
                   </div>
 
-                  <Sparkline values={sparkPoints} tone={sparkTone} height={42} />
-
-                  <div className="flex items-center justify-between border-t border-nm-border-subtle pt-2">
-                    <span className="text-[10.5px] font-mono tabular-nums text-nm-text-muted truncate">
+                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[10.5px] font-mono tabular-nums text-nm-text-muted">
+                    <span className="truncate">
                       P/E {idx.indexPE.toFixed(1)}x · {formatCrores(idx.totalMarketCapCr, numFmt)}
                     </span>
-                    <span className="inline-flex min-h-[36px] -my-1.5 items-center gap-1 pl-2 text-[11.5px] font-semibold text-nm-green whitespace-nowrap shrink-0">
-                      <span>View Index</span>
+                    <span className="inline-flex items-center gap-0.5 text-[11px] font-sans font-medium text-nm-green shrink-0">
+                      <span>View</span>
                       <ArrowRight className="h-3 w-3" />
                     </span>
                   </div>

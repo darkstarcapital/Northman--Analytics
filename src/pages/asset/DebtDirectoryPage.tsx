@@ -183,7 +183,47 @@ export function DebtDirectoryPage() {
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Debt ISIN Rows (< md) */}
+        <div className="md:hidden divide-y divide-nm-border-subtle">
+          {(data?.items ?? []).map((item) => (
+            <Link
+              key={`mob-${item.isin}`}
+              to={`/asset-intelligence/debt/${encodeURIComponent(item.isin)}`}
+              className="block p-3.5 space-y-1.5 active:bg-nm-bg-elevated hover:bg-nm-bg-hover/70"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-mono">
+                    <span className="text-[12.5px] font-semibold text-nm-blue">{item.isin}</span>
+                    <span className="text-[10px] text-nm-text-muted truncate">{item.category}</span>
+                  </div>
+                  <div className="text-[13px] font-medium text-nm-text-primary leading-snug line-clamp-2">
+                    {item.name}
+                  </div>
+                  <div className="text-[11px] text-nm-text-muted truncate">{item.issuerName}</div>
+                </div>
+                <div className="text-right font-mono tabular-nums shrink-0">
+                  <div className="text-[13px] font-semibold text-nm-green">
+                    {item.couponRatePct !== null ? `${item.couponRatePct.toFixed(2)}%` : '—'}
+                  </div>
+                  <div className="text-[10px] text-nm-text-muted">Coupon</div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-nm-text-muted">
+                <span>
+                  Mat {item.maturityDate ?? '—'}
+                  {item.remainingYears !== null ? ` (${item.remainingYears.toFixed(1)}y)` : ''}
+                </span>
+                <span>
+                  FV ₹{item.faceValue.toLocaleString('en-IN')} · {item.creditRating ?? 'Undisclosed'}
+                </span>
+              </div>
+            </Link>
+          ))}
+        </div>
+
+        {/* Desktop Table (>= md, preserved) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-nm-border-subtle bg-nm-bg-secondary text-[11px] uppercase tracking-[0.05em] text-nm-text-muted">

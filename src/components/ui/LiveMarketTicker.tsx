@@ -46,12 +46,12 @@ export function LiveMarketTicker() {
             key={`${isDuplicate ? 'dup' : 'main'}-${item.indexId}-${item.symbol}`}
             to={`/research?symbol=${encodeURIComponent(item.symbol)}`}
             tabIndex={isDuplicate ? -1 : undefined}
-            className="group inline-flex shrink-0 items-center gap-2 border-r border-nm-border-subtle px-3.5 py-1.5 hover:bg-nm-bg-elevated transition-colors whitespace-nowrap"
+            className="group inline-flex shrink-0 items-center gap-1.5 md:gap-2 border-r border-nm-border-subtle px-2.5 md:px-3.5 py-1.5 hover:bg-nm-bg-elevated transition-colors whitespace-nowrap"
           >
             <span className="font-mono text-[11px] font-semibold tracking-wide text-nm-text-primary group-hover:text-nm-green transition-colors">
               {item.symbol}
             </span>
-            <span className="text-[11px] text-nm-text-muted max-w-[140px] truncate">
+            <span className="hidden md:inline text-[11px] text-nm-text-muted max-w-[140px] truncate">
               {item.name}
             </span>
             <span className="font-mono text-[11px] font-medium tabular-nums text-nm-text-primary">

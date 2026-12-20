@@ -213,17 +213,17 @@ export function IndianIndexExplorerTab({
               <Link
                 key={idx.slug}
                 to={targetHref(idx)}
-                className="block p-3.5 hover:bg-nm-bg-elevated/60 space-y-2"
+                className="block p-3.5 min-h-[64px] active:bg-nm-bg-elevated hover:bg-nm-bg-elevated/60 space-y-1.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-nm-text-primary truncate">{idx.name}</div>
-                    <div className="text-[11px] font-mono text-nm-text-muted">
-                      {idx.exchange} · {idx.category}
+                    <div className="text-[13px] font-semibold text-nm-text-primary truncate">{idx.name}</div>
+                    <div className="text-[11px] font-mono text-nm-text-muted truncate">
+                      {idx.symbol} · {idx.exchange} · {idx.category}
                     </div>
                   </div>
                   <div className="text-right font-mono tabular-nums shrink-0">
-                    <div className="text-xs font-semibold text-nm-text-primary">
+                    <div className="text-[13px] font-semibold text-nm-text-primary">
                       {fmtNum(idx.lastValue)}
                     </div>
                     {idx.changePercent !== null ? (
@@ -236,9 +236,22 @@ export function IndianIndexExplorerTab({
                         {formatSignedPercent(idx.changePercent)}
                       </div>
                     ) : (
-                      <div className="text-[10px] text-nm-text-muted">Feed Unavailable</div>
+                      <div className="text-[10px] text-nm-text-muted">Unavailable</div>
                     )}
                   </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums text-nm-text-muted">
+                  <span>
+                    {idx.constituentCount !== null ? `${idx.constituentCount} const.` : '—'}
+                    {idx.week52Low !== null && idx.week52High !== null
+                      ? ` · 52W ${fmtNum(idx.week52Low, 0)}–${fmtNum(idx.week52High, 0)}`
+                      : ''}
+                  </span>
+                  {idx.status === 'unavailable' ? (
+                    <span>Unavailable</span>
+                  ) : (
+                    <FeedStatusLabel status={idx.status} compact />
+                  )}
                 </div>
               </Link>
             ))}

@@ -151,23 +151,23 @@ export function MarketOverviewTab({
   return (
     <div className="space-y-5">
       {/* Status & Coverage Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-nm-text-muted">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] md:text-xs text-nm-text-muted">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <FeedStatusLabel status={data.feedStatus} compact />
           <span aria-hidden="true">·</span>
           <span className="font-mono tabular-nums">
-            {fmtNum(data.universeStats.totalListedCompanies, 0)} ISIN-deduplicated equities
+            {fmtNum(data.universeStats.totalListedCompanies, 0)} <span className="hidden sm:inline">ISIN-deduplicated </span>equities
           </span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums">
-            Last sync {formatTimestampIST(data.lastUpdated)}
+          <span aria-hidden="true" className="hidden sm:inline">·</span>
+          <span className="font-mono tabular-nums text-[10.5px] md:text-xs">
+            Sync {formatTimestampIST(data.lastUpdated)}
           </span>
         </div>
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => onOpenAllStocks()}
-            className="inline-flex items-center gap-1 text-xs font-medium text-nm-green hover:underline cursor-pointer whitespace-nowrap"
+            className="inline-flex min-h-[36px] md:min-h-0 items-center gap-1 text-xs font-medium text-nm-green hover:underline cursor-pointer whitespace-nowrap"
           >
             <span>Browse All {fmtNum(data.universeStats.totalListedCompanies, 0)} Stocks</span>
             <ArrowRight className="h-3.5 w-3.5" />
@@ -176,11 +176,46 @@ export function MarketOverviewTab({
       </div>
 
       {/* Headline Indian Indices */}
-      <section className="space-y-2.5">
+      <section className="space-y-2">
         <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-nm-text-muted">
           Headline Indian Benchmarks
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+
+        {/* Mobile Compact Financial Rows (< md) */}
+        <div className="md:hidden divide-y divide-nm-border-subtle overflow-hidden rounded-lg border border-nm-border-subtle bg-nm-bg-card">
+          {data.headlineIndices.map((idx) => (
+            <Link
+              key={`mob-${idx.id}`}
+              to={resolveBenchmarkIndexRoute(idx.id, idx.symbol, 'India')}
+              className="flex min-h-[54px] items-center justify-between gap-3 px-3.5 py-2.5 active:bg-nm-bg-elevated transition-colors"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[13px] font-semibold text-nm-text-primary truncate">
+                    {idx.symbol}
+                  </span>
+                  <span className="font-mono text-[10px] text-nm-text-muted">INR</span>
+                </div>
+                <div className="truncate text-[11px] text-nm-text-muted">{idx.name}</div>
+              </div>
+              <div className="text-right font-mono tabular-nums shrink-0">
+                <div className="text-[13.5px] font-semibold text-nm-text-primary">
+                  {fmtNum(idx.price, 2)}
+                </div>
+                <div className="flex justify-end">
+                  <ChangeIndicator
+                    percent={idx.changePercent}
+                    absText={formatSignedNumber(idx.changeAbs, 2, numberFormat)}
+                    size="xs"
+                  />
+                </div>
+              </div>
+            </Link>
+          ))}
+        </div>
+
+        {/* Desktop Benchmark Grid (>= md, preserved) */}
+        <div className="hidden md:grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {data.headlineIndices.map((idx) => (
             <Link
               key={idx.id}
@@ -376,7 +411,68 @@ export function MarketOverviewTab({
           ))}
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Sector Performance List (< md) */}
+        <div className="md:hidden divide-y divide-nm-border-subtle border-t border-nm-border-subtle">
+          {data.sectorPerformance.map((sec) => (
+            <div key={`mob-${sec.sector}`} className="py-2.5 space-y-1 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <Link
+                    to={`/markets/industries/${encodeURIComponent(sec.slug)}`}
+                    className="font-semibold text-nm-text-primary hover:text-nm-green truncate block"
+                  >
+                    {sec.sector}
+                  </Link>
+                  <div className="text-[11px] text-nm-text-muted truncate">
+                    {sec.macroSector} · {fmtNum(sec.totalListedCount, 0)} listed
+                  </div>
+                </div>
+                <div className="text-right font-mono tabular-nums shrink-0">
+                  <div
+                    className={cn(
+                      'font-semibold',
+                      sec.changePercent === null
+                        ? 'text-nm-text-muted'
+                        : sec.changePercent >= 0
+                          ? 'text-nm-green'
+                          : 'text-nm-red'
+                    )}
+                  >
+                    {sec.changePercent !== null ? formatSignedPercent(sec.changePercent) : 'Unavailable'}
+                  </div>
+                  <div className="text-[10.5px] text-nm-text-muted">
+                    {sec.aggregateMarketCapCr !== null
+                      ? formatCrores(sec.aggregateMarketCapCr, numberFormat)
+                      : 'MCap —'}
+                  </div>
+                </div>
+              </div>
+              {(sec.topPerformer || sec.worstPerformer) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[10.5px]">
+                  {sec.topPerformer && (
+                    <Link
+                      to={`/stocks/${encodeURIComponent(sec.topPerformer.symbol)}`}
+                      className="text-nm-green hover:underline"
+                    >
+                      Top: {sec.topPerformer.symbol} ({formatSignedPercent(sec.topPerformer.changePercent)})
+                    </Link>
+                  )}
+                  {sec.worstPerformer && (
+                    <Link
+                      to={`/stocks/${encodeURIComponent(sec.worstPerformer.symbol)}`}
+                      className="text-nm-red hover:underline"
+                    >
+                      Low: {sec.worstPerformer.symbol} ({formatSignedPercent(sec.worstPerformer.changePercent)})
+                    </Link>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop Table (>= md, preserved) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-nm-border-subtle text-[11px] uppercase tracking-[0.05em] text-nm-text-muted">
