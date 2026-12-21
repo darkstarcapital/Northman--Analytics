@@ -173,6 +173,8 @@ export interface TerminalSettings {
   defaultTimeframe: Timeframe;
   autoRefreshNews: boolean;
   compactTables: boolean;
+  reducedMotion?: boolean;
+  textScale?: 'standard' | 'large';
 }
 
 export interface RiskFactorNode {

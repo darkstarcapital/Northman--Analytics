@@ -170,12 +170,12 @@ export function EtfDetailPage() {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 pt-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 pb-0.5">
           {(
             [
               ['overview', 'Price, NAV & Returns'],
-              ['tracking', 'Tracking, RiskRay & Shark Lens'],
-              ['compare', 'ETF Comparator (Up to 5)'],
+              ['tracking', 'Tracking & RiskRay'],
+              ['compare', 'Comparator (5)'],
             ] as const
           ).map(([id, label]) => (
             <button

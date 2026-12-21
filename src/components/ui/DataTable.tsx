@@ -159,7 +159,7 @@ export function DataTable<TData extends RowData>({
                       key={header.id}
                       scope="col"
                       className={cn(
-                        'py-2.5 px-3 sm:px-3.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-nm-text-muted whitespace-nowrap select-none',
+                        'py-2.5 px-3 sm:px-3.5 text-[11px] font-semibold tracking-[0.03em] uppercase text-nm-text-muted whitespace-nowrap select-none',
                         idx === 0 && 'sticky left-0 z-10 bg-nm-bg-secondary shadow-[1px_0_0_var(--nm-border-subtle)]',
                         metaAlign === 'right' && 'text-right'
                       )}
@@ -244,7 +244,7 @@ export function DataTable<TData extends RowData>({
               onClick={() => table.previousPage()}
               disabled={!table.getCanPreviousPage()}
               aria-label="Previous page"
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded border border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-border disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -256,7 +256,7 @@ export function DataTable<TData extends RowData>({
               onClick={() => table.nextPage()}
               disabled={!table.getCanNextPage()}
               aria-label="Next page"
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded border border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-border disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>

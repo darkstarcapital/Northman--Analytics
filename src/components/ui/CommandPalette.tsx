@@ -390,7 +390,7 @@ export function CommandPalette() {
           ) : (
             Array.from(grouped.entries()).map(([groupName, items]) => (
               <div key={groupName}>
-                <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-nm-text-muted">
+                <div className="px-2.5 py-1 text-[10.5px] font-semibold tracking-[0.04em] text-nm-text-muted">
                   {groupName}
                 </div>
                 <div className="space-y-0.5">

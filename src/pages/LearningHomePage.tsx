@@ -1,14 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BookOpen,
-  Search,
-  PlayCircle,
-  Compass,
-  CheckCircle2,
-  Layers,
-  X,
   ArrowRight,
+  Bookmark,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Compass,
+  Layers,
+  PlayCircle,
+  Search,
+  X,
 } from 'lucide-react';
 import type { DifficultyLevel, LearningCategoryId } from '../types/learning';
 import {
@@ -20,8 +22,11 @@ import {
   getLearningCoverageManifest,
   searchLearningConcepts,
 } from '../utils/learningEngine';
+import { readLearningProgress } from '../utils/learningProgress';
+import { cn } from '../utils/cn';
 
 const DIFFICULTIES: Array<DifficultyLevel | 'all'> = ['all', 'Beginner', 'Intermediate', 'Advanced'];
+type ProgressFilter = 'all' | 'saved' | 'completed' | 'todo';
 
 const QUICK_SEARCH_CHIPS = [
   'P/B Ratio',
@@ -38,99 +43,137 @@ export const LearningHomePage: React.FC = () => {
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<LearningCategoryId | 'all'>('all');
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyLevel | 'all'>('all');
+  const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
+  const [progress] = useState(() => readLearningProgress());
 
   const manifest = useMemo(() => getLearningCoverageManifest(), []);
   const categories = useMemo(() => getAllLearningCategories(), []);
   const learningPaths = useMemo(() => getAllLearningPaths(), []);
   const categoryCounts = useMemo(() => getCompletedConceptsCountByCategory(), []);
 
-  const filteredConcepts = useMemo(
-    () => searchLearningConcepts(query, selectedCategory, selectedDifficulty),
-    [query, selectedCategory, selectedDifficulty]
+  // Show only categories that actually have published lessons (avoids empty dead-end tabs)
+  const populatedCategories = useMemo(
+    () => categories.filter((c) => (categoryCounts[c.id] ?? 0) > 0),
+    [categories, categoryCounts]
   );
 
+  const completedSet = useMemo(() => new Set(progress.completedSlugs), [progress.completedSlugs]);
+  const bookmarkedSet = useMemo(() => new Set(progress.bookmarkedSlugs), [progress.bookmarkedSlugs]);
+
+  const recentConcept = useMemo(() => {
+    for (const r of progress.recentlyViewed) {
+      const found = getCompletedConceptBySlug(r.slug);
+      if (found) return found;
+    }
+    return undefined;
+  }, [progress.recentlyViewed]);
+
+  const filteredConcepts = useMemo(() => {
+    const base = searchLearningConcepts(query, selectedCategory, selectedDifficulty);
+    if (progressFilter === 'saved') return base.filter((c) => bookmarkedSet.has(c.slug));
+    if (progressFilter === 'completed') return base.filter((c) => completedSet.has(c.slug));
+    if (progressFilter === 'todo') return base.filter((c) => !completedSet.has(c.slug));
+    return base;
+  }, [query, selectedCategory, selectedDifficulty, progressFilter, bookmarkedSet, completedSet]);
+
   const hasActiveFilter =
-    query.trim().length > 0 || selectedCategory !== 'all' || selectedDifficulty !== 'all';
+    query.trim().length > 0 ||
+    selectedCategory !== 'all' ||
+    selectedDifficulty !== 'all' ||
+    progressFilter !== 'all';
 
   const resetFilters = () => {
     setQuery('');
     setSelectedCategory('all');
     setSelectedDifficulty('all');
+    setProgressFilter('all');
   };
 
   return (
-    <div className="space-y-6 pb-8">
-      {/* Header Banner */}
-      <section className="border border-nm-border-subtle bg-nm-bg-card p-4 sm:p-6 rounded-md">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.2em] text-nm-green">
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>LEARNING</span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-nm-text-primary">
-              Understand the language of finance.
-            </h1>
-            <p className="text-xs sm:text-sm text-nm-text-secondary max-w-2xl leading-relaxed">
-              Video-first, plain-English explanations of every financial metric, ratio, valuation framework,
-              fixed-income analytic, and NorthMan tool—built so you understand the numbers before making decisions.
-            </p>
+    <div className="space-y-5 pb-8">
+      {/* Compact Institutional Header */}
+      <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.16em] text-nm-green">
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>Learning Academy</span>
           </div>
+          <h1 className="mt-1 text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+            Financial Concepts &amp; Glossary
+          </h1>
+          <p className="mt-0.5 text-xs text-nm-text-secondary">
+            Plain-English guides and short visual explainers for ratios, valuation, fixed income, and terminal tools.
+          </p>
+        </div>
 
-          {/* Audit Coverage Stats */}
-          <div
-            data-testid="learning-coverage-manifest"
-            className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 shrink-0"
-          >
-            <div className="border border-nm-border bg-nm-bg-secondary px-3 py-2 rounded">
-              <div className="text-[10px] font-mono uppercase text-nm-text-muted">Audited Terms</div>
-              <div className="text-base sm:text-lg font-mono font-bold text-nm-text-primary tabular-nums mt-0.5">
-                {manifest.discoveredConceptsCount.toLocaleString('en-IN')}
-              </div>
+        {/* Local Progress + Coverage Summary */}
+        <div
+          data-testid="learning-coverage-manifest"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0"
+        >
+          <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2">
+            <div className="text-[10px] font-mono uppercase text-nm-text-muted">Lessons</div>
+            <div className="text-sm font-mono font-semibold text-nm-text-primary tabular-nums mt-0.5">
+              {manifest.completedLessonsCount}
             </div>
-            <div className="border border-nm-border bg-nm-bg-secondary px-3 py-2 rounded">
-              <div className="text-[10px] font-mono uppercase text-nm-text-muted">Complete Lessons</div>
-              <div className="text-base sm:text-lg font-mono font-bold text-nm-green tabular-nums mt-0.5">
-                {manifest.completedLessonsCount}
-              </div>
+          </div>
+          <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2">
+            <div className="text-[10px] font-mono uppercase text-nm-text-muted">Completed</div>
+            <div className="text-sm font-mono font-semibold text-nm-green tabular-nums mt-0.5">
+              {completedSet.size} / {manifest.completedLessonsCount}
             </div>
-            <div className="border border-nm-border bg-nm-bg-secondary px-3 py-2 rounded">
-              <div className="text-[10px] font-mono uppercase text-nm-text-muted">Explainer Videos</div>
-              <div className="text-base sm:text-lg font-mono font-bold text-nm-blue tabular-nums mt-0.5">
-                {manifest.completedVideosCount}
-              </div>
+          </div>
+          <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2">
+            <div className="text-[10px] font-mono uppercase text-nm-text-muted">Saved</div>
+            <div className="text-sm font-mono font-semibold text-nm-blue tabular-nums mt-0.5">
+              {bookmarkedSet.size}
             </div>
-            <div className="border border-nm-border bg-nm-bg-secondary px-3 py-2 rounded">
-              <div className="text-[10px] font-mono uppercase text-nm-text-muted">Categories</div>
-              <div className="text-base sm:text-lg font-mono font-bold text-nm-text-primary tabular-nums mt-0.5">
-                {manifest.categoryCount}
-              </div>
+          </div>
+          <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2">
+            <div className="text-[10px] font-mono uppercase text-nm-text-muted">Explainers</div>
+            <div className="text-sm font-mono font-semibold text-nm-text-primary tabular-nums mt-0.5">
+              {manifest.completedVideosCount}
             </div>
           </div>
         </div>
-
-        <p className="mt-3 pt-3 border-t border-nm-border-subtle text-[11px] text-nm-text-secondary">
-          Every published lesson includes a full 9-part editorial guide and a 30–60s animated visual explainer.{' '}
-          <span className="text-nm-text-primary font-mono tabular-nums">
-            {manifest.remainingReviewCount.toLocaleString('en-IN')}
-          </span>{' '}
-          additional audited terminal concepts remain in our editorial queue and are never shown as unfinished placeholders.
-        </p>
       </section>
 
+      {/* Continue Learning Card (appears when user has recently viewed a lesson) */}
+      {recentConcept && !hasActiveFilter && (
+        <section className="rounded-md border border-nm-green/35 bg-nm-green/5 p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-nm-green">
+              <Clock className="h-3.5 w-3.5" />
+              <span>Continue Learning</span>
+            </div>
+            <h2 className="text-sm sm:text-base font-semibold text-nm-text-primary truncate">
+              {recentConcept.title}
+            </h2>
+            <p className="text-xs text-nm-text-secondary line-clamp-1">{recentConcept.shortMeaning}</p>
+          </div>
+          <Link
+            to={`/learning/${recentConcept.slug}`}
+            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-nm-green px-3.5 py-2 text-xs font-semibold text-white dark:text-nm-bg-primary hover:bg-nm-green/90 shrink-0 whitespace-nowrap"
+          >
+            <span>Resume Lesson</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </section>
+      )}
+
       {/* Search & Filters */}
-      <section className="border border-nm-border-subtle bg-nm-bg-card p-4 sm:p-5 space-y-4 rounded-md">
-        <div className="flex flex-col md:flex-row gap-3">
+      <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 md:p-4 space-y-3.5">
+        <div className="flex flex-col md:flex-row gap-2.5">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-nm-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="h-4 w-4 text-nm-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search any metric, ratio, or abbreviation (e.g., P/B, ROCE, YTM, Duration, 13F, RSI)..."
+              placeholder="Search glossary, metrics, or ratios (P/B, ROCE, YTM, Duration, 13F, RSI)..."
               aria-label="Search financial concepts and metrics"
               data-testid="learning-search-input"
-              className="w-full pl-9 pr-9 py-2.5 bg-nm-bg-secondary border border-nm-border rounded text-base md:text-sm text-nm-text-primary placeholder:text-nm-text-muted focus:outline-none focus:border-nm-green"
+              className="h-10 md:h-9 w-full pl-9 pr-9 bg-nm-bg-secondary border border-nm-border rounded-md text-base md:text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:outline-none focus:border-nm-green"
             />
             {query && (
               <button
@@ -139,16 +182,15 @@ export const LearningHomePage: React.FC = () => {
                 aria-label="Clear search"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-nm-text-muted hover:text-nm-text-primary cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
 
-          {/* Difficulty Selector */}
           <div
             role="group"
             aria-label="Filter by difficulty"
-            className="inline-flex border border-nm-border bg-nm-bg-secondary rounded overflow-x-auto shrink-0"
+            className="inline-flex border border-nm-border bg-nm-bg-secondary rounded-md overflow-x-auto no-scrollbar shrink-0"
           >
             {DIFFICULTIES.map((level) => {
               const active = selectedDifficulty === level;
@@ -158,11 +200,12 @@ export const LearningHomePage: React.FC = () => {
                   type="button"
                   onClick={() => setSelectedDifficulty(level)}
                   data-testid={`difficulty-filter-${level.toLowerCase()}`}
-                  className={`px-3 py-2 text-xs font-mono cursor-pointer transition-colors whitespace-nowrap ${
+                  className={cn(
+                    'px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap',
                     active
                       ? 'bg-nm-green/15 text-nm-green font-semibold'
                       : 'text-nm-text-secondary hover:text-nm-text-primary'
-                  }`}
+                  )}
                 >
                   {level === 'all' ? 'All Levels' : level}
                 </button>
@@ -171,27 +214,54 @@ export const LearningHomePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Quick Search Shortcuts */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar md:flex-wrap md:overflow-visible text-[11px]">
-          <span className="text-nm-text-muted font-mono uppercase mr-1 shrink-0 whitespace-nowrap">Popular lookups:</span>
-          {QUICK_SEARCH_CHIPS.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              onClick={() => setQuery(chip)}
-              className="px-2.5 md:px-2 min-h-[34px] md:min-h-0 md:py-0.5 border border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:border-nm-green/50 hover:text-nm-green font-mono cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap"
-            >
-              {chip}
-            </button>
-          ))}
+        {/* Personal Progress Filter + Quick Glossary Chips */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs">
+            {(
+              [
+                ['all', 'All'],
+                ['saved', `Saved (${bookmarkedSet.size})`],
+                ['completed', `Completed (${completedSet.size})`],
+                ['todo', 'Not Started'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setProgressFilter(id)}
+                className={cn(
+                  'shrink-0 rounded border px-2.5 py-1 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors',
+                  progressFilter === id
+                    ? 'border-nm-blue/50 bg-nm-blue/10 text-nm-blue'
+                    : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px]">
+            <span className="text-nm-text-muted font-mono uppercase shrink-0">Quick:</span>
+            {QUICK_SEARCH_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => setQuery(chip)}
+                className="px-2 py-0.5 border border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:border-nm-green/50 hover:text-nm-green font-mono cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* 20 Categories Strip */}
-        <div className="space-y-2">
+        {/* Populated Categories Only */}
+        <div className="space-y-2 border-t border-nm-border-subtle pt-3">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-mono uppercase tracking-wider text-nm-text-secondary flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5 text-nm-blue" />
-              Browse 20 Financial Categories
+              <Layers className="h-3.5 w-3.5 text-nm-blue" />
+              Categories ({populatedCategories.length} active)
             </span>
             {hasActiveFilter && (
               <button
@@ -205,20 +275,21 @@ export const LearningHomePage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5 md:flex-wrap md:overflow-visible md:pb-0">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5 md:flex-wrap">
             <button
               type="button"
               onClick={() => setSelectedCategory('all')}
               data-testid="category-filter-all"
-              className={`px-2.5 min-h-[40px] md:min-h-0 md:py-1.5 border text-xs cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap ${
+              className={cn(
+                'px-2.5 py-1.5 border text-xs cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap',
                 selectedCategory === 'all'
                   ? 'border-nm-green bg-nm-green/15 text-nm-green font-semibold'
                   : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
-              }`}
+              )}
             >
               All ({manifest.completedLessonsCount})
             </button>
-            {categories.map((cat) => {
+            {populatedCategories.map((cat) => {
               const count = categoryCounts[cat.id] ?? 0;
               const active = selectedCategory === cat.id;
               return (
@@ -227,11 +298,12 @@ export const LearningHomePage: React.FC = () => {
                   type="button"
                   onClick={() => setSelectedCategory(cat.id)}
                   data-testid={`category-filter-${cat.id}`}
-                  className={`px-2.5 min-h-[40px] md:min-h-0 md:py-1.5 border text-xs cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap ${
+                  className={cn(
+                    'px-2.5 py-1.5 border text-xs cursor-pointer transition-colors rounded shrink-0 whitespace-nowrap',
                     active
                       ? 'border-nm-green bg-nm-green/15 text-nm-green font-semibold'
                       : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
-                  }`}
+                  )}
                 >
                   <span>{cat.title}</span>{' '}
                   <span className="text-[10px] font-mono text-nm-text-muted">({count})</span>
@@ -242,76 +314,86 @@ export const LearningHomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Structured Learning Paths (visible when not narrowed to a tight search) */}
+      {/* Structured Learning Paths */}
       {!hasActiveFilter && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-nm-text-primary flex items-center gap-2">
-              <Compass className="w-4 h-4 text-nm-green" />
+            <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-nm-text-secondary flex items-center gap-1.5">
+              <Compass className="h-3.5 w-3.5 text-nm-green" />
               Guided Learning Paths
             </h2>
-            <span className="text-[11px] font-mono text-nm-text-muted">5 Curated Tracks</span>
+            <span className="text-[11px] font-mono text-nm-text-muted">
+              {learningPaths.length} Curated Tracks
+            </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {learningPaths.map((path) => (
-              <div
-                key={path.id}
-                data-testid={`learning-path-${path.id}`}
-                className="border border-nm-border-subtle bg-nm-bg-card p-4 flex flex-col justify-between gap-3 rounded-md"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase">
-                    <span className="text-nm-blue">{path.difficulty}</span>
-                    <span className="text-nm-text-muted">{path.conceptSlugs.length} Lessons</span>
+            {learningPaths.map((path) => {
+              const pathDone = path.conceptSlugs.filter((s) => completedSet.has(s)).length;
+              return (
+                <div
+                  key={path.id}
+                  data-testid={`learning-path-${path.id}`}
+                  className="border border-nm-border-subtle bg-nm-bg-card p-4 flex flex-col justify-between gap-3 rounded-md"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase">
+                      <span className="text-nm-blue">{path.difficulty}</span>
+                      <span className="text-nm-text-muted tabular-nums">
+                        {pathDone}/{path.conceptSlugs.length} Done
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-semibold text-nm-text-primary mt-1">{path.title}</h3>
+                    <p className="text-xs text-nm-text-secondary mt-1 leading-relaxed">{path.description}</p>
                   </div>
-                  <h3 className="text-sm sm:text-base font-semibold text-nm-text-primary mt-1">
-                    {path.title}
-                  </h3>
-                  <p className="text-xs text-nm-text-secondary mt-1 leading-relaxed">{path.description}</p>
-                </div>
 
-                <div className="space-y-1.5 pt-2 border-t border-nm-border-subtle">
-                  {path.conceptSlugs.map((slug, idx) => {
-                    const concept = getCompletedConceptBySlug(slug);
-                    if (!concept) return null;
-                    return (
-                      <Link
-                        key={slug}
-                        to={`/learning/${concept.slug}`}
-                        className="flex items-center justify-between gap-2 text-xs text-nm-text-secondary hover:text-nm-green py-0.5 transition-colors"
-                      >
-                        <span className="truncate">
-                          <span className="font-mono text-nm-text-muted mr-1.5">0{idx + 1}.</span>
-                          {concept.title}
-                        </span>
-                        <span className="text-[10px] font-mono text-nm-text-muted shrink-0 tabular-nums">
-                          {concept.videoDurationSeconds}s
-                        </span>
-                      </Link>
-                    );
-                  })}
+                  <div className="space-y-1.5 pt-2 border-t border-nm-border-subtle">
+                    {path.conceptSlugs.map((slug, idx) => {
+                      const concept = getCompletedConceptBySlug(slug);
+                      if (!concept) return null;
+                      const done = completedSet.has(slug);
+                      return (
+                        <Link
+                          key={slug}
+                          to={`/learning/${concept.slug}`}
+                          className="flex items-center justify-between gap-2 text-xs text-nm-text-secondary hover:text-nm-green py-0.5 transition-colors"
+                        >
+                          <span className="truncate flex items-center gap-1.5">
+                            {done ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-nm-green shrink-0" />
+                            ) : (
+                              <span className="font-mono text-nm-text-muted text-[11px] w-4 shrink-0">
+                                0{idx + 1}
+                              </span>
+                            )}
+                            <span className={cn('truncate', done && 'text-nm-text-primary')}>{concept.title}</span>
+                          </span>
+                          <span className="text-[10px] font-mono text-nm-text-muted shrink-0 tabular-nums">
+                            {concept.videoDurationSeconds}s
+                          </span>
+                        </Link>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
 
-      {/* Completed Lessons Directory */}
+      {/* Published Lessons Directory */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-nm-text-primary flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-nm-green" />
-            <span>
-              {hasActiveFilter ? 'Matching Lessons' : 'All Published Video Lessons'}
-            </span>
+          <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-nm-text-secondary flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 text-nm-green" />
+            <span>{hasActiveFilter ? 'Matching Lessons' : 'Published Lessons'}</span>
           </h2>
           <span
             data-testid="learning-results-count"
-            className="text-xs font-mono text-nm-text-secondary tabular-nums"
+            className="text-xs font-mono text-nm-text-muted tabular-nums"
           >
-            Showing {filteredConcepts.length} of {manifest.completedLessonsCount} completed lessons
+            {filteredConcepts.length} of {manifest.completedLessonsCount} lessons
           </span>
         </div>
 
@@ -321,7 +403,11 @@ export const LearningHomePage: React.FC = () => {
             className="border border-nm-border-subtle bg-nm-bg-card p-8 text-center space-y-3 rounded-md"
           >
             <p className="text-sm text-nm-text-secondary">
-              No completed lesson matched &ldquo;{query}&rdquo; with the active filters.
+              {progressFilter === 'saved'
+                ? 'No saved lessons yet. Open any lesson and tap Bookmark to save it here.'
+                : progressFilter === 'completed'
+                  ? 'No lessons marked complete yet.'
+                  : `No published lesson matched "${query}" with the active filters.`}
             </p>
             <button
               type="button"
@@ -335,6 +421,8 @@ export const LearningHomePage: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {filteredConcepts.map((concept) => {
               const cat = getCategoryMeta(concept.categoryId);
+              const done = completedSet.has(concept.slug);
+              const saved = bookmarkedSet.has(concept.slug);
               return (
                 <Link
                   key={concept.slug}
@@ -344,29 +432,31 @@ export const LearningHomePage: React.FC = () => {
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase">
-                      <span className="truncate text-nm-green">
-                        {cat?.title ?? concept.categoryId}
-                      </span>
-                      <span className="text-nm-text-muted shrink-0">{concept.difficulty}</span>
+                      <span className="truncate text-nm-green">{cat?.title ?? concept.categoryId}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {saved && <Bookmark className="h-3 w-3 text-nm-blue fill-nm-blue" aria-label="Saved" />}
+                        {done && <CheckCircle2 className="h-3 w-3 text-nm-green" aria-label="Completed" />}
+                        <span className="text-nm-text-muted">{concept.difficulty}</span>
+                      </div>
                     </div>
 
-                    <h3 className="text-sm sm:text-base font-semibold text-nm-text-primary group-hover:text-nm-green transition-colors mt-1.5">
+                    <h3 className="text-sm font-semibold text-nm-text-primary group-hover:text-nm-green transition-colors mt-1.5">
                       {concept.title}
                     </h3>
 
-                    <p className="text-xs text-nm-text-secondary mt-1.5 leading-relaxed line-clamp-3">
+                    <p className="text-xs text-nm-text-secondary mt-1 leading-relaxed line-clamp-2">
                       {concept.shortMeaning}
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2.5 border-t border-nm-border-subtle text-[11px] font-mono">
+                  <div className="flex items-center justify-between pt-2 border-t border-nm-border-subtle text-[11px] font-mono">
                     <span className="inline-flex items-center gap-1.5 text-nm-blue tabular-nums">
-                      <PlayCircle className="w-3.5 h-3.5" />
-                      {concept.videoDurationSeconds}s Visual Explainer
+                      <PlayCircle className="h-3.5 w-3.5" />
+                      {concept.videoDurationSeconds}s Explainer
                     </span>
                     <span className="inline-flex items-center gap-1 text-nm-text-secondary group-hover:text-nm-text-primary">
-                      Open Lesson
-                      <ArrowRight className="w-3 h-3" />
+                      {done ? 'Review' : 'Open'}
+                      <ArrowRight className="h-3 w-3" />
                     </span>
                   </div>
                 </Link>
@@ -375,6 +465,14 @@ export const LearningHomePage: React.FC = () => {
           </div>
         )}
       </section>
+
+      <p className="text-[11px] text-nm-text-muted">
+        Progress and bookmarks are saved locally in your browser (no sign-in required).{' '}
+        <span className="font-mono tabular-nums">
+          {manifest.remainingReviewCount.toLocaleString('en-IN')}
+        </span>{' '}
+        additional audited concepts remain in editorial review and are excluded until verified.
+      </p>
     </div>
   );
 };

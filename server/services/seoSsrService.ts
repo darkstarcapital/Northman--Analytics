@@ -360,8 +360,8 @@ function renderFooterLinksHtml(): string {
 }
 
 function wrapSsrMain(bodyInner: string): string {
-  return `<div style="min-height:100vh;background:#050505;color:#e8ecef;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.6">
-  <main data-seo-ssr="true" style="max-width:1040px;margin:0 auto;padding:24px">
+  return `<div data-seo-ssr="true" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;background:#050505;color:#e8ecef;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.6">
+  <main style="max-width:1040px;margin:0 auto;padding:24px">
     ${renderNavHeaderHtml()}
     ${bodyInner}
     ${renderFooterLinksHtml()}

@@ -393,7 +393,7 @@ export async function runNorthManDataAssist(params: {
     }
   }
 
-  // 7. Honest Data Assist fallback for complex open-ended narrative/comparative questions
+  // 7. Honest, concise Data Assist fallback for open-ended narrative/comparative questions
   return {
     handled: false,
     intentLabel: 'Data Assist · Limited Mode',
@@ -402,6 +402,6 @@ export async function runNorthManDataAssist(params: {
       'What is ROCE?',
       'Show RBI & Treasury yield curve',
     ],
-    markdown: `> **Data Assist Notice:** Live generative AI analysis is currently unavailable (${reasonLabel}). Because this question needs open-ended synthesis, **Data Assist cannot fabricate an analytical verdict** right now.\n\n### What works right now (no AI quota required)\n- **Market status & indices** — try *"Show current market indices"*\n- **Macro snapshot** — try *"Show RBI & Treasury yield curve"*\n- **Instrument quotes** — try *"RELIANCE share price"* or *"AAPL quote"*\n- **Ratio calculations & definitions** — try *"What is ROCE?"* or *"P/E for price 500 EPS 25"*\n- **Full terminal workspaces** — Company Research, Markets, Mutual Funds, ETFs, Debt & Fixed Income, RiskRay, and Shark Lens remain accessible directly from the navigation menu.\n\nYour question is preserved in this thread so you can retry once an AI provider is available.`,
+    markdown: `Generative analysis is temporarily unavailable (${reasonLabel}), and Data Assist cannot fabricate open-ended answers. You can still request supported market quotes, indices, macro snapshots, and ratio calculations, or click **Retry** once providers recover.`,
   };
 }

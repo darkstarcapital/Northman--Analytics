@@ -73,11 +73,42 @@
           else root.classList.remove('dark');
           root.dataset.theme = resolved;
           root.style.colorScheme = resolved;
+          root.style.backgroundColor = resolved === 'dark' ? '#050505' : '#F6F8FB';
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', resolved === 'dark' ? '#050505' : '#F6F8FB');
         } catch (e) {}
       })();
     </script>
+    <style>
+      [data-seo-ssr="true"] {
+        position: absolute !important;
+        width: 1px !important;
+        height: 1px !important;
+        padding: 0 !important;
+        margin: -1px !important;
+        overflow: hidden !important;
+        clip: rect(0, 0, 0, 0) !important;
+        white-space: nowrap !important;
+        border: 0 !important;
+      }
+    </style>
+    <noscript>
+      <style>
+        [data-seo-ssr="true"] {
+          position: static !important;
+          width: auto !important;
+          height: auto !important;
+          padding: 24px !important;
+          margin: 0 auto !important;
+          overflow: visible !important;
+          clip: auto !important;
+          white-space: normal !important;
+          max-width: 1040px !important;
+          background: #050505 !important;
+          color: #e8ecef !important;
+        }
+      </style>
+    </noscript>
 
     <!-- Structured data -->
     <script type="application/ld+json">
@@ -150,7 +181,7 @@
   <body class="bg-nm-bg-primary text-nm-text-primary antialiased selection:bg-nm-green/20 selection:text-nm-text-primary">
     <div id="root">
       <!-- STATIC_FALLBACK_START -->
-      <main>
+      <main data-seo-ssr="true">
         <h1>NorthMan Analytics — Institutional Financial Intelligence Terminal</h1>
         <p>
           NorthMan Analytics is an Indian financial intelligence platform operated by NorthMan Analytics
@@ -189,9 +220,11 @@
     </div>
 
     <noscript>
-      NorthMan Analytics requires JavaScript for the interactive terminal. You can still read about NorthMan Analytics,
-      NorthMan Indices, RiskRay, NorthMan AI, the Learning Academy, and Paper Trading above or contact
-      northmananalytics@gmail.com.
+      <p style="padding:16px 24px;font-family:system-ui,sans-serif;font-size:13px;color:#9da5ae;">
+        NorthMan Analytics requires JavaScript for the interactive terminal. You can still read about NorthMan Analytics,
+        NorthMan Indices, RiskRay, NorthMan AI, the Learning Academy, and Paper Trading above or contact
+        northmananalytics@gmail.com.
+      </p>
     </noscript>
 
     <script type="module" src="/src/main.tsx"></script>

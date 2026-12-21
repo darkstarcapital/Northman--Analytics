@@ -36,6 +36,8 @@ const DEFAULT_SETTINGS: TerminalSettings = {
   defaultTimeframe: '1Y',
   autoRefreshNews: true,
   compactTables: false,
+  reducedMotion: false,
+  textScale: 'standard',
 };
 
 function safeLoad<T>(key: string, fallback: T): T {
@@ -123,7 +125,15 @@ export function useLocalWorkspace() {
     return () => {
       mediaQuery.removeEventListener('change', handleSystemChange);
     };
-  }, [settings.theme]);
+  }, [settings.theme, storageHydrated]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.dataset.reducedMotion = settings.reducedMotion ? 'true' : 'false';
+    root.dataset.textScale = settings.textScale === 'large' ? 'large' : 'standard';
+    root.dataset.density = settings.compactTables ? 'compact' : 'comfortable';
+  }, [settings.reducedMotion, settings.textScale, settings.compactTables]);
 
   const addSymbolToWatchlist = useCallback((groupId: string, symbol: string) => {
     setWatchlists((prev) =>
@@ -178,6 +188,10 @@ export function useLocalWorkspace() {
     setSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  const resetPreferencesOnly = useCallback(() => {
+    setSettings(DEFAULT_SETTINGS);
+  }, []);
+
   const resetLocalWorkspace = useCallback(() => {
     setWatchlists(DEFAULT_WATCHLISTS);
     setHoldings([]);
@@ -195,6 +209,7 @@ export function useLocalWorkspace() {
     addHolding,
     removeHolding,
     updateSettings,
+    resetPreferencesOnly,
     resetLocalWorkspace,
   };
 }

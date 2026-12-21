@@ -65,20 +65,28 @@ interface ExamplePrompt {
 
 const WELCOME_EXAMPLES: ExamplePrompt[] = [
   {
-    category: 'Equity Research',
-    prompt: "Analyse HAL's business, financial performance, valuation and key risks.",
+    category: 'Company Research',
+    prompt: 'Analyse TCS business model, financials, valuation and key risks.',
   },
   {
-    category: 'Market Intelligence',
-    prompt: "What is driving today's movement in the Indian stock market?",
+    category: 'Market Pulse',
+    prompt: 'Show current market status and benchmark indices.',
   },
   {
-    category: 'Asset Analysis',
-    prompt: 'Compare two mutual funds based on returns, risk and portfolio quality.',
+    category: 'Stock Comparison',
+    prompt: 'Compare HDFCBANK and ICICIBANK on valuation, growth and profitability.',
   },
   {
-    category: 'Deep Research',
-    prompt: 'Evaluate the outlook, valuation and potential risks of the Indian defence sector.',
+    category: 'Ratio Guide',
+    prompt: 'Explain ROCE versus ROE and calculate P/E for price 500 EPS 25.',
+  },
+  {
+    category: 'Macro & Rates',
+    prompt: 'Show RBI repo rate, USD/INR and US Treasury yield curve.',
+  },
+  {
+    category: 'Index Overview',
+    prompt: 'Explain how free-float market-cap weighted indices work.',
   },
 ];
 
@@ -271,6 +279,13 @@ export function NorthManAiPage() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, liveDraftText, liveStages.length]);
+
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [queryInput]);
 
   const handleSelectConversation = async (id: string) => {
     try {
@@ -654,7 +669,7 @@ export function NorthManAiPage() {
   );
 
   return (
-    <div className="relative flex h-[calc(100dvh-132px)] min-h-[380px] lg:h-[calc(100dvh-122px)] rounded-xl border border-nm-border bg-nm-bg-card overflow-hidden">
+    <div className="relative flex h-[calc(100dvh-154px-env(safe-area-inset-bottom))] min-h-[400px] lg:h-[calc(100dvh-124px)] rounded-lg border border-nm-border-subtle bg-nm-bg-card overflow-hidden">
       {/* Desktop Collapsible Thread Sidebar */}
       {sidebarOpen && (
         <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-nm-border-subtle bg-nm-bg-sidebar">
@@ -722,7 +737,7 @@ export function NorthManAiPage() {
                 NorthMan AI
               </span>
               <span className="hidden md:inline text-xs text-nm-text-muted truncate">
-                Your Financial Intelligence Analyst
+                Financial Research Assistant
               </span>
             </div>
           </div>
@@ -804,22 +819,22 @@ export function NorthManAiPage() {
                 </p>
               </div>
 
-              <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {WELCOME_EXAMPLES.map((item) => (
                   <button
                     key={item.category}
                     type="button"
                     onClick={() => void sendQuery(item.prompt)}
-                    className="group rounded-xl border border-nm-border bg-nm-bg-elevated p-4 text-left hover:border-nm-green/50 hover:bg-nm-bg-hover transition-colors cursor-pointer"
+                    className="group rounded-lg border border-nm-border-subtle bg-nm-bg-secondary p-3.5 text-left hover:border-nm-green/50 hover:bg-nm-bg-hover transition-colors cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11.5px] font-semibold text-nm-green">{item.category}</span>
+                      <span className="text-[11px] font-semibold text-nm-green">{item.category}</span>
                       <ArrowUpRight
                         className="h-3.5 w-3.5 text-nm-text-muted opacity-0 group-hover:opacity-100 group-hover:text-nm-text-primary transition-opacity"
                         aria-hidden="true"
                       />
                     </div>
-                    <p className="mt-1.5 text-[13.5px] leading-snug text-nm-text-secondary group-hover:text-nm-text-primary">
+                    <p className="mt-1.5 text-[12.5px] leading-snug text-nm-text-secondary group-hover:text-nm-text-primary">
                       {item.prompt}
                     </p>
                   </button>
@@ -851,13 +866,8 @@ export function NorthManAiPage() {
                     <div className="flex flex-wrap items-center justify-between gap-3 text-[11.5px] text-nm-text-muted">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-nm-text-secondary">
-                          {msg.isDataAssist ? 'NorthMan Data Assist' : 'NorthMan AI'}
+                          {msg.isDataAssist ? 'NorthMan Data Assist · Deterministic' : 'NorthMan AI'}
                         </span>
-                        {msg.isDataAssist && (
-                          <span className="rounded border border-nm-amber/40 bg-nm-amber/10 px-1.5 py-0.5 text-[10px] font-medium text-nm-amber">
-                            Deterministic Fallback
-                          </span>
-                        )}
                         {!msg.isDataAssist && msg.providerStatus === 'fallback_provider' && (
                           <span className="rounded border border-nm-blue/30 bg-nm-blue/10 px-1.5 py-0.5 text-[10px] font-medium text-nm-blue">
                             Backup Provider
@@ -1245,16 +1255,16 @@ export function NorthManAiPage() {
           </form>
 
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[10.5px] text-nm-text-muted">
-            <span>Informational research only — not investment advice. Verify primary exchange and regulatory disclosures.</span>
+            <span>Informational research only — not investment advice.</span>
             {aiStatus && (
               <span className="font-mono text-[10px] text-nm-text-secondary">
                 {aiStatus.activeProvider === 'data_assist'
-                  ? 'Data Assist Mode'
+                  ? 'Data Assist Active'
                   : aiStatus.status === 'fallback_provider'
-                    ? 'Backup AI Active'
+                    ? 'Backup Provider Active'
                     : 'AI Ready'}
                 {' · '}
-                {aiStatus.limits.remainingToday}/{aiStatus.limits.dailyLimit} today
+                Daily allowance: {Math.max(0, aiStatus.limits.dailyLimit - aiStatus.limits.remainingToday)}/{aiStatus.limits.dailyLimit} used
               </span>
             )}
           </div>

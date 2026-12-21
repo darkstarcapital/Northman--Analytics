@@ -1,41 +1,98 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Globe, Search, TrendingUp } from 'lucide-react';
+import {
+  ArrowLeft,
+  Building2,
+  Clock,
+  Globe,
+  Layers,
+  Search,
+  TrendingUp,
+} from 'lucide-react';
 import { useTerminalData } from '../hooks/useTerminalData';
 import {
   fetchUnifiedResearchSearch,
   type UnifiedResearchSearchItem,
 } from '../hooks/useEquityData';
-import { formatSignedPercent } from '../utils/formatters';
+import { formatCrores, formatINR, formatSignedPercent } from '../utils/formatters';
 import { formatCurrencyAmount } from '../utils/globalCalculations';
 import { StockResearchProfileView } from '../components/equity/StockResearchProfileView';
 import { GlobalStockResearchProfileView } from '../components/equity/GlobalStockResearchProfileView';
+import type { Constituent } from '../types/terminal';
 import { cn } from '../utils/cn';
 
 type ResearchMarketFilter = 'all' | 'india' | 'us' | 'other-intl';
+
+interface RecentCompanyEntry {
+  symbol: string;
+  name: string;
+  market: 'india' | 'global';
+  exchange?: string;
+  viewedAt: number;
+}
+
+const RECENT_STORAGE_KEY = 'northman_recent_companies_v1';
+const MAX_RECENT = 8;
 
 const MARKET_FILTERS: { id: ResearchMarketFilter; label: string }[] = [
   { id: 'all', label: 'All Markets' },
   { id: 'india', label: 'India' },
   { id: 'us', label: 'United States' },
-  { id: 'other-intl', label: 'Other International Markets' },
+  { id: 'other-intl', label: 'Other International' },
 ];
 
-const QUICK_GLOBAL_LEADERS = [
-  { symbol: 'AAPL', label: 'AAPL', country: 'US' },
-  { symbol: 'NVDA', label: 'NVDA', country: 'US' },
-  { symbol: 'MSFT', label: 'MSFT', country: 'US' },
-  { symbol: 'GOOGL', label: 'GOOGL', country: 'US' },
-  { symbol: 'ASML.AS', label: 'ASML', country: 'NL' },
-  { symbol: 'TSM', label: 'TSM', country: 'TW' },
+const GLOBAL_REFERENCE_LISTINGS = [
+  { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', country: 'US' },
+  { symbol: 'MSFT', name: 'Microsoft Corp.', exchange: 'NASDAQ', country: 'US' },
+  { symbol: 'GOOGL', name: 'Alphabet Inc.', exchange: 'NASDAQ', country: 'US' },
+  { symbol: 'NVDA', name: 'NVIDIA Corp.', exchange: 'NASDAQ', country: 'US' },
+  { symbol: 'ASML.AS', name: 'ASML Holding NV', exchange: 'EURONEXT', country: 'NL' },
+  { symbol: 'TSM', name: 'Taiwan Semiconductor', exchange: 'NYSE', country: 'TW' },
 ];
+
+function readRecentCompanies(): RecentCompanyEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is RecentCompanyEntry =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof item.symbol === 'string' &&
+          (item.market === 'india' || item.market === 'global')
+      )
+      .slice(0, MAX_RECENT);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentCompany(entry: Omit<RecentCompanyEntry, 'viewedAt'>): RecentCompanyEntry[] {
+  const prev = readRecentCompanies().filter(
+    (c) => !(c.symbol.toUpperCase() === entry.symbol.toUpperCase() && c.market === entry.market)
+  );
+  const next: RecentCompanyEntry[] = [{ ...entry, viewedAt: Date.now() }, ...prev].slice(
+    0,
+    MAX_RECENT
+  );
+  try {
+    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
 
 export function CompanyResearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { allConstituents, workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
 
-  const urlSymbol = searchParams.get('symbol');
+  const urlSymbol = searchParams.get('symbol')?.trim() || null;
   const urlMarket = searchParams.get('market');
 
   const [marketFilter, setMarketFilter] = useState<ResearchMarketFilter>(() => {
@@ -49,8 +106,11 @@ export function CompanyResearchPage() {
   const [selectedMarket, setSelectedMarket] = useState<'india' | 'global'>(() =>
     urlMarket === 'global' ? 'global' : 'india'
   );
-  const [selectedSymbol, setSelectedSymbol] = useState<string>(
-    () => urlSymbol ?? allConstituents[0]?.symbol ?? 'HAL'
+  // Neutral default: show discovery view when no ?symbol= query parameter is supplied
+  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(() => urlSymbol);
+
+  const [recentCompanies, setRecentCompanies] = useState<RecentCompanyEntry[]>(() =>
+    readRecentCompanies()
   );
 
   const [searchText, setSearchText] = useState('');
@@ -61,9 +121,49 @@ export function CompanyResearchPage() {
   const [searching, setSearching] = useState(false);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
+  // Deduplicated Indian constituents sorted by Market Cap for neutral discovery
+  const uniqueIndiaConstituents = useMemo<Constituent[]>(() => {
+    const seen = new Map<string, Constituent>();
+    for (const c of allConstituents) {
+      const key = c.symbol.toUpperCase();
+      if (!seen.has(key)) seen.set(key, c);
+    }
+    return Array.from(seen.values());
+  }, [allConstituents]);
+
+  const topByMarketCap = useMemo(
+    () =>
+      [...uniqueIndiaConstituents]
+        .sort((a, b) => (b.marketCapCr || 0) - (a.marketCapCr || 0))
+        .slice(0, 12),
+    [uniqueIndiaConstituents]
+  );
+
+  const sectorGroups = useMemo(() => {
+    const map = new Map<string, Constituent[]>();
+    for (const c of uniqueIndiaConstituents) {
+      const groupName = c.sector || 'Other';
+      const arr = map.get(groupName) ?? [];
+      arr.push(c);
+      map.set(groupName, arr);
+    }
+    return Array.from(map.entries())
+      .map(([sector, items]) => ({
+        sector,
+        items: items.sort((a, b) => (b.marketCapCr || 0) - (a.marketCapCr || 0)).slice(0, 4),
+        count: items.length,
+      }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  }, [uniqueIndiaConstituents]);
+
   // Sync URL ?symbol=... & ?market=... (auto-detect market if omitted)
   useEffect(() => {
-    if (!urlSymbol) return;
+    if (!urlSymbol) {
+      setSelectedSymbol(null);
+      return;
+    }
+
     setSelectedSymbol(urlSymbol);
     if (urlMarket === 'global') {
       setSelectedMarket('global');
@@ -74,7 +174,7 @@ export function CompanyResearchPage() {
       return;
     }
 
-    const isKnownIndia = allConstituents.some(
+    const isKnownIndia = uniqueIndiaConstituents.some(
       (c) => c.symbol.toUpperCase() === urlSymbol.toUpperCase()
     );
     if (isKnownIndia) {
@@ -96,7 +196,28 @@ export function CompanyResearchPage() {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [urlSymbol, urlMarket, allConstituents]);
+  }, [urlSymbol, urlMarket, uniqueIndiaConstituents]);
+
+  // Track recently viewed company locally
+  useEffect(() => {
+    if (!selectedSymbol) return;
+    const matchIn = uniqueIndiaConstituents.find(
+      (c) => c.symbol.toUpperCase() === selectedSymbol.toUpperCase()
+    );
+    const matchGl = GLOBAL_REFERENCE_LISTINGS.find(
+      (g) => g.symbol.toUpperCase() === selectedSymbol.toUpperCase()
+    );
+    const name = matchIn?.name ?? matchGl?.name ?? selectedSymbol;
+    const exchange = selectedMarket === 'india' ? 'NSE' : matchGl?.exchange ?? 'Global';
+    setRecentCompanies(
+      saveRecentCompany({
+        symbol: selectedSymbol,
+        name,
+        market: selectedMarket,
+        exchange,
+      })
+    );
+  }, [selectedSymbol, selectedMarket, uniqueIndiaConstituents]);
 
   // Unified India + Global Search & Filter Execution
   useEffect(() => {
@@ -109,7 +230,7 @@ export function CompanyResearchPage() {
           market: marketFilter,
           exchange: exchangeFilter !== 'All' ? exchangeFilter : undefined,
           industry: industryFilter !== 'All' ? industryFilter : undefined,
-          limit: 16,
+          limit: 18,
         },
         controller.signal
       )
@@ -138,38 +259,59 @@ export function CompanyResearchPage() {
     return () => document.removeEventListener('mousedown', onOutsideClick);
   }, []);
 
-  const selectCompany = (sym: string, mkt: 'india' | 'global') => {
+  const selectCompany = (sym: string, mkt: 'india' | 'global', name?: string, exchange?: string) => {
     setSelectedSymbol(sym);
     setSelectedMarket(mkt);
     setSearchParams({ market: mkt, symbol: sym });
     setSearchText('');
     setDropdownOpen(false);
+    setRecentCompanies(
+      saveRecentCompany({
+        symbol: sym,
+        name: name ?? sym,
+        market: mkt,
+        exchange,
+      })
+    );
   };
 
-  const showScopedDirectoryList = useMemo(
-    () =>
-      marketFilter !== 'all' ||
-      exchangeFilter !== 'All' ||
-      industryFilter !== 'All',
-    [marketFilter, exchangeFilter, industryFilter]
-  );
+  const clearSelection = () => {
+    setSelectedSymbol(null);
+    setSearchParams({});
+  };
+
+  const hasActiveScopeFilter =
+    marketFilter !== 'all' || exchangeFilter !== 'All' || industryFilter !== 'All';
 
   return (
     <div className="space-y-4 md:space-y-5">
       {/* Header + Unified India & Global Search */}
-      <section className="space-y-3.5 border-b border-nm-border-subtle pb-4">
+      <section className="space-y-3 border-b border-nm-border-subtle pb-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div>
+            {selectedSymbol && (
+              <button
+                type="button"
+                onClick={clearSelection}
+                data-testid="company-back-to-discovery"
+                className="inline-flex items-center gap-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary mb-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>All Companies</span>
+              </button>
+            )}
             <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
               Company Research
             </h1>
-            <p className="mt-1 text-xs md:text-sm text-nm-text-secondary">
-              Comprehensive equity research across Indian and global markets.
-            </p>
+            {!selectedSymbol && (
+              <p className="mt-0.5 text-xs text-nm-text-secondary">
+                Search NSE/BSE and global listed equities by ticker, company name, ISIN, or CIK.
+              </p>
+            )}
           </div>
 
           {/* Unified Search Input */}
-          <div ref={searchWrapRef} className="relative w-full lg:w-[440px]">
+          <div ref={searchWrapRef} className={cn('relative w-full', selectedSymbol ? 'lg:w-[420px]' : 'lg:w-[480px]')}>
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-nm-text-muted"
               aria-hidden="true"
@@ -182,7 +324,7 @@ export function CompanyResearchPage() {
                 setSearchText(e.target.value);
                 setDropdownOpen(true);
               }}
-              placeholder="Search India (NSE/BSE, ISIN) or Global/US (AAPL, NVDA, CIK)..."
+              placeholder="Search India (NSE/BSE, ISIN) or Global/US (AAPL, MSFT, CIK)..."
               aria-label="Search Indian and international companies"
               className="h-11 md:h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-9 pr-3 text-base md:text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-green focus:outline-none"
             />
@@ -202,7 +344,7 @@ export function CompanyResearchPage() {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => selectCompany(item.routeSymbol, item.market)}
+                      onClick={() => selectCompany(item.routeSymbol, item.market, item.name, item.exchange)}
                       className="flex w-full min-h-[48px] items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs hover:bg-nm-bg-hover border-b border-nm-border-subtle last:border-b-0 cursor-pointer"
                     >
                       <div className="min-w-0">
@@ -267,7 +409,7 @@ export function CompanyResearchPage() {
                   setIndustryFilter('All');
                 }}
                 className={cn(
-                  'shrink-0 inline-flex items-center gap-1.5 rounded-md border px-3 min-h-[40px] md:min-h-0 md:py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors',
+                  'shrink-0 inline-flex items-center gap-1.5 rounded-md border px-3 min-h-[38px] md:min-h-0 md:py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors',
                   marketFilter === mf.id
                     ? 'border-nm-green/45 bg-nm-bg-elevated text-nm-text-primary'
                     : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
@@ -288,7 +430,7 @@ export function CompanyResearchPage() {
               value={exchangeFilter}
               onChange={(e) => setExchangeFilter(e.target.value)}
               aria-label="Filter companies by exchange"
-              className="h-10 md:h-8 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
+              className="h-9 md:h-8 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
             >
               <option value="All">All Exchanges</option>
               {exchangeFacets.map((ex) => (
@@ -302,7 +444,7 @@ export function CompanyResearchPage() {
               value={industryFilter}
               onChange={(e) => setIndustryFilter(e.target.value)}
               aria-label="Filter companies by industry"
-              className="h-10 md:h-8 max-w-[220px] rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
+              className="h-9 md:h-8 max-w-[220px] rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-green focus:outline-none"
             >
               <option value="All">All Industries</option>
               {industryFacets.map((ind) => (
@@ -315,112 +457,253 @@ export function CompanyResearchPage() {
         </div>
       </section>
 
-      {/* Filtered Universe Quick-Discovery Shelf (when user narrows Market/Exchange/Industry) */}
-      {showScopedDirectoryList && results.length > 0 && (
-        <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3 space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-nm-text-muted">
-            <span>
-              Matching Companies ({MARKET_FILTERS.find((m) => m.id === marketFilter)?.label})
-            </span>
-            <span>Click to inspect full research profile</span>
-          </div>
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-            {results.slice(0, 12).map((item) => {
-              const active =
-                item.routeSymbol.toUpperCase() === selectedSymbol.toUpperCase() &&
-                item.market === selectedMarket;
-              return (
+      {/* ================= DISCOVERY LANDING STATE (when no symbol is selected) ================= */}
+      {!selectedSymbol ? (
+        <div className="space-y-6" data-testid="company-discovery-view">
+          {/* Active Market / Exchange / Industry filtered results */}
+          {hasActiveScopeFilter && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-nm-text-secondary">
+                  Filtered Universe ({MARKET_FILTERS.find((m) => m.id === marketFilter)?.label})
+                </h2>
                 <button
-                  key={`shelf-${item.id}`}
                   type="button"
-                  onClick={() => selectCompany(item.routeSymbol, item.market)}
-                  className={cn(
-                    'shrink-0 inline-flex items-center gap-2 rounded-md border px-2.5 min-h-[40px] md:min-h-0 md:py-1.5 text-xs font-mono cursor-pointer whitespace-nowrap',
-                    active
-                      ? 'border-nm-green/50 bg-nm-bg-elevated text-nm-text-primary'
-                      : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
-                  )}
+                  onClick={() => {
+                    setMarketFilter('all');
+                    setExchangeFilter('All');
+                    setIndustryFilter('All');
+                  }}
+                  className="text-xs text-nm-blue hover:underline cursor-pointer"
                 >
-                  <span className={item.market === 'india' ? 'text-nm-green font-semibold' : 'text-nm-blue font-semibold'}>
-                    {item.symbol}
-                  </span>
-                  <span className="text-[11px] font-sans text-nm-text-muted max-w-[110px] truncate">
-                    {item.name}
-                  </span>
-                  {item.changePercent !== null && (
-                    <span className={item.changePercent >= 0 ? 'text-nm-green' : 'text-nm-red'}>
-                      {formatSignedPercent(item.changePercent)}
-                    </span>
-                  )}
+                  Clear filters
                 </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Quick Unified India + Global Leaders Switcher */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-        {allConstituents.slice(0, 8).map((c) => {
-          const active =
-            selectedMarket === 'india' &&
-            c.symbol.toLowerCase() === selectedSymbol.toLowerCase();
-          return (
-            <button
-              key={`in-${c.indexId}-${c.symbol}`}
-              type="button"
-              onClick={() => selectCompany(c.symbol, 'india')}
-              className={cn(
-                'shrink-0 inline-flex items-center gap-1.5 rounded-md border px-2.5 min-h-[38px] md:min-h-0 md:h-7 text-[11px] font-mono cursor-pointer whitespace-nowrap',
-                active
-                  ? 'border-nm-green/50 bg-nm-bg-elevated text-nm-green'
-                  : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+              </div>
+              {searching && results.length === 0 ? (
+                <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-6 text-xs text-nm-text-muted">
+                  Loading matching companies...
+                </div>
+              ) : results.length === 0 ? (
+                <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-6 text-xs text-nm-text-muted">
+                  No companies matched this market/exchange/industry filter.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {results.slice(0, 12).map((item) => (
+                    <button
+                      key={`disc-${item.id}`}
+                      type="button"
+                      onClick={() => selectCompany(item.routeSymbol, item.market, item.name, item.exchange)}
+                      className="flex items-start justify-between gap-3 rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 text-left hover:border-nm-green/50 hover:bg-nm-bg-hover/60 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 font-mono text-xs">
+                          <span className={item.market === 'india' ? 'font-semibold text-nm-green' : 'font-semibold text-nm-blue'}>
+                            {item.symbol}
+                          </span>
+                          <span className="text-[10px] text-nm-text-muted">{item.exchange}</span>
+                        </div>
+                        <div className="mt-0.5 truncate text-xs font-medium text-nm-text-primary">{item.name}</div>
+                        <div className="mt-0.5 truncate text-[11px] text-nm-text-muted">{item.industry}</div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0">
+                        <div className="text-xs font-semibold text-nm-text-primary">
+                          {item.price !== null
+                            ? formatCurrencyAmount(item.price, item.currency, numFmt)
+                            : '—'}
+                        </div>
+                        {item.changePercent !== null && (
+                          <div className={item.changePercent >= 0 ? 'text-[11px] text-nm-green' : 'text-[11px] text-nm-red'}>
+                            {formatSignedPercent(item.changePercent)}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
               )}
-            >
-              <span className="font-semibold">{c.symbol}</span>
-              <span className={c.changePercent >= 0 ? 'text-nm-green' : 'text-nm-red'}>
-                {formatSignedPercent(c.changePercent)}
-              </span>
-            </button>
-          );
-        })}
+            </section>
+          )}
 
-        <span className="text-nm-border px-0.5 select-none" aria-hidden="true">
-          |
-        </span>
+          {/* Recently Viewed (local browser history) */}
+          {recentCompanies.length > 0 && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.06em] text-nm-text-secondary">
+                  <Clock className="h-3.5 w-3.5 text-nm-text-muted" />
+                  <span>Recently Viewed</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecentCompanies([]);
+                    try {
+                      window.localStorage.removeItem(RECENT_STORAGE_KEY);
+                    } catch {
+                      // Ignore
+                    }
+                  }}
+                  className="text-[11px] text-nm-text-muted hover:text-nm-text-primary cursor-pointer"
+                >
+                  Clear history
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {recentCompanies.map((entry) => (
+                  <button
+                    key={`recent-${entry.market}-${entry.symbol}`}
+                    type="button"
+                    onClick={() => selectCompany(entry.symbol, entry.market, entry.name, entry.exchange)}
+                    className="rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2.5 text-left hover:border-nm-blue/50 hover:bg-nm-bg-hover/60 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-mono text-xs">
+                      <span className={entry.market === 'india' ? 'font-semibold text-nm-green' : 'font-semibold text-nm-blue'}>
+                        {entry.symbol}
+                      </span>
+                      <span className="text-[10px] text-nm-text-muted">{entry.exchange ?? entry.market.toUpperCase()}</span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-nm-text-secondary">{entry.name}</div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
-        {QUICK_GLOBAL_LEADERS.map((g) => {
-          const active =
-            selectedMarket === 'global' &&
-            g.symbol.toLowerCase() === selectedSymbol.toLowerCase();
-          return (
-            <button
-              key={`gl-${g.symbol}`}
-              type="button"
-              onClick={() => selectCompany(g.symbol, 'global')}
-              className={cn(
-                'shrink-0 inline-flex items-center gap-1.5 rounded-md border px-2.5 min-h-[38px] md:min-h-0 md:h-7 text-[11px] font-mono cursor-pointer whitespace-nowrap',
-                active
-                  ? 'border-nm-blue/50 bg-nm-bg-elevated text-nm-blue'
-                  : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
-              )}
-            >
-              <span className="font-semibold">{g.label}</span>
-              <span className="text-[10px] text-nm-text-muted">{g.country}</span>
-            </button>
-          );
-        })}
-      </div>
+          {/* Neutral Indian Large-Cap Snapshot (sorted strictly by market cap) */}
+          {topByMarketCap.length > 0 && (
+            <section className="space-y-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.06em] text-nm-text-secondary">
+                  <Building2 className="h-3.5 w-3.5 text-nm-green" />
+                  <span>Indian Tracked Universe · By Market Cap</span>
+                </h2>
+                <span className="text-[11px] text-nm-text-muted">
+                  Reference constituents across tracked indices
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {topByMarketCap.map((c) => (
+                  <button
+                    key={`mcap-${c.symbol}`}
+                    type="button"
+                    onClick={() => selectCompany(c.symbol, 'india', c.name, 'NSE')}
+                    className="flex flex-col justify-between gap-2 rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 text-left hover:border-nm-green/50 hover:bg-nm-bg-hover/60 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs font-semibold text-nm-green">{c.symbol}</div>
+                        <div className="mt-0.5 truncate text-xs font-medium text-nm-text-primary">{c.name}</div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0">
+                        <div className="text-xs font-semibold text-nm-text-primary">
+                          {formatINR(c.price, 2, numFmt)}
+                        </div>
+                        <div className={c.changePercent >= 0 ? 'text-[11px] text-nm-green' : 'text-[11px] text-nm-red'}>
+                          {formatSignedPercent(c.changePercent)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 border-t border-nm-border-subtle pt-2 text-[11px] text-nm-text-muted">
+                      <span className="truncate">{c.sector}</span>
+                      <span className="font-mono tabular-nums shrink-0">
+                        {formatCrores(c.marketCapCr, numFmt)}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
-      {/* Unified Research Profile Output */}
-      {selectedMarket === 'global' ? (
-        <GlobalStockResearchProfileView
-          symbol={selectedSymbol}
-          showBackBar={false}
-          onSelectPeerSymbol={(peerSym) => selectCompany(peerSym, 'global')}
-        />
+          {/* Sector Groups from actual tracked constituents */}
+          {sectorGroups.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.06em] text-nm-text-secondary">
+                <Layers className="h-3.5 w-3.5 text-nm-blue" />
+                <span>Browse by Sector</span>
+              </h2>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {sectorGroups.map((group) => (
+                  <div
+                    key={group.sector}
+                    className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-nm-text-primary truncate">{group.sector}</h3>
+                      <span className="font-mono text-[10px] text-nm-text-muted shrink-0">
+                        {group.count} tracked
+                      </span>
+                    </div>
+                    <div className="divide-y divide-nm-border-subtle">
+                      {group.items.map((c) => (
+                        <button
+                          key={`sec-${group.sector}-${c.symbol}`}
+                          type="button"
+                          onClick={() => selectCompany(c.symbol, 'india', c.name, 'NSE')}
+                          className="flex w-full items-center justify-between gap-2 py-1.5 text-left text-xs hover:text-nm-green transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0 truncate">
+                            <span className="font-mono font-semibold text-nm-text-primary mr-2">{c.symbol}</span>
+                            <span className="text-[11px] text-nm-text-muted">{c.name}</span>
+                          </div>
+                          <span
+                            className={cn(
+                              'font-mono text-[11px] tabular-nums shrink-0',
+                              c.changePercent >= 0 ? 'text-nm-green' : 'text-nm-red'
+                            )}
+                          >
+                            {formatSignedPercent(c.changePercent)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Selected Global Listings */}
+          <section className="space-y-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.06em] text-nm-text-secondary">
+                <Globe className="h-3.5 w-3.5 text-nm-blue" />
+                <span>Selected Global Listings</span>
+              </h2>
+              <span className="text-[11px] text-nm-text-muted">Use search above for full US &amp; international universe</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+              {GLOBAL_REFERENCE_LISTINGS.map((g) => (
+                <button
+                  key={g.symbol}
+                  type="button"
+                  onClick={() => selectCompany(g.symbol, 'global', g.name, g.exchange)}
+                  className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3 text-left hover:border-nm-blue/50 hover:bg-nm-bg-hover/60 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-1 font-mono text-xs">
+                    <span className="font-semibold text-nm-blue">{g.symbol}</span>
+                    <span className="text-[10px] text-nm-text-muted">{g.country}</span>
+                  </div>
+                  <div className="mt-1 truncate text-[11px] text-nm-text-secondary">{g.name}</div>
+                  <div className="mt-0.5 font-mono text-[10px] text-nm-text-muted">{g.exchange}</div>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
       ) : (
-        <StockResearchProfileView symbolOrIsin={selectedSymbol} showBackBar={false} />
+        /* ================= SELECTED COMPANY RESEARCH PROFILE ================= */
+        <div className="space-y-4">
+          {selectedMarket === 'global' ? (
+            <GlobalStockResearchProfileView
+              symbol={selectedSymbol}
+              showBackBar={false}
+              onSelectPeerSymbol={(peerSym) => selectCompany(peerSym, 'global')}
+            />
+          ) : (
+            <StockResearchProfileView symbolOrIsin={selectedSymbol} showBackBar={false} />
+          )}
+        </div>
       )}
     </div>
   );

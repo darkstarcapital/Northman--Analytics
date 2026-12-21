@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { BrandLogoImage } from './BrandMark';
+import { hideNativeSplash } from '../../utils/capacitorBridge';
 
-const INTRO_SESSION_KEY = 'nm_intro_seen_v1';
+const STARTUP_SESSION_KEY = 'nm_startup_played_v2';
 
 const SKIP_INTRO_PREFIXES = [
   '/legal',
@@ -20,9 +22,11 @@ function isLegalDocumentPath(pathname: string): boolean {
 }
 
 /**
- * Refined ~800ms brand opening animation using the real NorthMan SVG trend-arrow
- * geometry. Runs once per browser tab session, skips legal document pages and
- * reduced-motion preferences, and never blocks application mounting or data loads.
+ * Unified ~2.25s institutional startup experience using the actual NorthMan
+ * logo emblem seamlessly composited onto a matte #050505 surface with subtle
+ * emerald accent lighting. Runs once per application launch, never replays on
+ * internal navigation, never shows a Skip control or fake progress, respects
+ * reduced-motion preferences, and never blocks application mounting.
  */
 export function BrandIntroOverlay() {
   const location = useLocation();
@@ -33,7 +37,7 @@ export function BrandIntroOverlay() {
       if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
         return 'done';
       }
-      if (window.sessionStorage.getItem(INTRO_SESSION_KEY) === '1') {
+      if (window.sessionStorage.getItem(STARTUP_SESSION_KEY) === '1') {
         return 'done';
       }
     } catch {
@@ -42,39 +46,45 @@ export function BrandIntroOverlay() {
     return 'active';
   });
 
-  const dismiss = () => {
-    try {
-      window.sessionStorage.setItem(INTRO_SESSION_KEY, '1');
-    } catch {
-      // Ignore storage restrictions
-    }
-    setPhase('done');
-  };
-
   useEffect(() => {
     if (phase === 'done') return;
+
+    // Immediately hand off from native Capacitor splash so users never see two splashes.
+    void hideNativeSplash();
+
     if (isLegalDocumentPath(location.pathname)) {
-      dismiss();
+      try {
+        window.sessionStorage.setItem(STARTUP_SESSION_KEY, '1');
+      } catch {
+        // Ignore storage restrictions
+      }
+      setPhase('done');
       return;
     }
 
     try {
-      window.sessionStorage.setItem(INTRO_SESSION_KEY, '1');
+      window.sessionStorage.setItem(STARTUP_SESSION_KEY, '1');
     } catch {
       // Ignore storage restrictions
     }
 
     const exitTimer = window.setTimeout(() => {
       setPhase('exiting');
-    }, 620);
+    }, 1840);
 
     const doneTimer = window.setTimeout(() => {
       setPhase('done');
-    }, 840);
+    }, 2260);
+
+    // Failsafe timer guarantees overlay can never hang the terminal.
+    const failsafeTimer = window.setTimeout(() => {
+      setPhase('done');
+    }, 2650);
 
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
+      window.clearTimeout(failsafeTimer);
     };
   }, [phase, location.pathname]);
 
@@ -82,59 +92,62 @@ export function BrandIntroOverlay() {
 
   return (
     <div
-      className={`nm-intro-overlay fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#06090A] text-[#F2F4F5] ${
-        phase === 'exiting' ? 'nm-intro-exit pointer-events-none' : ''
+      className={`nm-intro-overlay fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden bg-[#050505] text-[#F2F4F5] ${
+        phase === 'exiting' ? 'nm-startup-exit pointer-events-none' : ''
       }`}
       role="presentation"
       aria-hidden={phase === 'exiting'}
       data-testid="brand-intro-overlay"
     >
-      <div className="flex flex-col items-center gap-4 px-6 text-center select-none">
-        <div className="nm-intro-mark-box flex h-14 w-14 items-center justify-center rounded-xl border border-[#1E293B] bg-[#0B1115]">
-          <svg
-            viewBox="0 0 24 24"
-            className="h-8 w-8"
-            fill="none"
+      {/* Subtle emerald ambient radial light */}
+      <div
+        aria-hidden="true"
+        className="nm-startup-glow pointer-events-none absolute h-[340px] w-[340px] sm:h-[420px] sm:w-[420px] rounded-full"
+        style={{
+          background:
+            'radial-gradient(circle, rgba(0, 208, 132, 0.16) 0%, rgba(0, 208, 132, 0.05) 42%, transparent 72%)',
+        }}
+      />
+
+      <div className="relative flex flex-col items-center px-6 text-center select-none">
+        {/* Actual NorthMan Logo Mark with seamless dark compositing and soft sheen */}
+        <div className="relative flex h-24 w-24 sm:h-28 sm:w-28 items-center justify-center">
+          <div
             aria-hidden="true"
-          >
-            <path
-              d="M4 17L9.5 11.5L13.5 15L20 7.5"
-              stroke="#00D084"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="nm-intro-stroke-main"
+            className="nm-startup-ring pointer-events-none absolute inset-[-10px] rounded-full border border-[#00D084]/35"
+          />
+          <div className="nm-startup-mark relative h-full w-full overflow-hidden">
+            <BrandLogoImage startup className="h-full w-full" alt="NorthMan Analytics" />
+            <div
+              aria-hidden="true"
+              className="nm-startup-sheen pointer-events-none absolute inset-y-[-10%] left-0 w-[44%]"
+              style={{
+                background:
+                  'linear-gradient(90deg, transparent 0%, rgba(0, 208, 132, 0.22) 50%, transparent 100%)',
+                mixBlendMode: 'screen',
+              }}
             />
-            <path
-              d="M15 7.5H20V12.5"
-              stroke="#00D084"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="nm-intro-stroke-tip"
-            />
-          </svg>
+          </div>
         </div>
 
-        <div className="nm-intro-wordmark space-y-1">
-          <div className="text-[22px] sm:text-[26px] font-bold tracking-tight leading-none text-[#F2F4F5]">
+        {/* Crisp emerald hairline divider */}
+        <div
+          aria-hidden="true"
+          className="nm-startup-rule mt-6 h-px w-12 bg-gradient-to-r from-transparent via-[#00D084]/75 to-transparent"
+        />
+
+        {/* Brand wordmark & tagline */}
+        <div className="nm-startup-wordmark mt-4">
+          <div className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.025em] leading-none text-[#F2F4F5]">
             North<span className="text-[#00D084]">Man</span>{' '}
-            <span className="font-medium text-[#CBD5E1]">Analytics</span>
-          </div>
-          <div className="nm-intro-tagline text-[10.5px] font-medium uppercase tracking-[0.22em] text-[#94A3B8]">
-            Clarity. Intelligence. Execution.
+            <span className="font-normal text-[#CBD5E1]">Analytics</span>
           </div>
         </div>
-      </div>
 
-      <button
-        type="button"
-        onClick={dismiss}
-        className="absolute bottom-6 right-6 rounded-md border border-[#242424] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] hover:text-[#F2F4F5] hover:border-[#475569] transition-colors cursor-pointer"
-        aria-label="Skip opening animation"
-      >
-        Skip
-      </button>
+        <p className="nm-startup-tagline mt-2.5 text-[11px] font-medium tracking-[0.16em] uppercase text-[#8A94A0]">
+          Clarity. Intelligence. Execution.
+        </p>
+      </div>
     </div>
   );
 }

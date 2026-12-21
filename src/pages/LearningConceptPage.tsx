@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowUpRight,
+  Bookmark,
   BookOpen,
   Calculator,
   AlertTriangle,
@@ -19,7 +20,14 @@ import {
   getRelatedConcepts,
   resolveLearningConceptId,
 } from '../utils/learningEngine';
+import {
+  readLearningProgress,
+  recordLessonViewed,
+  toggleLessonBookmarked,
+  toggleLessonCompleted,
+} from '../utils/learningProgress';
 import { ExplainerVideoPlayer } from '../components/learning/ExplainerVideoPlayer';
+import { cn } from '../utils/cn';
 
 const TONE_CLASSES = {
   positive: 'border-nm-green/40 bg-nm-green/10 text-nm-green',
@@ -47,6 +55,16 @@ export const LearningConceptPage: React.FC = () => {
     () => (concept ? getRelatedConcepts(concept) : []),
     [concept]
   );
+
+  const [progress, setProgress] = useState(() => readLearningProgress());
+
+  useEffect(() => {
+    if (!concept) return;
+    setProgress(recordLessonViewed(concept.slug));
+  }, [concept]);
+
+  const isCompleted = concept ? progress.completedSlugs.includes(concept.slug) : false;
+  const isBookmarked = concept ? progress.bookmarkedSlugs.includes(concept.slug) : false;
 
   if (!concept) {
     return (
@@ -82,15 +100,50 @@ export const LearningConceptPage: React.FC = () => {
           <span>Back to Learning Hub</span>
         </Link>
 
-        <header className="border border-nm-border-subtle bg-nm-bg-card p-4 sm:p-6 space-y-2.5 rounded-md">
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono uppercase tracking-wider">
-            <span className="text-nm-green">
-              {category?.title ?? concept.categoryId}
-            </span>
-            <span className="text-nm-text-muted">/</span>
-            <span className="text-nm-text-secondary">{concept.difficulty}</span>
-            <span className="text-nm-text-muted">/</span>
-            <span className="text-nm-blue tabular-nums">{concept.videoDurationSeconds}s Explainer</span>
+        <header className="border border-nm-border-subtle bg-nm-bg-card p-4 sm:p-6 space-y-3 rounded-md">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono uppercase tracking-wider">
+              <span className="text-nm-green">
+                {category?.title ?? concept.categoryId}
+              </span>
+              <span className="text-nm-text-muted">/</span>
+              <span className="text-nm-text-secondary">{concept.difficulty}</span>
+              <span className="text-nm-text-muted">/</span>
+              <span className="text-nm-blue tabular-nums">{concept.videoDurationSeconds}s Explainer</span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setProgress(toggleLessonBookmarked(concept.slug))}
+                aria-pressed={isBookmarked}
+                data-testid="lesson-bookmark-btn"
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors',
+                  isBookmarked
+                    ? 'border-nm-blue/50 bg-nm-blue/10 text-nm-blue'
+                    : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
+                )}
+              >
+                <Bookmark className={cn('h-3.5 w-3.5', isBookmarked && 'fill-nm-blue')} />
+                <span>{isBookmarked ? 'Saved' : 'Save'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setProgress(toggleLessonCompleted(concept.slug))}
+                aria-pressed={isCompleted}
+                data-testid="lesson-complete-btn"
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors',
+                  isCompleted
+                    ? 'border-nm-green/50 bg-nm-green/15 text-nm-green'
+                    : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
+                )}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>{isCompleted ? 'Completed' : 'Mark Complete'}</span>
+              </button>
+            </div>
           </div>
 
           <h1 className="text-xl sm:text-2xl md:text-3xl font-semibold tracking-tight text-nm-text-primary">
@@ -355,6 +408,36 @@ export const LearningConceptPage: React.FC = () => {
           })}
         </div>
       </section>
+
+      {/* Completion Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-nm-border-subtle bg-nm-bg-card px-4 py-3.5 text-xs">
+        <span className="text-nm-text-secondary">
+          {isCompleted
+            ? 'Lesson completed and saved locally in your browser.'
+            : 'Finished reading? Mark this concept complete to track your progress.'}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setProgress(toggleLessonCompleted(concept.slug))}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors',
+              isCompleted
+                ? 'border-nm-green/50 bg-nm-green/15 text-nm-green'
+                : 'border-nm-green bg-nm-green text-white dark:text-nm-bg-primary'
+            )}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            <span>{isCompleted ? 'Completed' : 'Mark Lesson Complete'}</span>
+          </button>
+          <Link
+            to="/learning"
+            className="rounded-md border border-nm-border bg-nm-bg-secondary px-3 py-1.5 text-nm-text-secondary hover:text-nm-text-primary"
+          >
+            All Lessons
+          </Link>
+        </div>
+      </div>
     </article>
   );
 };

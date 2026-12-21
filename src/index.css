@@ -28,27 +28,27 @@
 
 .dark {
   --nm-bg-primary: #050505;
-  --nm-bg-secondary: #090909;
-  --nm-bg-sidebar: #090909;
-  --nm-bg-card: #0D0F10;
-  --nm-bg-elevated: #111416;
-  --nm-bg-hover: #14181D;
+  --nm-bg-secondary: #08090A;
+  --nm-bg-sidebar: #08090A;
+  --nm-bg-card: #0D0F11;
+  --nm-bg-elevated: #121518;
+  --nm-bg-hover: #161A1F;
 
-  --nm-border: #242424;
-  --nm-border-subtle: #191919;
+  --nm-border: #23262B;
+  --nm-border-subtle: #181A1E;
 
   --nm-green: #00D084;
-  --nm-blue: #3185FF;
-  --nm-red: #FF4567;
-  --nm-amber: #F5B942;
+  --nm-blue: #3B82F6;
+  --nm-red: #F04F6E;
+  --nm-amber: #EAB348;
 
   --nm-text-primary: #F2F4F5;
-  --nm-text-secondary: #A0A5AC;
-  --nm-text-muted: #686E76;
+  --nm-text-secondary: #9CA3AF;
+  --nm-text-muted: #6B7280;
 
   --nm-scrollbar-track: #050505;
-  --nm-scrollbar-thumb: #242424;
-  --nm-scrollbar-thumb-hover: #333333;
+  --nm-scrollbar-thumb: #23262B;
+  --nm-scrollbar-thumb-hover: #353940;
 }
 
 @theme {
@@ -85,6 +85,14 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: clip;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.015em;
   }
 
   * {
@@ -111,6 +119,23 @@
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Seamless optical blending for the actual NorthMan logo mark (no white box) */
+.nm-brand-logo {
+  mix-blend-mode: multiply;
+  filter: brightness(1.06) contrast(1.25);
+}
+
+.dark .nm-brand-logo {
+  mix-blend-mode: screen;
+  filter: invert(1) brightness(1.08) contrast(1.2);
+}
+
+/* Always luminous platinum-white on dark startup surface regardless of theme preference */
+.nm-startup-logo {
+  mix-blend-mode: screen;
+  filter: invert(1) brightness(1.1) contrast(1.22);
 }
 
 /* Subtle institutional scrollbar */
@@ -145,7 +170,7 @@
   display: flex;
   width: max-content;
   will-change: transform;
-  animation: nm-ticker-scroll 52s linear infinite;
+  animation: nm-ticker-scroll 54s linear infinite;
 }
 
 .nm-ticker-container:hover .nm-ticker-track,
@@ -153,54 +178,124 @@
   animation-play-state: paused;
 }
 
-@keyframes nm-intro-draw {
-  from {
-    stroke-dashoffset: 32;
-    opacity: 0.25;
+/* Unified ~2.25s NorthMan institutional startup keyframes (compositor-friendly) */
+@keyframes nm-startup-glow {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
   }
-  to {
-    stroke-dashoffset: 0;
-    opacity: 1;
+  38% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.72;
+    transform: scale(1.06);
   }
 }
 
-@keyframes nm-intro-tip-draw {
-  from {
-    stroke-dashoffset: 14;
+@keyframes nm-startup-ring {
+  0% {
     opacity: 0;
+    transform: scale(0.84);
   }
-  to {
-    stroke-dashoffset: 0;
-    opacity: 1;
+  35% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.26);
   }
 }
 
-@keyframes nm-intro-rise {
-  from {
+@keyframes nm-startup-mark {
+  0% {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
+    transform: translate3d(0, 6px, 0) scale(0.9);
   }
-  to {
+  55% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes nm-startup-sheen {
+  0% {
+    transform: translate3d(-135%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(165%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes nm-startup-rule {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes nm-startup-word {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
     opacity: 1;
     transform: translate3d(0, 0, 0);
   }
 }
 
-@keyframes nm-intro-fade-out {
+@keyframes nm-startup-exit {
   from {
     opacity: 1;
     transform: scale(1);
   }
   to {
     opacity: 0;
-    transform: scale(1.015);
+    transform: scale(1.018);
+  }
+}
+
+@keyframes nm-drawer-in {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes nm-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
 @keyframes nm-route-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 5px, 0);
   }
   to {
     opacity: 1;
@@ -208,42 +303,55 @@
   }
 }
 
-.nm-intro-stroke-main {
-  stroke-dasharray: 32;
-  stroke-dashoffset: 32;
-  animation: nm-intro-draw 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.nm-startup-glow {
+  animation: nm-startup-glow 1750ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.nm-intro-stroke-tip {
-  stroke-dasharray: 14;
-  stroke-dashoffset: 14;
-  animation: nm-intro-tip-draw 220ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
+.nm-startup-ring {
+  animation: nm-startup-ring 1600ms cubic-bezier(0.16, 1, 0.3, 1) 180ms forwards;
 }
 
-.nm-intro-mark-box {
-  animation: nm-intro-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.nm-startup-mark {
+  animation: nm-startup-mark 980ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
 }
 
-.nm-intro-wordmark {
+.nm-startup-sheen {
+  animation: nm-startup-sheen 1100ms cubic-bezier(0.22, 1, 0.36, 1) 580ms forwards;
+}
+
+.nm-startup-rule {
+  transform-origin: center;
+  animation: nm-startup-rule 640ms cubic-bezier(0.16, 1, 0.3, 1) 660ms both;
+}
+
+.nm-startup-wordmark {
   opacity: 0;
-  animation: nm-intro-rise 300ms cubic-bezier(0.22, 1, 0.36, 1) 180ms forwards;
+  animation: nm-startup-word 680ms cubic-bezier(0.16, 1, 0.3, 1) 520ms forwards;
 }
 
-.nm-intro-tagline {
+.nm-startup-tagline {
   opacity: 0;
-  animation: nm-intro-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) 290ms forwards;
+  animation: nm-startup-word 620ms cubic-bezier(0.16, 1, 0.3, 1) 760ms forwards;
 }
 
-.nm-intro-exit {
-  animation: nm-intro-fade-out 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+.nm-startup-exit {
+  animation: nm-startup-exit 420ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.nm-drawer-in {
+  animation: nm-drawer-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.nm-backdrop-in {
+  animation: nm-backdrop-in 200ms ease-out both;
 }
 
 .nm-route-enter {
-  animation: nm-route-enter 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nm-route-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .nm-msg-enter {
-  animation: nm-route-enter 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nm-route-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .nm-legal-document {
@@ -294,8 +402,38 @@
     display: none !important;
   }
 
+  .nm-drawer-in,
+  .nm-backdrop-in,
   .nm-route-enter,
   .nm-msg-enter {
     animation: none !important;
   }
 }
+
+/* User-controlled Settings preferences */
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+html[data-reduced-motion="true"] .nm-ticker-track {
+  animation: none !important;
+}
+
+html[data-reduced-motion="true"] .nm-ticker-container {
+  overflow-x: auto;
+}
+
+html[data-text-scale="large"] {
+  font-size: 17px;
+}
+
+html[data-density="compact"] table td,
+html[data-density="compact"] table th {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}
+

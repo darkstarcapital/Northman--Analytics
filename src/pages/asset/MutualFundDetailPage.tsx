@@ -171,13 +171,13 @@ export function MutualFundDetailPage() {
         <ProvenanceStrip provenance={scheme.navProvenance} />
 
         {/* Sub-navigation Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 pb-0.5">
           {(
             [
               ['overview', 'Performance & NAV'],
-              ['risk', 'Risk Analytics & RiskRay'],
-              ['portfolio', 'Portfolio Disclosures & Shark Lens'],
-              ['compare', 'Scheme Comparator (Up to 5)'],
+              ['risk', 'Risk & RiskRay'],
+              ['portfolio', 'Disclosures & Shark Lens'],
+              ['compare', 'Comparator (5)'],
             ] as const
           ).map(([id, label]) => (
             <button

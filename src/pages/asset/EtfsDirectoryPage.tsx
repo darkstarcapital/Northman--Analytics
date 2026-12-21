@@ -1,6 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckSquare, GitCompare, Search, Square } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckSquare,
+  GitCompare,
+  RotateCcw,
+  Search,
+  Square,
+  X,
+} from 'lucide-react';
 import type { EtfSummary } from '../../types/multiAsset';
 import { ProvenanceTag } from '../../components/multiasset/ProvenanceBadge';
 import { cn } from '../../utils/cn';
@@ -15,13 +23,17 @@ interface EtfDirectoryResponse {
   facets: { categories: string[] };
 }
 
+type EtfSortKey = 'default' | 'volume_desc' | 'change_desc' | 'price_desc' | 'pd_tight';
+
 export function EtfsDirectoryPage() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All');
+  const [sortBy, setSortBy] = useState<EtfSortKey>('default');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<EtfDirectoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [compareMode, setCompareMode] = useState(false);
   const [compareSymbols, setCompareSymbols] = useState<string[]>([]);
 
   useEffect(() => {
@@ -53,6 +65,24 @@ export function EtfsDirectoryPage() {
     };
   }, [query, category, page]);
 
+  const sortedItems = useMemo(() => {
+    const base = [...(data?.items ?? [])];
+    if (sortBy === 'volume_desc') {
+      base.sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1));
+    } else if (sortBy === 'change_desc') {
+      base.sort((a, b) => (b.changePercent ?? -999) - (a.changePercent ?? -999));
+    } else if (sortBy === 'price_desc') {
+      base.sort((a, b) => (b.marketPrice ?? -1) - (a.marketPrice ?? -1));
+    } else if (sortBy === 'pd_tight') {
+      base.sort(
+        (a, b) =>
+          (a.premiumDiscountPct === null ? 999 : Math.abs(a.premiumDiscountPct)) -
+          (b.premiumDiscountPct === null ? 999 : Math.abs(b.premiumDiscountPct))
+      );
+    }
+    return base;
+  }, [data?.items, sortBy]);
+
   const toggleCompare = (sym: string) => {
     setCompareSymbols((prev) => {
       if (prev.includes(sym)) return prev.filter((s) => s !== sym);
@@ -61,35 +91,111 @@ export function EtfsDirectoryPage() {
     });
   };
 
+  const exitCompareMode = () => {
+    setCompareMode(false);
+    setCompareSymbols([]);
+  };
+
+  const hasActiveFilters = query.trim().length > 0 || category !== 'All' || sortBy !== 'default';
+
+  const resetFilters = () => {
+    setQuery('');
+    setCategory('All');
+    setSortBy('default');
+    setPage(1);
+  };
+
   return (
-    <div className="space-y-4 md:space-y-6">
-      <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-4 md:pb-5 lg:flex-row lg:items-end lg:justify-between">
+    <div className="space-y-4 md:space-y-5">
+      {/* Compact Institutional Header */}
+      <section className="flex flex-col gap-2.5 border-b border-nm-border-subtle pb-3.5 md:flex-row md:items-end md:justify-between">
         <div>
           <Link
             to="/asset-intelligence"
-            className="inline-flex items-center gap-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary mb-2"
+            className="inline-flex items-center gap-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary mb-1.5"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Asset Intelligence Overview</span>
+            <span>Asset Intelligence</span>
           </Link>
-          <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
-            ETF Research &amp; Liquidity Screener
-          </h1>
-          <p className="mt-1 max-w-3xl text-xs md:text-sm text-nm-text-secondary">
-            Exchange-traded funds across equity, sectoral, debt/gilt, gold/silver, and international indices — comparing live/delayed Market Price strictly against Official AMFI NAV.
-          </p>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+              ETF Research
+            </h1>
+            <span className="font-mono text-xs text-nm-text-muted tabular-nums">
+              {data ? `${data.totalEtfs} NSE listed ETFs` : 'Loading catalog...'}
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <ProvenanceTag status="DELAYED" />
-          <span className="text-xs font-mono text-nm-text-muted">
-            {data ? `${data.totalEtfs} NSE Listed ETFs` : 'Loading catalog...'}
-          </span>
+          <span className="text-[11px] text-nm-text-muted">Market Price vs AMFI NAV</span>
+          <button
+            type="button"
+            onClick={() => (compareMode ? exitCompareMode() : setCompareMode(true))}
+            aria-pressed={compareMode}
+            data-testid="etf-compare-toggle"
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors',
+              compareMode
+                ? 'border-nm-green bg-nm-green/10 text-nm-green'
+                : 'border-nm-border bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-blue'
+            )}
+          >
+            <GitCompare className="h-3.5 w-3.5" />
+            <span>{compareMode ? 'Done' : 'Compare'}</span>
+          </button>
         </div>
       </section>
 
-      <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      {/* Active Compare Mode Bar */}
+      {compareMode && (
+        <section className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-nm-green/40 bg-nm-green/5 px-3.5 py-2.5 text-xs">
+          <div className="text-nm-text-primary">
+            Select up to <span className="font-mono font-semibold">5</span> ETFs to compare tracking &amp; liquidity.{' '}
+            <span className="font-mono text-nm-green tabular-nums">{compareSymbols.length}/5 selected</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {compareSymbols.length >= 2 && (
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(
+                    `/asset-intelligence/etfs/${encodeURIComponent(compareSymbols[0])}?compare=${encodeURIComponent(
+                      compareSymbols.join(',')
+                    )}`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-md bg-nm-green px-3 py-1.5 text-xs font-semibold text-white dark:text-nm-bg-primary cursor-pointer whitespace-nowrap"
+              >
+                <GitCompare className="h-3.5 w-3.5" />
+                <span>Open Comparator</span>
+              </button>
+            )}
+            {compareSymbols.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCompareSymbols([])}
+                className="rounded-md border border-nm-border bg-nm-bg-card px-2.5 py-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={exitCompareMode}
+              aria-label="Exit compare mode"
+              className="inline-flex items-center justify-center rounded-md border border-nm-border bg-nm-bg-card p-1.5 text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Search, Category Strip & Sort */}
+      <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-3">
+        <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
           <div className="relative flex-1 max-w-md">
             <Search className="h-4 w-4 text-nm-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -99,58 +205,69 @@ export function EtfsDirectoryPage() {
                 setQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search ETF symbol (NIFTYBEES), ISIN (INF...), or AMC..."
-              className="h-10 md:h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-9 pr-3 text-sm md:text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+              placeholder="Search ETF symbol, ISIN, or AMC..."
+              className="h-10 md:h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-9 pr-3 text-base md:text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {['All', ...(data?.facets.categories ?? ['Broad Equity', 'Sectoral / Thematic', 'Debt / Liquid / Gilt', 'Commodity (Gold / Silver)', 'International'])].map(
-              (cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => {
-                    setCategory(cat);
-                    setPage(1);
-                  }}
-                  className={cn(
-                    'rounded border px-2.5 py-1 text-xs font-medium cursor-pointer whitespace-nowrap',
-                    category === cat
-                      ? 'border-nm-blue/40 bg-nm-blue/10 text-nm-blue'
-                      : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary'
-                  )}
-                >
-                  {cat}
-                </button>
-              )
+          <div className="flex items-center gap-2">
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as EtfSortKey)}
+              aria-label="Sort ETFs"
+              className="h-10 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+            >
+              <option value="default">Sort: Default</option>
+              <option value="volume_desc">Volume: High → Low</option>
+              <option value="change_desc">Day Change: High → Low</option>
+              <option value="price_desc">Price: High → Low</option>
+              <option value="pd_tight">Tightest Prem/Disc</option>
+            </select>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex h-10 md:h-9 items-center gap-1 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span className="hidden sm:inline">Reset</span>
+              </button>
             )}
           </div>
         </div>
 
-        {compareSymbols.length > 0 && (
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() =>
-                navigate(
-                  `/asset-intelligence/etfs/${encodeURIComponent(compareSymbols[0])}?compare=${encodeURIComponent(
-                    compareSymbols.join(',')
-                  )}`
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-md bg-nm-green px-3 py-1.5 text-xs font-semibold text-white dark:text-nm-bg-primary cursor-pointer whitespace-nowrap"
-            >
-              <GitCompare className="h-3.5 w-3.5" />
-              <span>Compare ETFs ({compareSymbols.length}/5)</span>
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 md:flex-wrap">
+          {['All', ...(data?.facets.categories ?? ['Broad Equity', 'Sectoral / Thematic', 'Debt / Liquid / Gilt', 'Commodity (Gold / Silver)', 'International'])].map(
+            (cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => {
+                  setCategory(cat);
+                  setPage(1);
+                }}
+                className={cn(
+                  'shrink-0 rounded border px-2.5 py-1 text-xs font-medium cursor-pointer whitespace-nowrap',
+                  category === cat
+                    ? 'border-nm-blue/40 bg-nm-blue/10 text-nm-blue'
+                    : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
+                )}
+              >
+                {cat}
+              </button>
+            )
+          )}
+        </div>
       </section>
 
       <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card overflow-hidden">
-        <div className="flex items-center justify-between border-b border-nm-border-subtle bg-nm-bg-secondary px-4 py-2.5 text-xs text-nm-text-secondary">
-          <span>{loading ? 'Loading ETFs...' : `${data?.totalMatching ?? 0} matching ETFs`}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-secondary px-4 py-2.5 text-xs text-nm-text-secondary">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="tabular-nums">{loading ? 'Loading ETFs...' : `${data?.totalMatching ?? 0} matching ETFs`}</span>
+            {sortBy !== 'default' && data && data.totalPages > 1 && (
+              <span className="text-[11px] text-nm-text-muted">(sorted within current page)</span>
+            )}
+          </div>
           {data && data.totalPages > 1 && (
             <div className="flex items-center gap-2 font-mono text-[11px]">
               <button
@@ -161,7 +278,7 @@ export function EtfsDirectoryPage() {
               >
                 Prev
               </button>
-              <span>
+              <span className="tabular-nums">
                 Page {page} / {data.totalPages}
               </span>
               <button
@@ -178,22 +295,15 @@ export function EtfsDirectoryPage() {
 
         {/* Mobile ETF Rows (< md) */}
         <div className="md:hidden divide-y divide-nm-border-subtle">
-          {(data?.items ?? []).map((item) => {
-            const checked = compareSymbols.includes(item.symbol);
-            return (
-              <div key={`mob-${item.isin}`} className="flex items-start gap-2.5 p-3.5">
-                <button
-                  type="button"
-                  onClick={() => toggleCompare(item.symbol)}
-                  aria-label={`Select ${item.symbol}`}
-                  className="inline-flex min-h-[40px] min-w-[36px] items-center justify-center text-nm-text-secondary hover:text-nm-green shrink-0 cursor-pointer"
-                >
-                  {checked ? <CheckSquare className="h-4 w-4 text-nm-green" /> : <Square className="h-4 w-4" />}
-                </button>
-                <Link
-                  to={`/asset-intelligence/etfs/${encodeURIComponent(item.symbol)}`}
-                  className="min-w-0 flex-1 space-y-1.5"
-                >
+          {loading && !data ? (
+            <div className="py-8 px-4 text-center text-xs text-nm-text-muted">Loading ETF catalog...</div>
+          ) : sortedItems.length === 0 ? (
+            <div className="py-8 px-4 text-center text-xs text-nm-text-muted">No ETFs match these filters.</div>
+          ) : (
+            sortedItems.map((item) => {
+              const checked = compareSymbols.includes(item.symbol);
+              const content = (
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 font-mono">
@@ -236,18 +346,47 @@ export function EtfsDirectoryPage() {
                     </span>
                     <span>Vol {item.volume !== null ? item.volume.toLocaleString('en-IN') : '—'}</span>
                   </div>
+                </div>
+              );
+
+              if (compareMode) {
+                return (
+                  <button
+                    key={`mob-${item.isin}`}
+                    type="button"
+                    onClick={() => toggleCompare(item.symbol)}
+                    className={cn(
+                      'w-full flex items-start gap-2.5 p-3.5 text-left cursor-pointer transition-colors',
+                      checked && 'bg-nm-green/5'
+                    )}
+                  >
+                    <span className="inline-flex min-h-[24px] min-w-[20px] items-center justify-center text-nm-text-secondary shrink-0 mt-0.5">
+                      {checked ? <CheckSquare className="h-4 w-4 text-nm-green" /> : <Square className="h-4 w-4" />}
+                    </span>
+                    {content}
+                  </button>
+                );
+              }
+
+              return (
+                <Link
+                  key={`mob-${item.isin}`}
+                  to={`/asset-intelligence/etfs/${encodeURIComponent(item.symbol)}`}
+                  className="flex items-start gap-2.5 p-3.5 hover:bg-nm-bg-hover/60 transition-colors"
+                >
+                  {content}
                 </Link>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
 
-        {/* Desktop Table (>= md, preserved) */}
+        {/* Desktop Table (>= md) */}
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-nm-border-subtle bg-nm-bg-secondary text-[11px] uppercase tracking-[0.05em] text-nm-text-muted">
-                <th className="py-2.5 px-3 w-10">Cmp</th>
+                {compareMode && <th className="py-2.5 px-3 w-10">Pick</th>}
                 <th className="py-2.5 px-3">Symbol / ISIN</th>
                 <th className="py-2.5 px-3">ETF Name &amp; Benchmark</th>
                 <th className="py-2.5 px-3">Category</th>
@@ -258,76 +397,99 @@ export function EtfsDirectoryPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-nm-border-subtle">
-              {(data?.items ?? []).map((item) => {
-                const checked = compareSymbols.includes(item.symbol);
-                return (
-                  <tr key={item.isin} className="hover:bg-nm-bg-hover/70">
-                    <td className="py-2.5 px-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleCompare(item.symbol)}
-                        aria-label={`Select ${item.symbol}`}
-                        className="text-nm-text-secondary hover:text-nm-green cursor-pointer"
-                      >
-                        {checked ? <CheckSquare className="h-4 w-4 text-nm-green" /> : <Square className="h-4 w-4" />}
-                      </button>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono">
-                      <Link
-                        to={`/asset-intelligence/etfs/${encodeURIComponent(item.symbol)}`}
-                        className="font-semibold text-nm-blue hover:underline"
-                      >
-                        {item.symbol}
-                      </Link>
-                      <div className="text-[10px] text-nm-text-muted">{item.isin}</div>
-                    </td>
-                    <td className="py-2.5 px-3 max-w-[300px]">
-                      <Link
-                        to={`/asset-intelligence/etfs/${encodeURIComponent(item.symbol)}`}
-                        className="font-medium text-nm-text-primary hover:text-nm-green block truncate"
-                      >
-                        {item.name}
-                      </Link>
-                      <div className="text-[11px] text-nm-text-muted truncate">
-                        Index: {item.underlyingBenchmark}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 text-nm-text-secondary whitespace-nowrap">{item.category}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      <div className="font-semibold text-nm-text-primary">
-                        {item.marketPrice !== null ? `₹${item.marketPrice.toFixed(2)}` : '—'}
-                      </div>
-                      {item.changePercent !== null && (
-                        <div className={item.changePercent >= 0 ? 'text-[10px] text-nm-green' : 'text-[10px] text-nm-red'}>
-                          {item.changePercent > 0 ? '+' : ''}
-                          {item.changePercent.toFixed(2)}%
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-nm-text-secondary">
-                      {item.officialNav !== null ? `₹${item.officialNav.toFixed(2)}` : '—'}
-                      <div className="text-[10px] text-nm-text-muted">{item.officialNavDate ?? ''}</div>
-                    </td>
-                    <td
+              {loading && !data ? (
+                <tr>
+                  <td colSpan={compareMode ? 8 : 7} className="py-6 px-4 text-center text-nm-text-muted">
+                    Loading ETF catalog...
+                  </td>
+                </tr>
+              ) : sortedItems.length === 0 ? (
+                <tr>
+                  <td colSpan={compareMode ? 8 : 7} className="py-8 text-center text-nm-text-muted">
+                    No ETFs match these filters.
+                  </td>
+                </tr>
+              ) : (
+                sortedItems.map((item) => {
+                  const checked = compareSymbols.includes(item.symbol);
+                  return (
+                    <tr
+                      key={item.isin}
+                      onClick={() => {
+                        if (compareMode) {
+                          toggleCompare(item.symbol);
+                        } else {
+                          navigate(`/asset-intelligence/etfs/${encodeURIComponent(item.symbol)}`);
+                        }
+                      }}
                       className={cn(
-                        'py-2.5 px-3 text-right font-mono tabular-nums',
-                        item.premiumDiscountPct === null
-                          ? 'text-nm-text-muted'
-                          : Math.abs(item.premiumDiscountPct) <= 0.35
-                            ? 'text-nm-green'
-                            : 'text-nm-amber'
+                        'cursor-pointer transition-colors',
+                        checked ? 'bg-nm-green/5 hover:bg-nm-green/10' : 'hover:bg-nm-bg-hover/70'
                       )}
                     >
-                      {item.premiumDiscountPct !== null
-                        ? `${item.premiumDiscountPct > 0 ? '+' : ''}${item.premiumDiscountPct.toFixed(2)}%`
-                        : '—'}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-nm-text-secondary">
-                      {item.volume !== null ? item.volume.toLocaleString('en-IN') : '—'}
-                    </td>
-                  </tr>
-                );
-              })}
+                      {compareMode && (
+                        <td className="py-2.5 px-3">
+                          <span className="inline-flex items-center text-nm-text-secondary">
+                            {checked ? <CheckSquare className="h-4 w-4 text-nm-green" /> : <Square className="h-4 w-4" />}
+                          </span>
+                        </td>
+                      )}
+                      <td className="py-2.5 px-3 font-mono">
+                        <Link
+                          to={`/asset-intelligence/etfs/${encodeURIComponent(item.symbol)}`}
+                          onClick={(e) => {
+                            if (compareMode) e.preventDefault();
+                            else e.stopPropagation();
+                          }}
+                          className="font-semibold text-nm-blue hover:underline"
+                        >
+                          {item.symbol}
+                        </Link>
+                        <div className="text-[10px] text-nm-text-muted">{item.isin}</div>
+                      </td>
+                      <td className="py-2.5 px-3 max-w-[300px]">
+                        <div className="font-medium text-nm-text-primary truncate">{item.name}</div>
+                        <div className="text-[11px] text-nm-text-muted truncate">
+                          Index: {item.underlyingBenchmark}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-nm-text-secondary whitespace-nowrap">{item.category}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        <div className="font-semibold text-nm-text-primary">
+                          {item.marketPrice !== null ? `₹${item.marketPrice.toFixed(2)}` : '—'}
+                        </div>
+                        {item.changePercent !== null && (
+                          <div className={item.changePercent >= 0 ? 'text-[10px] text-nm-green' : 'text-[10px] text-nm-red'}>
+                            {item.changePercent > 0 ? '+' : ''}
+                            {item.changePercent.toFixed(2)}%
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-nm-text-secondary">
+                        {item.officialNav !== null ? `₹${item.officialNav.toFixed(2)}` : '—'}
+                        <div className="text-[10px] text-nm-text-muted">{item.officialNavDate ?? ''}</div>
+                      </td>
+                      <td
+                        className={cn(
+                          'py-2.5 px-3 text-right font-mono tabular-nums',
+                          item.premiumDiscountPct === null
+                            ? 'text-nm-text-muted'
+                            : Math.abs(item.premiumDiscountPct) <= 0.35
+                              ? 'text-nm-green'
+                              : 'text-nm-amber'
+                        )}
+                      >
+                        {item.premiumDiscountPct !== null
+                          ? `${item.premiumDiscountPct > 0 ? '+' : ''}${item.premiumDiscountPct.toFixed(2)}%`
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-nm-text-secondary">
+                        {item.volume !== null ? item.volume.toLocaleString('en-IN') : '—'}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

@@ -223,6 +223,9 @@ export function IndexDetailPage({ forcedIndexId }: { forcedIndexId?: IndexId }) 
             {indexData.name}
           </h1>
           <p className="text-xs leading-relaxed text-nm-text-secondary">{indexData.description}</p>
+          <div className="rounded-md border border-nm-amber/30 bg-nm-amber/[0.06] px-2.5 py-1.5 text-[11px] text-nm-text-secondary">
+            Reference snapshot awaiting approved constituent &amp; divisor workbook validation.
+          </div>
 
           <div className="flex items-center gap-2 pt-1">
             <button
@@ -697,6 +700,9 @@ export function IndexDetailPage({ forcedIndexId }: { forcedIndexId?: IndexId }) 
               {indexData.name}
             </h1>
             <p className="mt-1 text-sm text-nm-text-secondary">{indexData.description}</p>
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded border border-nm-amber/35 bg-nm-amber/10 px-2.5 py-1 text-[11px] text-nm-amber">
+              Reference snapshot awaiting approved constituent &amp; divisor workbook validation.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
