@@ -52,18 +52,18 @@ export function parseProviderOrder(raw: string | undefined): Array<'gemini' | 'g
 }
 
 export function getAiLimitsConfig(): AiLimitsConfig {
-  const dailyLimit = parsePositiveInt(process.env.NORTHMAN_AI_DAILY_LIMIT, 10, 1, 500);
-  const minuteLimit = parsePositiveInt(process.env.NORTHMAN_AI_MINUTE_LIMIT, 2, 1, 60);
+  const dailyLimit = parsePositiveInt(process.env.NORTHMAN_AI_DAILY_LIMIT, 25, 1, 500);
+  const minuteLimit = parsePositiveInt(process.env.NORTHMAN_AI_MINUTE_LIMIT, 6, 1, 60);
   // Higher shared-network IP thresholds so schools, offices, or carrier NAT networks aren't blocked by one visitor
   const ipDailyLimit = parsePositiveInt(
     process.env.NORTHMAN_AI_IP_DAILY_LIMIT,
-    Math.max(60, dailyLimit * 6),
+    Math.max(150, dailyLimit * 6),
     dailyLimit,
     2000
   );
   const ipMinuteLimit = parsePositiveInt(
     process.env.NORTHMAN_AI_IP_MINUTE_LIMIT,
-    Math.max(12, minuteLimit * 6),
+    Math.max(36, minuteLimit * 6),
     minuteLimit,
     300
   );
@@ -73,7 +73,7 @@ export function getAiLimitsConfig(): AiLimitsConfig {
     ipDailyLimit,
     ipMinuteLimit,
     maxPromptChars: parsePositiveInt(process.env.NORTHMAN_AI_MAX_PROMPT_CHARS, 4000, 200, 12000),
-    maxOutputTokens: parsePositiveInt(process.env.NORTHMAN_AI_MAX_OUTPUT_TOKENS, 800, 128, 4096),
+    maxOutputTokens: parsePositiveInt(process.env.NORTHMAN_AI_MAX_OUTPUT_TOKENS, 1500, 256, 4096),
     timeoutMs: parsePositiveInt(process.env.NORTHMAN_AI_TIMEOUT_MS, 20_000, 1_500, 45_000),
     conceptualCacheTtlMs: parsePositiveInt(process.env.NORTHMAN_AI_CONCEPT_CACHE_TTL_MS, 24 * 60 * 60 * 1000, 10_000, 7 * 24 * 60 * 60 * 1000),
     marketCacheTtlMs: parsePositiveInt(process.env.NORTHMAN_AI_MARKET_CACHE_TTL_MS, 90 * 1000, 10_000, 15 * 60 * 1000),
@@ -128,11 +128,40 @@ export interface HealthEntry {
   lastCategory?: AiFailureCategory;
 }
 
+export interface ProviderMetricEntry {
+  requests: number;
+  successes: number;
+  failures: number;
+  rateLimits: number;
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  lastErrorCategory: AiFailureCategory | null;
+}
+
 export class ProviderHealthTracker {
   private entries = new Map<string, HealthEntry>();
+  private metrics = new Map<string, ProviderMetricEntry>();
 
   reset(): void {
     this.entries.clear();
+    this.metrics.clear();
+  }
+
+  private getOrCreateMetric(key: string): ProviderMetricEntry {
+    let m = this.metrics.get(key);
+    if (!m) {
+      m = {
+        requests: 0,
+        successes: 0,
+        failures: 0,
+        rateLimits: 0,
+        lastSuccessAt: null,
+        lastFailureAt: null,
+        lastErrorCategory: null,
+      };
+      this.metrics.set(key, m);
+    }
+    return m;
   }
 
   getCooldownMs(key: string, nowMs = Date.now()): number {
@@ -141,8 +170,12 @@ export class ProviderHealthTracker {
     return Math.max(0, entry.cooldownUntilMs - nowMs);
   }
 
-  recordSuccess(key: string): void {
+  recordSuccess(key: string, nowMs = Date.now()): void {
     this.entries.delete(key);
+    const m = this.getOrCreateMetric(key);
+    m.requests += 1;
+    m.successes += 1;
+    m.lastSuccessAt = new Date(nowMs).toISOString();
   }
 
   recordFailure(
@@ -151,23 +184,43 @@ export class ProviderHealthTracker {
     nowMs = Date.now(),
     retryAfterMs?: number
   ): number {
+    const m = this.getOrCreateMetric(key);
+    m.requests += 1;
+    m.failures += 1;
+    if (category === 'rate_limit' || category === 'quota_exhausted') {
+      m.rateLimits += 1;
+    }
+    m.lastFailureAt = new Date(nowMs).toISOString();
+    m.lastErrorCategory = category;
+
     const prev = this.entries.get(key);
     const consecutiveFailures = (prev?.consecutiveFailures ?? 0) + 1;
-    let durationMs: number;
+    let durationMs = 0;
+
     if (category === 'fatal_auth') {
-      // Avoid hammering an invalid key repeatedly; short enough to recover after env fix/restart
+      // Immediately trip circuit on invalid/rejected credentials
       durationMs = 5 * 60 * 1000;
     } else if (category === 'quota_exhausted') {
-      durationMs = Math.min(10 * 60 * 1000, 30_000 * Math.pow(2, Math.min(3, consecutiveFailures - 1)));
-    } else {
-      const baseMs = Math.min(45_000, 8_000 * Math.pow(2, Math.min(3, consecutiveFailures - 1)));
+      durationMs = Math.min(
+        3 * 60 * 1000,
+        Math.max(retryAfterMs ?? 0, 30_000 * Math.pow(2, Math.min(2, consecutiveFailures - 1)))
+      );
+    } else if (category === 'rate_limit') {
       durationMs =
         retryAfterMs && retryAfterMs > 0
-          ? Math.max(retryAfterMs, Math.min(30_000, baseMs))
+          ? Math.min(60_000, Math.max(2_000, retryAfterMs))
+          : Math.min(60_000, 10_000 * Math.pow(2, Math.min(2, consecutiveFailures - 1)));
+    } else if (consecutiveFailures >= 2) {
+      // Require 2 consecutive transient glitches before cooling down so a single blip doesn't lock out a healthy provider
+      const baseMs = Math.min(30_000, 10_000 * Math.pow(2, Math.min(2, consecutiveFailures - 2)));
+      durationMs =
+        retryAfterMs && retryAfterMs > 0
+          ? Math.min(30_000, Math.max(retryAfterMs, baseMs))
           : baseMs;
     }
+
     this.entries.set(key, {
-      cooldownUntilMs: nowMs + durationMs,
+      cooldownUntilMs: durationMs > 0 ? nowMs + durationMs : 0,
       consecutiveFailures,
       lastCategory: category,
     });
@@ -176,6 +229,24 @@ export class ProviderHealthTracker {
 
   getLastCategory(key: string): AiFailureCategory | undefined {
     return this.entries.get(key)?.lastCategory;
+  }
+
+  getDiagnostics(key: string, nowMs = Date.now()) {
+    const entry = this.entries.get(key);
+    const m = this.getOrCreateMetric(key);
+    const cooldownMs = this.getCooldownMs(key, nowMs);
+    return {
+      circuitOpen: cooldownMs > 0,
+      cooldownRemainingSec: Math.ceil(cooldownMs / 1000),
+      consecutiveFailures: entry?.consecutiveFailures ?? 0,
+      lastCategory: entry?.lastCategory ?? null,
+      requests: m.requests,
+      successes: m.successes,
+      failures: m.failures,
+      rateLimits: m.rateLimits,
+      lastSuccessAt: m.lastSuccessAt,
+      lastFailureAt: m.lastFailureAt,
+    };
   }
 }
 

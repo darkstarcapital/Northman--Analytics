@@ -5,7 +5,15 @@ export interface UdyamNicCode {
 
 export const NORTHMAN_ORGANIZATION_FACTS = {
   enterpriseName: 'NorthMan Analytics',
+  websiteUrl: 'https://northmananalytics.in',
   tagline: 'Clarity. Intelligence. Execution.',
+  founder: {
+    name: 'Manas Shukla',
+    role: 'Founder & Developer',
+    entityFragment: '/about#manas-shukla',
+    summary:
+      'Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market research, multi-asset intelligence, and clear financial education into a unified web terminal.',
+  },
   udyamRegistrationNumber: 'UDYAM-MH-17-0267029',
   enterpriseType: 'Micro Enterprise (MSME)',
   classificationYear: '2026–27',

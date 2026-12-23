@@ -35,6 +35,7 @@ import { etfResearchService } from './etfResearchService.ts';
 import { fixedIncomeService } from './fixedIncomeService.ts';
 import { globalEquityService } from './globalEquityService.ts';
 import { getIndianIndexDetail, getIndianIndexDirectory } from './indianIndexService.ts';
+import { getIpoDetailBySlug } from './ipoService.ts';
 import { mutualFundService } from './mutualFundService.ts';
 import { fetchLiveRssNews } from './newsService.ts';
 import { securityMaster } from './securityMaster.ts';
@@ -154,7 +155,7 @@ export function resolvePublicOriginForServer(req?: Request): string {
   return getCanonicalSiteOrigin(undefined);
 }
 
-// STEP 2A: Updated robots.txt with explicit AI crawler allowances
+// Separate search/retrieval crawlers (allowed) from bulk model-training crawlers (disallowed)
 export function buildRobotsTxt(origin: string): string {
   const privateDisallows = [
     'Disallow: /api/',
@@ -169,15 +170,16 @@ export function buildRobotsTxt(origin: string): string {
     ['User-agent: Googlebot', 'Allow: /', ...privateDisallows],
     ['User-agent: Googlebot-Image', 'Allow: /', 'Disallow: /api/', 'Disallow: /paper/', 'Disallow: /settings'],
     ['User-agent: Bingbot', 'Allow: /', ...privateDisallows],
+    ['User-agent: Applebot', 'Allow: /', ...privateDisallows],
     ['User-agent: OAI-SearchBot', 'Allow: /', ...privateDisallows],
     ['User-agent: ChatGPT-User', 'Allow: /', ...privateDisallows],
-    ['User-agent: GPTBot', 'Allow: /', ...privateDisallows],
-    ['User-agent: ClaudeBot', 'Allow: /', ...privateDisallows],
-    ['User-agent: anthropic-ai', 'Allow: /', ...privateDisallows],
     ['User-agent: PerplexityBot', 'Allow: /', ...privateDisallows],
-    ['User-agent: CCBot', 'Allow: /', ...privateDisallows],
-    ['User-agent: Applebot', 'Allow: /', ...privateDisallows],
-    ['User-agent: *', 'Allow: /', 'Allow: /assets/', 'Allow: /src/assets/', ...privateDisallows],
+    ['User-agent: ClaudeBot', 'Allow: /', ...privateDisallows],
+    ['User-agent: GPTBot', 'Disallow: /'],
+    ['User-agent: CCBot', 'Disallow: /'],
+    ['User-agent: Google-Extended', 'Disallow: /'],
+    ['User-agent: anthropic-ai', 'Disallow: /'],
+    ['User-agent: *', 'Allow: /', 'Allow: /assets/', 'Allow: /llms.txt', 'Allow: /llms-full.txt', ...privateDisallows],
   ];
 
   return [
@@ -205,6 +207,13 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
   add('/about', 'monthly', '0.9');
   add('/markets', 'hourly', '0.9');
   add('/news', 'hourly', '0.8');
+  add('/ipo', 'daily', '0.85');
+  add('/ipo/upcoming', 'daily', '0.82');
+  add('/ipo/calendar', 'daily', '0.8');
+  add('/ipo/library', 'weekly', '0.8');
+  add('/ipo/subscription', 'daily', '0.75');
+  add('/ipo/performance', 'weekly', '0.75');
+  add('/ipo/learning', 'monthly', '0.75');
   add('/indices', 'daily', '0.8');
   add('/index/defense', 'daily', '0.8');
   add('/index/bank', 'daily', '0.8');
@@ -391,10 +400,18 @@ function renderAboutHtml(): string {
   return wrapSsrMain(`
     <h1>About ${escapeHtml(facts.enterpriseName)}</h1>
     <p><strong>${escapeHtml(facts.tagline)}</strong> Multi-asset financial research, proprietary sector indices, institutional disclosure verification, RiskRay diagnostics, and video-first financial literacy.</p>
+    <section id="manas-shukla" style="margin:20px 0">
+      <h2>Founder &amp; Developer</h2>
+      <p><strong>${escapeHtml(facts.founder.name)}</strong> — ${escapeHtml(facts.founder.role)}, ${escapeHtml(facts.enterpriseName)}.</p>
+      <p>${escapeHtml(facts.founder.summary)}</p>
+      <p>Official website: <a href="${escapeHtml(facts.websiteUrl)}" style="color:#00d084">${escapeHtml(facts.websiteUrl)}</a></p>
+    </section>
     <section style="margin:20px 0">
       <h2>Verified MSME Udyam Registration</h2>
       <ul>
         <li><strong>Enterprise Name:</strong> ${escapeHtml(facts.enterpriseName)}</li>
+        <li><strong>Founder:</strong> ${escapeHtml(facts.founder.name)} (${escapeHtml(facts.founder.role)})</li>
+        <li><strong>Website:</strong> <a href="${escapeHtml(facts.websiteUrl)}" style="color:#00d084">${escapeHtml(facts.websiteUrl)}</a></li>
         <li><strong>Udyam Registration Number:</strong> ${escapeHtml(facts.udyamRegistrationNumber)}</li>
         <li><strong>Enterprise Type:</strong> ${escapeHtml(facts.enterpriseType)} (${escapeHtml(facts.classificationYear)})</li>
         <li><strong>Major Activity:</strong> ${escapeHtml(facts.majorActivity)}</li>
@@ -1264,6 +1281,45 @@ async function resolveDynamicSsrPayload(
     };
   }
 
+  // /ipo/:slug (non-static detail routes)
+  const STATIC_IPO_SUBPATHS = new Set([
+    '/ipo/upcoming',
+    '/ipo/calendar',
+    '/ipo/library',
+    '/ipo/subscription',
+    '/ipo/performance',
+    '/ipo/learning',
+  ]);
+  if (cleanPath.startsWith('/ipo/') && !STATIC_IPO_SUBPATHS.has(cleanPath)) {
+    const rawSlug = decodeURIComponent(cleanPath.slice('/ipo/'.length)).trim();
+    const detail = getIpoDetailBySlug(rawSlug);
+    if (!detail) {
+      return {
+        httpStatus: 404,
+        meta: buildNotFoundSeoMetadata(origin),
+        bodyHtml: renderNotFoundSsrHtml(cleanPath),
+      };
+    }
+    const meta = buildRouteSeoMetadata(cleanPath, origin, {
+      title: `${detail.issue.displayName} IPO Research Dossier | NorthMan Analytics`,
+      description: detail.issuer.shortSummary,
+    });
+    return {
+      httpStatus: 200,
+      meta,
+      bodyHtml: wrapSsrMain(`
+        <nav aria-label="Breadcrumb"><a href="/ipo" style="color:#00d084">IPO Centre</a> &rsaquo; ${escapeHtml(detail.issue.displayName)}</nav>
+        <h1>${escapeHtml(detail.issue.displayName)} — IPO Research Dossier</h1>
+        <p>${escapeHtml(detail.issuer.shortSummary)}</p>
+        <ul>
+          <li><strong>Market Segment:</strong> ${escapeHtml(detail.issue.marketSegment.toUpperCase())}</li>
+          <li><strong>Status:</strong> ${escapeHtml(detail.issue.status)}</li>
+          <li><strong>Fresh vs OFS:</strong> ${escapeHtml(detail.computed.freshVsOfs.note)}</li>
+        </ul>
+      `),
+    };
+  }
+
   // /stocks/:symbol
   if (cleanPath.startsWith('/stocks/')) {
     const sym = decodeURIComponent(cleanPath.slice('/stocks/'.length)).trim();
@@ -1720,6 +1776,23 @@ export async function buildSsrPagePayload(
       return { httpStatus: 200, meta, bodyHtml: await renderDirectoryListHtml('debt') };
     case '/asset-intelligence/fixed-income':
       return { httpStatus: 200, meta, bodyHtml: await renderFixedIncomeHtml() };
+    case '/ipo':
+    case '/ipo/upcoming':
+    case '/ipo/calendar':
+    case '/ipo/library':
+    case '/ipo/subscription':
+    case '/ipo/performance':
+    case '/ipo/learning':
+      return {
+        httpStatus: 200,
+        meta,
+        bodyHtml: wrapSsrMain(`
+          <nav aria-label="Breadcrumb"><a href="/" style="color:#00d084">Home</a> &rsaquo; IPO Intelligence Centre</nav>
+          <h1>${escapeHtml(meta.title)}</h1>
+          <p>${escapeHtml(meta.description)}</p>
+          <p>Source-backed Indian Mainboard and SME IPO research with zero grey-market (GMP) data and official SEBI, NSE, BSE, and registrar verification links.</p>
+        `),
+      };
     default:
       return {
         httpStatus: 404,

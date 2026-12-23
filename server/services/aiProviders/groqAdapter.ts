@@ -46,6 +46,17 @@ export class GroqAdapter implements TextGenerationProviderAdapter {
   private readonly explicitApiKey?: string;
   private readonly explicitModel?: string;
   private readonly fetchImpl: typeof fetch;
+  private lastRateLimitHeaders: {
+    remainingRequests: string | null;
+    remainingTokens: string | null;
+    resetRequests: string | null;
+    observedAt: string | null;
+  } = {
+    remainingRequests: null,
+    remainingTokens: null,
+    resetRequests: null,
+    observedAt: null,
+  };
 
   constructor(opts: GroqAdapterOptions = {}) {
     this.explicitApiKey = opts.apiKey;
@@ -73,6 +84,10 @@ export class GroqAdapter implements TextGenerationProviderAdapter {
 
   getModelLabel(): string {
     return this.getModel();
+  }
+
+  getRateLimitHeaders() {
+    return { ...this.lastRateLimitHeaders };
   }
 
   async generateText(req: {
@@ -119,6 +134,17 @@ export class GroqAdapter implements TextGenerationProviderAdapter {
       });
 
       const retryAfterMs = parseRetryAfterHeader(response.headers.get('retry-after'));
+      const remReq = response.headers.get('x-ratelimit-remaining-requests');
+      const remTok = response.headers.get('x-ratelimit-remaining-tokens');
+      const resetReq = response.headers.get('x-ratelimit-reset-requests');
+      if (remReq !== null || remTok !== null || resetReq !== null) {
+        this.lastRateLimitHeaders = {
+          remainingRequests: remReq,
+          remainingTokens: remTok,
+          resetRequests: resetReq,
+          observedAt: new Date().toISOString(),
+        };
+      }
 
       if (!response.ok) {
         let errorSnippet = '';

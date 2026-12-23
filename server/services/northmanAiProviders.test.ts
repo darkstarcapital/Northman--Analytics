@@ -4,11 +4,15 @@ import type { AiChatMessage } from '../../src/types/northmanAi.ts';
 import { GroqAdapter } from './aiProviders/groqAdapter.ts';
 import {
   AiProviderError,
+  ProviderHealthTracker,
+  getAiLimitsConfig,
   type TextGenerationProviderAdapter,
 } from './aiProviders/types.ts';
 import { NorthManAiSqliteStore } from './northmanAiStore.ts';
 import {
   buildSafeCacheKey,
+  extractGeminiResponseText,
+  getNorthManAiDiagnostics,
   getNorthManAiPublicStatus,
   resetProviderHealthForTests,
   runNorthManAiTurn,
@@ -383,5 +387,149 @@ describe('NorthMan AI Zero-Budget Multi-Provider Reliability Suite', () => {
     });
     assert.equal(status.activeProvider, 'data_assist');
     assert.equal(status.dataAssistAvailable, true);
+  });
+
+  it('16. allows 6 requests per minute by default so rapid follow-ups are never blocked after 1-2 queries', () => {
+    const limits = getAiLimitsConfig();
+    assert.equal(limits.minuteLimit, 6);
+    assert.ok(limits.dailyLimit >= 25);
+
+    const store = new NorthManAiSqliteStore(':memory:');
+    const t0 = 1_760_000_000_000;
+    for (let i = 0; i < 6; i += 1) {
+      const r = store.checkAndConsumePersistentQuota({
+        callerKey: 'g:rapid_user',
+        ipAddress: '203.0.113.55',
+        dailyLimit: limits.dailyLimit,
+        minuteLimit: limits.minuteLimit,
+        ipDailyLimit: limits.ipDailyLimit,
+        ipMinuteLimit: limits.ipMinuteLimit,
+        nowMs: t0 + i * 3_000,
+      });
+      assert.equal(r.allowed, true);
+    }
+    const seventh = store.checkAndConsumePersistentQuota({
+      callerKey: 'g:rapid_user',
+      ipAddress: '203.0.113.55',
+      dailyLimit: limits.dailyLimit,
+      minuteLimit: limits.minuteLimit,
+      ipDailyLimit: limits.ipDailyLimit,
+      ipMinuteLimit: limits.ipMinuteLimit,
+      nowMs: t0 + 18_000,
+    });
+    assert.equal(seventh.allowed, false);
+    assert.equal(seventh.reason, 'minute_limit');
+  });
+
+  it('17. supports bidirectional Groq -> Gemini failover and reports liveProviderSucceeded cleanly', async () => {
+    const store = new NorthManAiSqliteStore(':memory:');
+    const groq = createMockGroq(async () => {
+      throw new AiProviderError('groq', 'rate_limit', 'Groq HTTP 429', { statusCode: 429 });
+    });
+    const gemini = createMockGemini(async () => ({
+      text: '> **Direct Answer:** Served by Gemini backup after Groq 429.',
+    }));
+
+    const events: AiStreamEvent[] = [];
+    const result = await runNorthManAiTurn({
+      caller: { ownerUid: null, guestSessionId: 'nm_guest_bidir' },
+      query: 'What is EBITDA?',
+      depthMode: 'quick',
+      onEvent: (ev) => events.push(ev),
+      overrides: {
+        store,
+        geminiClient: gemini,
+        groqAdapter: groq,
+        providerOrder: ['groq', 'gemini'],
+        skipCache: true,
+      },
+    });
+    const msgEv = events.find((e): e is Extract<AiStreamEvent, { type: 'message' }> => e.type === 'message');
+    assert.equal(result.liveProviderSucceeded, true);
+    assert.equal(result.providerId, 'gemini');
+    assert.equal(msgEv?.message.providerStatus, 'fallback_provider');
+  });
+
+  it('18. does not consume live-provider flag when Data Assist answers unconfigured requests', async () => {
+    const store = new NorthManAiSqliteStore(':memory:');
+    const result = await runNorthManAiTurn({
+      caller: { ownerUid: null, guestSessionId: 'nm_guest_noconsume' },
+      query: 'What is ROE?',
+      depthMode: 'quick',
+      onEvent: () => undefined,
+      overrides: {
+        store,
+        geminiClient: null,
+        groqAdapter: createMockGroq(async () => 'never', false),
+        skipCache: true,
+      },
+    });
+    assert.equal(result.liveProviderSucceeded, false);
+    assert.equal(result.usedDataAssist, true);
+  });
+
+  it('19. tolerates a single transient glitch without tripping circuit breaker, but trips on fatal_auth immediately', () => {
+    const tracker = new ProviderHealthTracker();
+    const now = 1_760_000_000_000;
+    const firstCooldown = tracker.recordFailure('gemini', 'transient_demand', now);
+    assert.equal(firstCooldown, 0);
+    assert.equal(tracker.getCooldownMs('gemini', now), 0);
+
+    const secondCooldown = tracker.recordFailure('gemini', 'transient_demand', now + 100);
+    assert.ok(secondCooldown >= 10_000);
+    assert.ok(tracker.getCooldownMs('gemini', now + 100) > 0);
+
+    const authCooldown = tracker.recordFailure('groq', 'fatal_auth', now);
+    assert.equal(authCooldown, 5 * 60 * 1000);
+  });
+
+  it('20. captures Groq rate-limit headers and exposes safe non-secret diagnostics', async () => {
+    const adapter = new GroqAdapter({
+      apiKey: 'secret-test-key-must-never-leak',
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'Groq OK' }, finish_reason: 'stop' }],
+          }),
+          {
+            status: 200,
+            headers: {
+              'content-type': 'application/json',
+              'x-ratelimit-remaining-requests': '29',
+              'x-ratelimit-remaining-tokens': '5800',
+              'x-ratelimit-reset-requests': '2s',
+            },
+          }
+        )) as typeof fetch,
+    });
+    await adapter.generateText({
+      systemInstruction: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxOutputTokens: 256,
+      timeoutMs: 2000,
+    });
+
+    const diag = getNorthManAiDiagnostics({ geminiConfigured: false, groqAdapter: adapter });
+    const serialized = JSON.stringify(diag);
+    assert.equal(diag.providers.groq.rateLimitHeaders?.remainingRequests, '29');
+    assert.equal(diag.providers.groq.rateLimitHeaders?.remainingTokens, '5800');
+    assert.ok(!serialized.includes('secret-test-key-must-never-leak'));
+  });
+
+  it('21. extracts real non-thought text parts from Gemini responses when .text getter is empty', () => {
+    const text = extractGeminiResponseText({
+      text: '',
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: 'internal reasoning...', thought: true },
+              { text: '> **Direct Answer:** Final verified output.' },
+            ],
+          },
+        },
+      ],
+    } as unknown as Parameters<typeof extractGeminiResponseText>[0]);
+    assert.equal(text, '> **Direct Answer:** Final verified output.');
   });
 });

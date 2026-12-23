@@ -12,7 +12,7 @@ export interface RouteSeoMetadata {
   jsonLd: Array<Record<string, unknown>>;
 }
 
-const DEFAULT_PUBLIC_ORIGIN = 'https://northmananalytics.com';
+const DEFAULT_PUBLIC_ORIGIN = 'https://northmananalytics.in';
 
 const NON_PRODUCTION_HOST_RE =
   /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i;
@@ -85,6 +85,7 @@ const KNOWN_PAPER_ROUTES = new Set<string>([
 const KNOWN_DYNAMIC_PREFIXES = [
   '/learning/',
   '/news/',
+  '/ipo/',
   '/stocks/',
   '/global/stocks/',
   '/markets/indices/',
@@ -126,16 +127,35 @@ export function buildNotFoundSeoMetadata(configuredOrigin?: string): RouteSeoMet
   };
 }
 
+export function buildFounderPersonJsonLd(origin: string): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Person',
+    '@id': `${origin}${NORTHMAN_ORGANIZATION_FACTS.founder.entityFragment}`,
+    name: NORTHMAN_ORGANIZATION_FACTS.founder.name,
+    jobTitle: NORTHMAN_ORGANIZATION_FACTS.founder.role,
+    description: NORTHMAN_ORGANIZATION_FACTS.founder.summary,
+    url: `${origin}/about`,
+    worksFor: {
+      '@id': `${origin}/#organization`,
+    },
+  };
+}
+
 export function buildOrganizationJsonLd(origin: string): Record<string, unknown> {
   return {
     '@context': 'https://schema.org',
     '@type': 'Organization',
+    '@id': `${origin}/#organization`,
     name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName,
     url: origin,
     logo: `${origin}/pwa-512x512.png`,
     email: NORTHMAN_ORGANIZATION_FACTS.officialEmail,
     foundingDate: NORTHMAN_ORGANIZATION_FACTS.commencementIso,
     slogan: NORTHMAN_ORGANIZATION_FACTS.tagline,
+    founder: {
+      '@id': `${origin}${NORTHMAN_ORGANIZATION_FACTS.founder.entityFragment}`,
+    },
     address: {
       '@type': 'PostalAddress',
       addressLocality: NORTHMAN_ORGANIZATION_FACTS.registeredLocation.cityOrTown,
@@ -222,6 +242,54 @@ const STATIC_ROUTE_SEO: Record<string, StaticSeoEntry> = {
     description:
       'Read live categorized market news across Indian equities, global markets, macroeconomics, banking, and corporate developments.',
     crumb: 'Market News',
+  },
+  '/ipo': {
+    title: 'IPO Intelligence Centre — Source-Backed Indian IPO Research | NorthMan Analytics',
+    description:
+      'Research Indian Mainboard and SME IPOs with disclosed financials, Fresh Issue vs OFS breakdowns, valuation checks, risks, and official SEBI/NSE/BSE links.',
+    crumb: 'IPO Centre',
+  },
+  '/ipo/upcoming': {
+    title: 'Open & Upcoming IPOs — RHP & DRHP Filing Pipeline | NorthMan Analytics',
+    description:
+      'Track Indian Mainboard and SME IPO pipeline separated by RHP filings awaiting dates and DRHP draft filings, linked directly to SEBI, NSE, and BSE.',
+    crumb: 'Open & Upcoming',
+    parentCrumb: { name: 'IPO Centre', path: '/ipo' },
+  },
+  '/ipo/calendar': {
+    title: 'IPO Calendar & Schedule — Confirmed & Awaited IST Dates | NorthMan Analytics',
+    description:
+      'Track Indian Mainboard and SME IPO timelines, confirmed vs awaited dates in IST, and direct official exchange calendar links.',
+    crumb: 'Calendar',
+    parentCrumb: { name: 'IPO Centre', path: '/ipo' },
+  },
+  '/ipo/library': {
+    title: 'IPO Research Library & RHP Calculator | NorthMan Analytics',
+    description:
+      'Browse source-backed Indian IPO dossiers across positive and negative listing outcomes, plus a local deterministic RHP valuation calculator.',
+    crumb: 'Library',
+    parentCrumb: { name: 'IPO Centre', path: '/ipo' },
+  },
+  '/ipo/subscription': {
+    title: 'IPO Subscription, Allotment & Official Source Hub | NorthMan Analytics',
+    description:
+      'Verify IPO bids and allotment status strictly via official registrars (KFin, MUFG Intime, Bigshare, Cameo), NSE, and BSE portals.',
+    crumb: 'Subscription & Allotment',
+    parentCrumb: { name: 'IPO Centre', path: '/ipo' },
+  },
+  '/ipo/performance': {
+    title: 'IPO Listing Performance Archive — Balanced Historical Outcomes | NorthMan Analytics',
+    description:
+      'Review historical Indian IPO listing open and day-one closing returns with transparent formulas and sample-size disclosures.',
+    crumb: 'Performance',
+    parentCrumb: { name: 'IPO Centre', path: '/ipo' },
+  },
+  '/ipo/learning': {
+    title: 'IPO Learning Centre — Plain-English IPO Glossary | NorthMan Analytics',
+    description:
+      'Learn 21 essential IPO concepts including Fresh Issue vs OFS, P/E, P/B, anchor investors, QIB/NII/Retail categories, and oversubscription.',
+    crumb: 'Learning',
+    parentCrumb: { name: 'IPO Centre', path: '/ipo' },
   },
   '/indices': {
     title: 'NorthMan Proprietary Indices — Defense, Bank & IT Benchmarks | NorthMan Analytics',
@@ -442,6 +510,9 @@ export function buildRouteSeoMetadata(
       ? []
       : [
           orgJsonLd,
+          ...(canonicalPath === '/' || canonicalPath === '/about' || canonicalPath === '/contact'
+            ? [buildFounderPersonJsonLd(origin)]
+            : []),
           ...(canonicalPath === '/' ? [websiteJsonLd] : []),
           {
             '@context': 'https://schema.org',
@@ -647,6 +718,14 @@ export function buildRouteSeoMetadata(
       overrides?.description ??
       `Inspect publicly disclosed equity holdings and institutional filings for ${inst} via Shark Lens.`;
     breadcrumbs.push({ name: 'Shark Lens', path: '/shark-lens' }, { name: inst, path: canonicalPath });
+  } else if (canonicalPath.startsWith('/ipo/')) {
+    const slug = decodeURIComponent(canonicalPath.replace('/ipo/', ''));
+    const readable = slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    title = overrides?.title ?? `${readable} IPO Research Dossier | NorthMan Analytics`;
+    description =
+      overrides?.description ??
+      `Source-backed Indian IPO research dossier for ${readable}: business model, Fresh vs OFS split, disclosed financials, valuation checks, risks, and official filings.`;
+    breadcrumbs.push({ name: 'IPO Centre', path: '/ipo' }, { name: readable, path: canonicalPath });
   } else if (noindex) {
     title = overrides?.title ?? 'NorthMan Paper Trading Workspace | NorthMan Analytics';
     description =

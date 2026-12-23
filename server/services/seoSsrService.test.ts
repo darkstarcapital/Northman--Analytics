@@ -148,7 +148,7 @@ test('resolvePublicOriginForServer respects forwarded custom domain and aligns a
     assert.equal(resolvePublicOriginForServer(railwayDirectReq), 'https://northmananalytics.in');
 
     delete process.env.VITE_SITE_URL;
-    assert.equal(resolvePublicOriginForServer(railwayDirectReq), 'https://northmananalytics.com');
+    assert.equal(resolvePublicOriginForServer(railwayDirectReq), 'https://northmananalytics.in');
   } finally {
     if (origSite !== undefined) process.env.VITE_SITE_URL = origSite;
     else delete process.env.VITE_SITE_URL;
@@ -156,4 +156,27 @@ test('resolvePublicOriginForServer respects forwarded custom domain and aligns a
     else delete process.env.APP_URL;
   }
 });
+
+test('About SSR HTML and JSON-LD accurately identify Manas Shukla as Founder & Developer on northmananalytics.in', async () => {
+  const mockTemplate = '<!doctype html><html><head><title>x</title></head><body><div id="root"></div></body></html>';
+  const rendered = await renderSsrPageHtml(
+    mockTemplate,
+    '/about',
+    'https://northmananalytics.in'
+  );
+  assert.equal(rendered.httpStatus, 200);
+  assert.ok(rendered.html.includes('Manas Shukla'));
+  assert.ok(rendered.html.includes('Founder &amp; Developer') || rendered.html.includes('Founder & Developer'));
+  assert.ok(rendered.html.includes('https://northmananalytics.in/#organization'));
+  assert.ok(rendered.html.includes('https://northmananalytics.in/about#manas-shukla'));
+  assert.ok(rendered.html.includes('"@type":"Person"') || rendered.html.includes('"@type": "Person"'));
+
+  const robots = buildRobotsTxt('https://northmananalytics.in');
+  assert.ok(robots.includes('User-agent: OAI-SearchBot\nAllow: /'));
+  assert.ok(robots.includes('User-agent: PerplexityBot\nAllow: /'));
+  assert.ok(robots.includes('User-agent: GPTBot\nDisallow: /'));
+  assert.ok(robots.includes('User-agent: CCBot\nDisallow: /'));
+  assert.ok(robots.includes('Sitemap: https://northmananalytics.in/sitemap.xml'));
+});
+
 

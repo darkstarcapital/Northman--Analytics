@@ -32,6 +32,7 @@ export interface ResearchPlan {
 }
 
 const VALID_FREE_MODELS = new Set([
+  'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
 ]);
@@ -47,7 +48,7 @@ export function getNorthManAiConfig(): NorthManAiModelConfig {
   // Strictly free-tier Gemini models by default; never silently escalate to paid tiers
   const primaryModel = resolveSafeFreeModel(
     process.env.NORTHMAN_AI_PRIMARY_MODEL,
-    'gemini-4-hydrogen'
+    'gemini-helium'
   );
   const liteModel = resolveSafeFreeModel(
     process.env.NORTHMAN_AI_LITE_MODEL,
@@ -232,13 +233,13 @@ export function planResearchQuery(
     resolvedMode = 'STANDARD';
   }
 
-  // Strictly free-tier reasoning depth: XHIGH for DEEP, MEDIUM for STANDARD, LOW for QUICK
+  // Balanced free-tier reasoning depth so thinking tokens do not starve final answer output
   const thinkingLevel =
     resolvedMode === 'DEEP'
-      ? ThinkingLevel.XHIGH
+      ? ThinkingLevel.MEDIUM
       : resolvedMode === 'STANDARD'
-        ? ThinkingLevel.MEDIUM
-        : ThinkingLevel.LOW;
+        ? ThinkingLevel.LOW
+        : ThinkingLevel.MINIMAL;
 
   const needsWebSearchHint =
     resolvedMode === 'DEEP' ||

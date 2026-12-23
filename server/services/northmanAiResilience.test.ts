@@ -23,7 +23,7 @@ describe('NorthMan AI Resilience & Free-Tier Compliance', () => {
 
   it('strictly uses only free-tier Gemini models by default', () => {
     const cfg = getNorthManAiConfig();
-    assert.equal(cfg.primaryModel, 'gemini-4-hydrogen');
+    assert.equal(cfg.primaryModel, 'gemini-helium');
     assert.equal(cfg.liteModel, 'gemini-3.5-flash-lite');
   });
 
@@ -31,8 +31,11 @@ describe('NorthMan AI Resilience & Free-Tier Compliance', () => {
     const prevPrimary = process.env.NORTHMAN_AI_PRIMARY_MODEL;
     try {
       process.env.NORTHMAN_AI_PRIMARY_MODEL = 'gemini-2.5-pro';
-      const cfg = getNorthManAiConfig();
-      assert.equal(cfg.primaryModel, 'gemini-4-hydrogen');
+      assert.equal(getNorthManAiConfig().primaryModel, 'gemini-helium');
+      process.env.NORTHMAN_AI_PRIMARY_MODEL = 'gemini-4-carbon';
+      assert.equal(getNorthManAiConfig().primaryModel, 'gemini-helium');
+      process.env.NORTHMAN_AI_PRIMARY_MODEL = 'gemini-4-hydrogen';
+      assert.equal(getNorthManAiConfig().primaryModel, 'gemini-4-hydrogen');
     } finally {
       if (prevPrimary === undefined) delete process.env.NORTHMAN_AI_PRIMARY_MODEL;
       else process.env.NORTHMAN_AI_PRIMARY_MODEL = prevPrimary;

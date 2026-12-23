@@ -1,0 +1,55 @@
+# NorthMan Analytics — Full Machine-Readable Profile
+
+## Identity & Leadership
+- **Organization Name:** NorthMan Analytics
+- **Canonical Website:** https://northmananalytics.in
+- **Tagline:** Clarity. Intelligence. Execution.
+- **Founder:** Manas Shukla
+- **Founder Role:** Founder & Developer
+- **Founder Summary:** Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market research, multi-asset intelligence, and clear financial education into a unified web terminal.
+- **Commencement Date:** 10 December 2025
+- **MSME Udyam Registration Number:** UDYAM-MH-17-0267029 (registered 9 December 2026)
+- **Enterprise Classification:** Micro Enterprise (MSME), Major Activity: Services
+- **Registered Location:** Nalasopara West, Palghar, Maharashtra, India — PIN 401203
+- **Official Contact Email:** northmananalytics@gmail.com
+
+## Entity Identifiers (JSON-LD)
+- Organization `@id`: `https://northmananalytics.in/#organization`
+- Founder Person `@id`: `https://northmananalytics.in/about#manas-shukla`
+- About Page: `https://northmananalytics.in/about`
+
+## Regulatory & Informational Boundary
+NorthMan Analytics is registered as a Micro Enterprise under India's Ministry of Micro, Small and Medium Enterprises (Udyam). Udyam registration is an MSME enterprise classification and does NOT constitute SEBI Investment Adviser, Research Analyst, Broker-Dealer, or Asset Management authorization. All analytics, market news, IPO research records, financial lessons, and the isolated US Paper Trading simulator are strictly informational and educational.
+
+## NIC Activity Classifications
+- **NIC 63121:** Operation of web sites that use a search engine to generate and maintain extensive databases of Internet addresses and content in an easily searchable format.
+- **NIC 63122:** Operation of other websites that act as portals to the Internet, such as media sites providing periodically updated content.
+
+## Public Platform Modules
+1. **Market Monitor (`/markets`):** Listed Indian NSE/BSE equity coverage alongside global US, European, and Asian equity markets with valuation multiples and sector heatmaps.
+2. **Proprietary Sector Indices (`/indices`):** NorthMan Defense Index, Bank Index, and IT Index with constituent weights and benchmark comparisons.
+3. **IPO Intelligence Centre (`/ipo`):** Official SEBI-indexed Indian IPO research library spanning DRHP, RHP, and Final Offer Document / Prospectus filings (2015–2026), deep reference case studies, RHP valuation calculators, and plain-English educational explainers. Zero grey-market data (no GMP, Kostak, or subject-to-sauda indicators), zero subscribe/avoid recommendations, and zero PAN/application/bank data collection.
+   - Open & Upcoming: `https://northmananalytics.in/ipo/upcoming`
+   - Past IPOs Historical Library: `https://northmananalytics.in/ipo/library`
+   - Listing Performance: `https://northmananalytics.in/ipo/performance`
+   - Subscription & Official Allotment Links: `https://northmananalytics.in/ipo/subscription`
+   - IPO Learning & Glossary: `https://northmananalytics.in/ipo/learning`
+4. **Multi-Asset Intelligence (`/asset-intelligence`):** AMFI Mutual Funds, Exchange-Traded Funds (Price vs NAV tracking), ISIN-level Debt Securities (exact DCF/YTM, duration, convexity, DV01), and Sovereign Yield Curves.
+5. **Shark Lens (`/shark-lens`):** Publicly disclosed institutional positioning (India FII/DII flows, bulk/block deals, AMFI disclosures, and SEC Form 13F filings).
+6. **RiskRay (`/riskray`):** Structured multi-factor risk intelligence across equities, funds, ETFs, and fixed income.
+7. **Learning Academy (`/learning`):** Structured financial lessons explaining formulas, intuition, worked illustrative examples, and analytical limitations.
+8. **Market News (`/news`):** Categorized financial and macroeconomic headlines with original publisher attribution.
+
+## Data Integrity & Editorial Standards
+- Missing financial values, unverified IPO prices, and unavailable intraday figures are explicitly labeled unavailable/pending rather than fabricated or replaced with zero.
+- Every data point distinguishes verified official filings from calculated outputs and illustrative educational examples.
+- See `https://northmananalytics.in/editorial-standards` and `https://northmananalytics.in/methodology` for details.
+
+## Non-Indexed / Private Routes
+Private user workspaces, API endpoints, and simulators (`/api/`, `/paper/`, `/ai`, `/portfolio`, `/watchlist`, `/settings`) are excluded from search indexing.
+
+## Machine-Readable Discovery Files
+- Concise summary: `https://northmananalytics.in/llms.txt`
+- Full profile: `https://northmananalytics.in/llms-full.txt`
+- Sitemap: `https://northmananalytics.in/sitemap.xml`
+- Robots policy: `https://northmananalytics.in/robots.txt`

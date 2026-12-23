@@ -1,28 +1,96 @@
-User-agent: *
-Allow: /
-
+# Search and retrieval crawlers (allowed on public research, about, and machine-readable identity pages)
 User-agent: Googlebot
 Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
+
+User-agent: Googlebot-Image
+Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /settings
 
 User-agent: Bingbot
 Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
 
-User-agent: GPTBot
+User-agent: Applebot
 Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
 
 User-agent: OAI-SearchBot
 Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
 
 User-agent: ChatGPT-User
 Allow: /
-
-User-agent: ClaudeBot
-Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
 
 User-agent: PerplexityBot
 Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
+
+# Bulk model-training crawlers (disallowed separately from search/retrieval crawlers)
+User-agent: GPTBot
+Disallow: /
 
 User-agent: CCBot
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /
+
+User-agent: *
 Allow: /
+Allow: /assets/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
 
 Sitemap: https://northmananalytics.in/sitemap.xml

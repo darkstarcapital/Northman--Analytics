@@ -6,6 +6,7 @@ import {
   Bell,
   BookOpen,
   Briefcase,
+  Building2,
   CandlestickChart,
   ChevronLeft,
   ChevronRight,
@@ -74,6 +75,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Indian Markets', to: '/markets', icon: <TrendingUp className="h-[17px] w-[17px]" /> },
       { label: 'International Markets', to: '/markets?region=global', icon: <Globe className="h-[17px] w-[17px]" /> },
       { label: 'Market News', to: '/news', icon: <Newspaper className="h-[17px] w-[17px]" /> },
+      { label: 'IPO Centre', to: '/ipo', icon: <Building2 className="h-[17px] w-[17px]" /> },
       { label: 'NorthMan Indices', to: '/indices', icon: <Layers className="h-[17px] w-[17px]" /> },
       { label: 'Defense Index', to: '/index/defense', icon: <Shield className="h-[17px] w-[17px]" /> },
       { label: 'Bank Index', to: '/index/bank', icon: <Landmark className="h-[17px] w-[17px]" /> },
@@ -150,6 +152,12 @@ const ROUTE_BREADCRUMBS: Record<string, string[]> = {
   '/editorial-standards': ['Company', 'Editorial Standards'],
   '/markets': ['Markets & Discovery', 'Indian Markets'],
   '/news': ['Markets & Discovery', 'Market News'],
+  '/ipo': ['Markets & Discovery', 'IPO Centre'],
+  '/ipo/calendar': ['Markets & Discovery', 'IPO Centre', 'Calendar'],
+  '/ipo/library': ['Markets & Discovery', 'IPO Centre', 'Library'],
+  '/ipo/subscription': ['Markets & Discovery', 'IPO Centre', 'Subscription & Allotment'],
+  '/ipo/performance': ['Markets & Discovery', 'IPO Centre', 'Performance'],
+  '/ipo/learning': ['Markets & Discovery', 'IPO Centre', 'Learning'],
   '/indices': ['Markets & Discovery', 'NorthMan Indices'],
   '/index/defense': ['Markets & Discovery', 'Defense Index'],
   '/index/bank': ['Markets & Discovery', 'Bank Index'],
@@ -317,6 +325,16 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     if (location.pathname.startsWith('/news/')) {
       return ['Markets & Discovery', 'Market News', 'Article'];
     }
+    if (
+      location.pathname.startsWith('/ipo/') &&
+      !ROUTE_BREADCRUMBS[location.pathname]
+    ) {
+      return [
+        'Markets & Discovery',
+        'IPO Centre',
+        decodeURIComponent(location.pathname.replace('/ipo/', '')).replace(/-/g, ' '),
+      ];
+    }
     return ROUTE_BREADCRUMBS[location.pathname] ?? ['Terminal'];
   }, [location.pathname, location.search]);
 
@@ -325,6 +343,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     if (to === '/learning') return location.pathname.startsWith('/learning');
     if (to === '/shark-lens') return location.pathname.startsWith('/shark-lens');
     if (to === '/news') return location.pathname.startsWith('/news');
+    if (to === '/ipo') return location.pathname === '/ipo' || location.pathname.startsWith('/ipo/');
     if (to === '/asset-intelligence/mutual-funds') {
       return location.pathname.startsWith('/asset-intelligence/mutual-funds');
     }

@@ -48,13 +48,21 @@ import { fixedIncomeService } from './server/services/fixedIncomeService.ts';
 import { searchAllAssetClasses } from './server/services/multiAssetSearchService.ts';
 import { fetchLiveRssNews } from './server/services/newsService.ts';
 import { isValidGuestSessionId, northmanAiStore, type CallerIdentity } from './server/services/northmanAiStore.ts';
-import { getNorthManAiPublicStatus, runNorthManAiTurn } from './server/services/northmanAiOrchestrator.ts';
+import { getNorthManAiDiagnostics, getNorthManAiPublicStatus, runNorthManAiTurn } from './server/services/northmanAiOrchestrator.ts';
 import { getAiLimitsConfig } from './server/services/aiProviders/types.ts';
 import { resolvePortfolioViaService } from './server/services/northmanAiTools.ts';
 import type { AiDepthMode, AiPageContext, ResearchPortfolioHoldingInput } from './src/types/northmanAi.ts';
 import type { DayCountConvention } from './src/types/multiAsset.ts';
 import type { ChartTimeframe, ChartPreferences, OhlcvBar, PaperOrderRequest, USSecurityType } from './src/types/paper.ts';
 import type { HeatmapMarket, HeatmapPeriod } from './src/types/heatmap.ts';
+import type { IpoMarketSegment, IpoStatus } from './src/types/ipo.ts';
+import {
+  getIpoDetailBySlug,
+  getIpoOverview,
+  getIpoSourceRegistryPayload,
+  queryIpoIssues,
+  refreshIpoPublicFeeds,
+} from './server/services/ipoService.ts';
 import { isAllowedOrigin } from './server/utils/originPolicy.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -919,6 +927,123 @@ app.get('/api/multi-asset/fixed-income', async (_req, res) => {
   }
 });
 
+// ---- IPO INTELLIGENCE CENTRE (100% Guest Accessible, Zero GMP, Zero Scraping) ----
+const IPO_VALID_SEGMENTS = new Set(['all', 'mainboard', 'sme']);
+const IPO_VALID_STATUSES = new Set([
+  'all',
+  'draft_filed',
+  'announced',
+  'dates_awaited',
+  'upcoming',
+  'open',
+  'closed',
+  'allotment_pending',
+  'allotted',
+  'listed',
+  'withdrawn',
+  'deferred',
+]);
+let lastIpoManualRefreshMs = 0;
+
+app.get('/api/ipo/overview', async (_req, res) => {
+  try {
+    const payload = await getIpoOverview();
+    res.json(payload);
+  } catch (err) {
+    console.error('IPO overview error:', err);
+    res.status(500).json({ error: 'Unable to load IPO overview' });
+  }
+});
+
+app.get('/api/ipo/issues', (req, res) => {
+  try {
+    const rawSeg = typeof req.query.segment === 'string' ? req.query.segment.toLowerCase() : 'all';
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.toLowerCase() : 'all';
+    const rawCategory = typeof req.query.category === 'string' ? req.query.category.toLowerCase() : 'all';
+    const rawStage = typeof req.query.stage === 'string' ? req.query.stage.toLowerCase() : 'all';
+    const rawOutcome = typeof req.query.outcome === 'string' ? req.query.outcome.toLowerCase() : 'all';
+    const rawSort = typeof req.query.sort === 'string' ? req.query.sort.toLowerCase() : 'date';
+    const rawDir = typeof req.query.dir === 'string' ? req.query.dir.toLowerCase() : 'desc';
+
+    const segment = (IPO_VALID_SEGMENTS.has(rawSeg) ? rawSeg : 'all') as IpoMarketSegment | 'all';
+    const status = (IPO_VALID_STATUSES.has(rawStatus) ? rawStatus : 'all') as IpoStatus | 'all';
+    const category =
+      rawCategory === 'open' || rawCategory === 'upcoming' || rawCategory === 'past'
+        ? rawCategory
+        : 'all';
+    const stage =
+      rawStage === 'drhp' || rawStage === 'rhp' || rawStage === 'prospectus'
+        ? rawStage
+        : 'all';
+    const outcome = rawOutcome === 'positive' || rawOutcome === 'negative' ? rawOutcome : 'all';
+    const sort =
+      rawSort === 'issue_size' || rawSort === 'name' ? rawSort : 'date';
+    const dir = rawDir === 'asc' ? 'asc' : 'desc';
+
+    const payload = queryIpoIssues({
+      q: typeof req.query.q === 'string' ? req.query.q.slice(0, 120) : undefined,
+      segment,
+      status,
+      category,
+      stage,
+      year: typeof req.query.year === 'string' ? req.query.year.slice(0, 10) : undefined,
+      industry: typeof req.query.industry === 'string' ? req.query.industry.slice(0, 80) : undefined,
+      outcome,
+      sort,
+      dir,
+      page: Number(req.query.page) || 1,
+      pageSize: Number(req.query.pageSize) || 25,
+    });
+    res.json(payload);
+  } catch (err) {
+    console.error('IPO list error:', err);
+    res.status(500).json({ error: 'Unable to query IPO issues' });
+  }
+});
+
+app.get('/api/ipo/issues/:slug', (req, res) => {
+  try {
+    const slug = String(req.params.slug || '').trim().slice(0, 120);
+    if (!slug || !/^[a-z0-9-]+$/i.test(slug)) {
+      res.status(400).json({ error: 'Invalid IPO identifier' });
+      return;
+    }
+    const detail = getIpoDetailBySlug(slug);
+    if (!detail) {
+      res.status(404).json({ error: 'IPO record not found' });
+      return;
+    }
+    res.json(detail);
+  } catch (err) {
+    console.error('IPO detail error:', err);
+    res.status(500).json({ error: 'Unable to load IPO research profile' });
+  }
+});
+
+app.get('/api/ipo/sources', (_req, res) => {
+  try {
+    res.json(getIpoSourceRegistryPayload());
+  } catch (err) {
+    console.error('IPO sources error:', err);
+    res.status(500).json({ error: 'Unable to load IPO source registry' });
+  }
+});
+
+app.post('/api/ipo/sources/refresh', async (_req, res) => {
+  try {
+    if (Date.now() - lastIpoManualRefreshMs < 60 * 1000) {
+      res.status(429).json({ error: 'Please wait a minute before refreshing public RSS feeds again.' });
+      return;
+    }
+    lastIpoManualRefreshMs = Date.now();
+    const result = await refreshIpoPublicFeeds();
+    res.json(result);
+  } catch (err) {
+    console.error('IPO RSS refresh error:', err);
+    res.status(500).json({ error: 'Unable to refresh public IPO feeds' });
+  }
+});
+
 // ---- NORTHMAN AI (Guest Accessible + Optional Google Auth Per-User Persistence) ----
 async function resolveAiCallerIdentity(req: Request): Promise<{
   ok: boolean;
@@ -1062,6 +1187,15 @@ app.get('/api/ai/status', async (req, res) => {
   }
 });
 
+app.get('/api/ai/diagnostics', (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getNorthManAiDiagnostics());
+  } catch {
+    res.status(500).json({ error: 'Unable to read AI diagnostics' });
+  }
+});
+
 app.post('/api/ai/chat', async (req, res) => {
   const resolved = await resolveAiCallerIdentity(req);
   if (!resolved.ok || !resolved.caller) {
@@ -1080,6 +1214,7 @@ app.post('/api/ai/chat', async (req, res) => {
     ? `u:${resolved.caller.ownerUid}`
     : `g:${resolved.caller.guestSessionId}`;
 
+  // Check quota without consuming yet so failed calls or unconfigured Data Assist fallbacks never waste visitor quota
   const quota = northmanAiStore.checkAndConsumePersistentQuota({
     callerKey,
     ipAddress: req.ip ?? null,
@@ -1087,7 +1222,7 @@ app.post('/api/ai/chat', async (req, res) => {
     minuteLimit: limits.minuteLimit,
     ipDailyLimit: limits.ipDailyLimit,
     ipMinuteLimit: limits.ipMinuteLimit,
-    consume: true,
+    consume: false,
   });
 
   if (!quota.allowed) {
@@ -1104,6 +1239,7 @@ app.post('/api/ai/chat', async (req, res) => {
       retryAfterSec: quota.retryAfterSec,
       remainingToday: quota.remainingToday,
       dailyLimit: quota.dailyLimit,
+      minuteLimit: limits.minuteLimit,
     });
   }
 
@@ -1135,7 +1271,7 @@ app.post('/api/ai/chat', async (req, res) => {
   };
 
   try {
-    await runNorthManAiTurn({
+    const turnResult = await runNorthManAiTurn({
       caller: resolved.caller,
       conversationId,
       query,
@@ -1144,6 +1280,17 @@ app.post('/api/ai/chat', async (req, res) => {
       portfolioHoldings,
       onEvent: sendSse,
     });
+    if (turnResult.liveProviderSucceeded) {
+      northmanAiStore.checkAndConsumePersistentQuota({
+        callerKey,
+        ipAddress: req.ip ?? null,
+        dailyLimit: limits.dailyLimit,
+        minuteLimit: limits.minuteLimit,
+        ipDailyLimit: limits.ipDailyLimit,
+        ipMinuteLimit: limits.ipMinuteLimit,
+        consume: true,
+      });
+    }
     sendSse({ type: 'done' });
   } catch (err) {
     sendSse({ type: 'error', error: (err as Error)?.message ?? 'NorthMan AI stream failure' });
@@ -1515,11 +1662,26 @@ app.put('/api/paper/chart-prefs', (req, res) => {
   res.json(saved);
 });
 
-// ---- Technical SEO Endpoints (/robots.txt & Dynamic /sitemap.xml) ----
+// ---- Technical SEO & AI Crawler Endpoints (/robots.txt, /llms.txt, /llms-full.txt & Dynamic /sitemap.xml) ----
 app.get('/robots.txt', (req, res) => {
   const origin = resolvePublicOriginForServer(req);
   res.type('text/plain; charset=utf-8').send(buildRobotsTxt(origin));
 });
+
+for (const llmFile of ['llms.txt', 'llms-full.txt'] as const) {
+  app.get(`/${llmFile}`, async (_req, res) => {
+    try {
+      const filePath = path.resolve(__dirname, 'public', llmFile);
+      const content = await fs.readFile(filePath, 'utf8');
+      res
+        .type('text/plain; charset=utf-8')
+        .set('Cache-Control', 'public, max-age=3600')
+        .send(content);
+    } catch {
+      res.status(404).type('text/plain; charset=utf-8').send(`${llmFile} not found`);
+    }
+  });
+}
 
 app.get('/sitemap.xml', async (req, res) => {
   try {

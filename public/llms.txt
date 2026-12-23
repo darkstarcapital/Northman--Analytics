@@ -1,0 +1,31 @@
+# NorthMan Analytics
+
+> Financial research, multi-asset intelligence, Indian IPO archive, proprietary sector indices, institutional disclosure verification, RiskRay diagnostics, and financial education.
+
+- **Company:** NorthMan Analytics
+- **Founder:** Manas Shukla
+- **Role:** Founder & Developer
+- **Website:** https://northmananalytics.in
+- **Official Email:** northmananalytics@gmail.com
+- **Location:** Nalasopara West, Palghar, Maharashtra, India — PIN 401203
+- **MSME Udyam Registration:** UDYAM-MH-17-0267029 (Micro Enterprise, Services)
+- **Regulatory Notice:** Informational and educational platform only. Udyam registration is an MSME classification and does NOT constitute SEBI Investment Adviser, Research Analyst, Broker-Dealer, or Asset Management authorization.
+
+## Extended Reference
+- [Full Machine-Readable Profile](https://northmananalytics.in/llms-full.txt): Complete factual description of NorthMan Analytics, its founder Manas Shukla, platform modules, data integrity standards, and public pages.
+
+## Key Public Pages
+- [About NorthMan Analytics & Founder](https://northmananalytics.in/about): Official company profile, Founder & Developer Manas Shukla, MSME Udyam registration, and regulatory boundary.
+- [IPO Intelligence Centre](https://northmananalytics.in/ipo): Official SEBI-indexed Indian IPO research archive (Mainboard & SME, DRHP/RHP/Prospectus filings, zero GMP/Kostak data).
+- [Open & Upcoming IPOs](https://northmananalytics.in/ipo/upcoming): Active pipeline separating RHP and DRHP filings from confirmed bidding dates.
+- [Past IPOs Archive](https://northmananalytics.in/ipo/library): Year-wise searchable historical Indian IPO archive.
+- [Markets & Equities](https://northmananalytics.in/markets): Indian NSE/BSE and global equity monitor with sector heatmaps.
+- [Proprietary Indices](https://northmananalytics.in/indices): NorthMan Defense, Bank, and IT sector indices.
+- [Multi-Asset Intelligence](https://northmananalytics.in/asset-intelligence): AMFI Mutual Funds, ETFs, ISIN-level Debt DCF valuations, and sovereign yield curves.
+- [Shark Lens](https://northmananalytics.in/shark-lens): Public institutional disclosures (FII/DII flows, bulk/block deals, SEC Form 13F).
+- [RiskRay](https://northmananalytics.in/riskray): Multi-factor risk diagnostics.
+- [Learning Academy](https://northmananalytics.in/learning): Structured financial literacy lessons and glossary.
+- [Methodology](https://northmananalytics.in/methodology): Calculation and analytical methodology.
+- [Editorial & Data Integrity Standards](https://northmananalytics.in/editorial-standards): Zero-fabrication and provenance standards.
+- [Contact](https://northmananalytics.in/contact): Official contact details.
+- [Legal Center](https://northmananalytics.in/legal): Terms, privacy policy, and risk disclosures.

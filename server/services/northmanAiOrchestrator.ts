@@ -191,6 +191,68 @@ export function getNorthManAiPublicStatus(callerKey: string, overrides?: {
   };
 }
 
+export function getNorthManAiDiagnostics(overrides?: {
+  geminiConfigured?: boolean;
+  groqAdapter?: TextGenerationProviderAdapter;
+}) {
+  const limits = getAiLimitsConfig();
+  const geminiCfg = getNorthManAiConfig();
+  const groq = overrides?.groqAdapter ?? defaultGroqAdapter;
+  const geminiConfigured = overrides?.geminiConfigured ?? Boolean(getServerGeminiClient());
+  const groqConfigured = groq.isConfigured();
+  const groqRateLimitHeaders =
+    'getRateLimitHeaders' in groq && typeof (groq as { getRateLimitHeaders?: unknown }).getRateLimitHeaders === 'function'
+      ? (groq as { getRateLimitHeaders: () => Record<string, string | null> }).getRateLimitHeaders()
+      : null;
+
+  return {
+    providerOrder: limits.providerOrder,
+    anyLiveProviderConfigured: geminiConfigured || groqConfigured,
+    limits: {
+      minuteLimit: limits.minuteLimit,
+      dailyLimit: limits.dailyLimit,
+      ipMinuteLimit: limits.ipMinuteLimit,
+      ipDailyLimit: limits.ipDailyLimit,
+      maxPromptChars: limits.maxPromptChars,
+      maxOutputTokens: limits.maxOutputTokens,
+      timeoutMs: limits.timeoutMs,
+    },
+    providers: {
+      gemini: {
+        configured: geminiConfigured,
+        primaryModel: geminiCfg.primaryModel,
+        liteModel: geminiCfg.liteModel,
+        searchGroundingEnabled: geminiCfg.searchGroundingEnabled,
+        health: providerHealthTracker.getDiagnostics('gemini'),
+      },
+      groq: {
+        configured: groqConfigured,
+        model: groq.getModelLabel(),
+        health: providerHealthTracker.getDiagnostics('groq'),
+        rateLimitHeaders: groqRateLimitHeaders,
+      },
+    },
+    dataAssistAvailable: true,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export function extractGeminiResponseText(response: GenerateContentResponse): string {
+  const direct = typeof response.text === 'string' ? response.text.trim() : '';
+  if (direct) return direct;
+  const parts = response.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  const chunks: string[] = [];
+  for (const part of parts) {
+    const p = part as { text?: unknown; thought?: unknown };
+    if (p.thought === true) continue;
+    if (typeof p.text === 'string' && p.text.trim()) {
+      chunks.push(p.text.trim());
+    }
+  }
+  return chunks.join('\n').trim();
+}
+
 export function stripTrailingSourceSections(markdown: string): string {
   // Part 9: Keep normal responses uncluttered by raw source reference blocks
   const sourceSectionRe = /\n#{1,3}\s*(?:[\d.]+\s*)?(?:Source References|Sources|Data Sources|References & Citations)\b[\s\S]*$/i;
@@ -539,14 +601,21 @@ function computeBackoffDelayMs(attemptIndex: number, retryAfterMs?: number): num
   return base + jitter;
 }
 
-export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<void> {
+export interface RunNorthManAiTurnResult {
+  liveProviderSucceeded: boolean;
+  cached: boolean;
+  usedDataAssist: boolean;
+  providerId: 'gemini' | 'groq' | 'data_assist' | 'none';
+}
+
+export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<RunNorthManAiTurnResult> {
   const nowIso = new Date().toISOString();
   const limits = getAiLimitsConfig();
   const store = req.overrides?.store ?? northmanAiStore;
   const queryClean = sanitizeUntrustedText(req.query, limits.maxPromptChars);
   if (!queryClean) {
     req.onEvent({ type: 'error', error: 'Please enter a financial research question.' });
-    return;
+    return { liveProviderSucceeded: false, cached: false, usedDataAssist: false, providerId: 'none' };
   }
 
   const ai = req.overrides?.geminiClient !== undefined ? req.overrides.geminiClient : getServerGeminiClient();
@@ -637,7 +706,12 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<void> 
       req.onEvent({ type: 'delta', text: cached.content });
       store.appendMessage(req.caller, conv.id, cachedMsg);
       req.onEvent({ type: 'message', message: cachedMsg });
-      return;
+      return {
+        liveProviderSucceeded: false,
+        cached: true,
+        usedDataAssist: Boolean(cached.isDataAssist),
+        providerId: (cached.providerId as RunNorthManAiTurnResult['providerId']) ?? 'gemini',
+      };
     }
   }
 
@@ -775,7 +849,7 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<void> 
     ): Promise<GenerateContentResponse> => {
       const config: Record<string, unknown> = {
         systemInstruction,
-        maxOutputTokens: Math.min(2048, Math.max(256, limits.maxOutputTokens * (plan.resolvedMode === 'DEEP' ? 2 : 1))),
+        maxOutputTokens: Math.min(4096, Math.max(1024, limits.maxOutputTokens * (plan.resolvedMode === 'DEEP' ? 2 : 1))),
       };
 
       if (modelId === modelCfg.liteModel) {
@@ -900,7 +974,7 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<void> 
         const functionCalls = response.functionCalls ?? [];
 
         if (functionCalls.length === 0 || totalToolCalls >= modelCfg.maxToolCallsPerTurn || plan.skipTools) {
-          finalRawText = response.text?.trim() || '';
+          finalRawText = extractGeminiResponseText(response);
           break;
         }
 
@@ -948,7 +1022,7 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<void> 
           ],
           false
         );
-        finalRawText = finalResp.text?.trim() || '';
+        finalRawText = extractGeminiResponseText(finalResp);
       }
 
       if (!finalRawText) {
@@ -1064,7 +1138,14 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<void> 
       emitStage('reconnecting', 'Switching to backup AI provider', 'Your question is preserved', 'running');
     }
     const succeeded = providerId === 'gemini' ? await tryGeminiProvider() : await tryGroqProvider();
-    if (succeeded) return;
+    if (succeeded) {
+      return {
+        liveProviderSucceeded: true,
+        cached: false,
+        usedDataAssist: false,
+        providerId,
+      };
+    }
   }
 
   // Deterministic Data Assist fallback — zero external AI API cost
@@ -1091,4 +1172,10 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<void> 
     researchIntent: assist.intentLabel,
     skipCacheStore: true,
   });
+  return {
+    liveProviderSucceeded: false,
+    cached: false,
+    usedDataAssist: true,
+    providerId: 'data_assist',
+  };
 }

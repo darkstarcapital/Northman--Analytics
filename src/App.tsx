@@ -76,6 +76,13 @@ import {
   PaperAnalyticsPage,
   PaperJournalPage,
 } from './pages/paper/PaperInsightsPages';
+import { IpoOverviewPage } from './pages/ipo/IpoOverviewPage';
+import { IpoCalendarPage } from './pages/ipo/IpoCalendarPage';
+import { IpoLibraryPage } from './pages/ipo/IpoLibraryPage';
+import { IpoDetailPage } from './pages/ipo/IpoDetailPage';
+import { IpoSubscriptionPage } from './pages/ipo/IpoSubscriptionPage';
+import { IpoPerformancePage } from './pages/ipo/IpoPerformancePage';
+import { IpoLearningPage } from './pages/ipo/IpoLearningPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 function CapacitorLifecycle() {
@@ -150,6 +157,14 @@ export default function App() {
                   <Route path="/index/:id" element={<IndexDetailPage />} />
                   <Route path="/news" element={<MarketNewsPage />} />
                   <Route path="/news/:slug" element={<NewsArticleDetailPage />} />
+                  <Route path="/ipo" element={<IpoOverviewPage />} />
+                  <Route path="/ipo/upcoming" element={<IpoCalendarPage />} />
+                  <Route path="/ipo/calendar" element={<IpoCalendarPage />} />
+                  <Route path="/ipo/library" element={<IpoLibraryPage />} />
+                  <Route path="/ipo/subscription" element={<IpoSubscriptionPage />} />
+                  <Route path="/ipo/performance" element={<IpoPerformancePage />} />
+                  <Route path="/ipo/learning" element={<IpoLearningPage />} />
+                  <Route path="/ipo/:slug" element={<IpoDetailPage />} />
                   <Route path="/research" element={<CompanyResearchPage />} />
                   <Route path="/shark-lens" element={<SharkLensPage />} />
                   <Route path="/shark-lens/institutions/:institutionId" element={<SharkLensPage />} />
