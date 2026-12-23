@@ -2,15 +2,16 @@
  * Core domain types for NorthMan Analytics — IPO Intelligence Centre.
  * Policy invariants:
  * - Zero GMP / Kostak / subject-to-sauda / grey-market fields anywhere in this schema.
- * - Every material fact supports explicit provenance and verification status.
- * - Extensible for future international markets (country / currency fields),
- *   scoped to Indian Mainboard & SME IPOs in Phase 3.
+ * - Every material fact supports explicit provenance, page references, and verification status.
+ * - Distinguishes Issuer, IPO Issue, Regulatory Filing, Document, and Research Profile.
  */
 
 export type IpoMarketSegment = 'mainboard' | 'sme';
 
 export type IpoStatus =
   | 'draft_filed'
+  | 'sebi_observations_received'
+  | 'rhp_filed'
   | 'announced'
   | 'dates_awaited'
   | 'upcoming'
@@ -21,6 +22,15 @@ export type IpoStatus =
   | 'listed'
   | 'withdrawn'
   | 'deferred';
+
+export type IpoResearchCompleteness =
+  | 'metadata_only'
+  | 'documents_available'
+  | 'partially_enriched'
+  | 'financials_verified'
+  | 'research_complete'
+  | 'manual_review_required'
+  | 'source_unavailable';
 
 export type IpoDataStatus =
   | 'verified'
@@ -82,6 +92,7 @@ export interface IpoIssuer {
   displayName: string;
   country: string;
   cin: string | null;
+  isin?: string | null;
   sector: string;
   industry: string;
   headquarters: string | null;
@@ -140,6 +151,38 @@ export interface IpoIssue {
   fiscalYearLabel: string | null;
   dataStatus: IpoDataStatus;
   provenance: IpoProvenance;
+  cin?: string | null;
+  isin?: string | null;
+  completeness?: IpoResearchCompleteness;
+  ambiguousMatchFlag?: boolean;
+  issueSizeNote?: string | null;
+}
+
+export interface IpoFiling {
+  id: string;
+  issueId: string;
+  issuerId: string;
+  stage: 'drhp' | 'sebi_observations' | 'rhp' | 'prospectus' | 'addendum' | 'corrigendum' | 'other';
+  filingType: string;
+  filingDate: string | null;
+  title: string;
+  sebiHtmlUrl: string;
+  pdfUrl: string | null;
+  documentVersion: string | null;
+  isFinalAuthoritative: boolean;
+  dedupMethod: string;
+  dedupConfidence: 'high' | 'medium' | 'review_required';
+  ambiguousMatchFlag: boolean;
+  notes: string | null;
+}
+
+export interface IpoBusinessSegment {
+  id: string;
+  issueId: string;
+  segmentName: string;
+  description: string | null;
+  pageRef: string | null;
+  sourceDocId: string | null;
 }
 
 export interface IpoTimelineEvent {
@@ -147,6 +190,7 @@ export interface IpoTimelineEvent {
   issueId: string;
   eventType:
     | 'drhp_filed'
+    | 'sebi_observations'
     | 'rhp_filed'
     | 'issue_open'
     | 'issue_close'
@@ -171,6 +215,12 @@ export interface IpoDocument {
   officialUrl: string;
   verificationStatus: IpoDataStatus;
   note: string | null;
+  pdfUrl?: string | null;
+  pageCount?: number | null;
+  fileSizeBytes?: number | null;
+  sha256?: string | null;
+  extractionStatus?: 'pending' | 'extracted' | 'scanned_or_unreadable' | 'failed' | 'not_attempted';
+  isPrimaryAuthoritative?: boolean;
 }
 
 export interface IpoFinancialPeriod {
@@ -182,6 +232,9 @@ export interface IpoFinancialPeriod {
   basis: IpoBasis;
   auditStatus: IpoAuditStatus;
   unit: 'INR Cr';
+  originalUnit?: string | null;
+  sourcePageRef?: string | null;
+  sourceDocId?: string | null;
   revenueFromOperations: number | null;
   otherIncome: number | null;
   totalIncome: number | null;
@@ -201,8 +254,48 @@ export interface IpoFinancialPeriod {
   cfi: number | null;
   cff: number | null;
   capex: number | null;
+  freeCashFlow?: number | null;
+  freeCashFlowFormula?: string | null;
+  netDebt?: number | null;
+  debtToEquity?: number | null;
+  roePct?: number | null;
+  rocePct?: number | null;
+  ebitdaMarginPct?: number | null;
+  patMarginPct?: number | null;
   exceptionalItemNote: string | null;
   provenance: IpoProvenance;
+}
+
+export interface IpoFinancialMetric {
+  id: string;
+  issueId: string;
+  periodId: string;
+  periodLabel: string;
+  basis: IpoBasis;
+  auditStatus: IpoAuditStatus;
+  metricKey: string;
+  metricLabel: string;
+  originalValue: number | null;
+  originalUnit: string | null;
+  normalizedValueCr: number | null;
+  displayUnit: string;
+  pageRef: string | null;
+  sourceDocId: string | null;
+}
+
+export interface IpoValuationMetric {
+  id: string;
+  issueId: string;
+  metricKey: string;
+  label: string;
+  value: number | null;
+  unit: string;
+  formula: string;
+  inputsJson: string;
+  periodLabel: string | null;
+  pageRefs: string | null;
+  status: 'computed' | 'not_meaningful' | 'unavailable';
+  note: string;
 }
 
 export interface IpoUseOfProceedsItem {
@@ -246,6 +339,87 @@ export interface IpoPromoterEntry {
   isSellingShareholder: boolean;
   lockInNote: string | null;
   sourceNote: string | null;
+}
+
+export interface IpoOtherDisclosure {
+  id: string;
+  issueId: string;
+  category:
+    | 'litigation'
+    | 'contingent_liabilities'
+    | 'related_party'
+    | 'credit_rating'
+    | 'capital_structure'
+    | 'dividend_history'
+    | 'material_contracts'
+    | 'indebtedness'
+    | 'lock_in'
+    | 'auditor_qualification'
+    | 'industry_specific';
+  title: string;
+  summary: string;
+  amountCr: number | null;
+  pageRef: string | null;
+  documentVersion: string | null;
+  sourceUrl: string | null;
+}
+
+export interface IpoResearchProfile {
+  issueId: string;
+  completeness: IpoResearchCompleteness;
+  completenessReason: string;
+  cin: string | null;
+  isin: string | null;
+  exchangeIdentifier: string | null;
+  primaryDocType: string | null;
+  primaryDocVersion: string | null;
+  sebiHtmlUrl: string | null;
+  pdfUrlResolved: string | null;
+  pdfPageCount: number | null;
+  pdfBytes: number | null;
+  pdfSha256: string | null;
+  scannedOrUnreadable: boolean;
+  extractionStatus: 'not_attempted' | 'extracted' | 'partial' | 'manual_review_required' | 'failed' | 'source_unavailable';
+  extractionNotes: string[];
+  conflictNotes: string[];
+  verifiedFinancialPeriodsCount: number;
+  riskFactorsCount: number;
+  objectsCount: number;
+  promotersCount: number;
+  otherDisclosuresCount: number;
+  businessModelPopulated: boolean;
+  lastExtractedAt: string | null;
+  updatedAt: string;
+}
+
+export interface IpoExtractionJob {
+  id: number;
+  issueId: string;
+  filingId: string | null;
+  sourceUrl: string;
+  pdfUrl: string | null;
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'manual_review_required' | 'failed' | 'skipped';
+  attempts: number;
+  pagesParsed: number;
+  errorMessage: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface IpoDataProvenanceRecord {
+  id: string;
+  issueId: string;
+  entityType: string;
+  fieldOrSection: string;
+  sourceName: string;
+  sourceUrl: string;
+  documentVersion: string | null;
+  pageRef: string | null;
+  reportingPeriod: string | null;
+  originalUnit: string | null;
+  normalizedUnit: string | null;
+  verificationStatus: IpoDataStatus;
+  retrievedAt: string;
 }
 
 export interface IpoSubscriptionSnapshot {
@@ -352,6 +526,28 @@ export interface IpoYearCoverageEntry {
   prospectusCount: number;
   rhpCount: number;
   drhpCount: number;
+  enrichedCount?: number;
+  financialsVerifiedCount?: number;
+}
+
+export interface IpoEnrichmentProgress {
+  totalFilingRecords: number;
+  totalUniqueIssues: number;
+  totalUniqueIssuers: number;
+  totalDocumentsLocated: number;
+  totalDocumentsDownloaded: number;
+  totalDocumentsParsed: number;
+  totalFinancialPeriodsStored: number;
+  totalRiskFactorsStored: number;
+  totalIssueObjectsStored: number;
+  totalPromotersStored: number;
+  totalOtherDisclosuresStored: number;
+  byCompleteness: Record<IpoResearchCompleteness, number>;
+  failedExtractionCount: number;
+  manualReviewCount: number;
+  ambiguousMatchesCount: number;
+  financialYearsCovered: string[];
+  lastExtractionAt: string | null;
 }
 
 export interface IpoListSummary {
@@ -364,8 +560,14 @@ export interface IpoListSummary {
   listingOpenPrice: number | null;
   listingDayClosePrice: number | null;
   hasFinancials: boolean;
+  financialPeriodsCount: number;
   riskCount: number;
   documentCount: number;
+  filingCount: number;
+  completeness: IpoResearchCompleteness;
+  hasBusinessOverview: boolean;
+  hasValuation: boolean;
+  hasProceeds: boolean;
   filingStage: 'drhp' | 'rhp' | 'prospectus' | null;
   latestFilingDate: string | null;
   latestFilingUrl: string | null;
@@ -388,17 +590,24 @@ export interface IpoBriefPayload {
 export interface IpoDetailResponse {
   issuer: IpoIssuer;
   issue: IpoIssue;
+  filings: IpoFiling[];
+  businessSegments: IpoBusinessSegment[];
   timeline: IpoTimelineEvent[];
   documents: IpoDocument[];
   financialPeriods: IpoFinancialPeriod[];
+  financialMetrics: IpoFinancialMetric[];
+  valuationMetrics: IpoValuationMetric[];
   useOfProceeds: IpoUseOfProceedsItem[];
   riskFactors: IpoRiskFactor[];
   promoters: IpoPromoterEntry[];
+  otherDisclosures: IpoOtherDisclosure[];
   subscriptions: IpoSubscriptionSnapshot[];
   anchorAllocations: IpoAnchorAllocation[];
   allotmentInfo: IpoAllotmentInfo;
   listingPerformance: IpoListingPerformance | null;
   peers: IpoPeerEntry[];
+  researchProfile: IpoResearchProfile | null;
+  provenanceRecords: IpoDataProvenanceRecord[];
   computed: {
     postIssueMarketCapCr: number | null;
     latestPeriodLabel: string | null;
@@ -441,12 +650,21 @@ export interface IpoOverviewResponse {
     smeCount: number;
     openCount: number;
     upcomingCount: number;
+    confirmedUpcomingCount: number;
+    rhpFiledCount: number;
+    draftPipelineCount: number;
     closedCount: number;
     listedCount: number;
+    withdrawnCount: number;
+    enrichedCount: number;
+    financialsVerifiedCount: number;
     sampleCoverageNote: string;
   };
+  enrichmentProgress: IpoEnrichmentProgress;
   openIssues: IpoListSummary[];
   upcomingIssues: IpoListSummary[];
+  rhpFiledIssues: IpoListSummary[];
+  draftPipelineIssues: IpoListSummary[];
   closedIssues: IpoListSummary[];
   listedIssues: IpoListSummary[];
   announcements: IpoAnnouncementItem[];

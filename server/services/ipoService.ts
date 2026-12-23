@@ -101,15 +101,27 @@ function inferFilingStage(issue: IpoListSummary['issue']): 'drhp' | 'rhp' | 'pro
   if (v.includes('rhp') && !v.includes('drhp')) return 'rhp';
   if (v.includes('drhp')) return 'drhp';
   if (issue.status === 'listed') return 'prospectus';
-  if (issue.status === 'upcoming' || issue.status === 'open') return 'rhp';
-  if (issue.status === 'draft_filed') return 'drhp';
+  if (issue.status === 'rhp_filed' || issue.status === 'upcoming' || issue.status === 'open') return 'rhp';
+  if (issue.status === 'draft_filed' || issue.status === 'sebi_observations_received') return 'drhp';
   return null;
 }
 
 function toListSummary(
   row: ReturnType<typeof ipoStore.listAllIssuesWithMeta>[number]
 ): IpoListSummary {
-  const { issue, issuer, listingPerformance, financialCount, riskCount, docCount } = row;
+  const {
+    issue,
+    issuer,
+    listingPerformance,
+    financialCount,
+    riskCount,
+    docCount,
+    filingCount,
+    completeness,
+    hasBusinessOverview,
+    hasValuation,
+    hasProceeds,
+  } = row;
   const issuePrice = listingPerformance?.issuePrice ?? issue.issuePrice;
   return {
     issue,
@@ -124,8 +136,14 @@ function toListSummary(
     listingOpenPrice: listingPerformance?.listingOpenPrice ?? null,
     listingDayClosePrice: listingPerformance?.listingDayClosePrice ?? null,
     hasFinancials: financialCount > 0,
+    financialPeriodsCount: financialCount,
     riskCount,
     documentCount: docCount,
+    filingCount,
+    completeness,
+    hasBusinessOverview,
+    hasValuation,
+    hasProceeds,
     filingStage: inferFilingStage(issue),
     latestFilingDate: issue.provenance?.publicationDate ?? issue.listingDate ?? null,
     latestFilingUrl: issue.provenance?.sourceUrl ?? null,
@@ -239,30 +257,60 @@ export async function getIpoOverview(): Promise<IpoOverviewResponse> {
   const sourceHealth = ipoStore.listSourceRegistry();
   const yearWiseCoverage = ipoStore.getYearWiseCoverage();
   const archiveStats = ipoStore.getArchiveStats();
+  const enrichmentProgress = ipoStore.getEnrichmentProgress();
 
   const openIssues = all.filter((i) => i.issue.status === 'open');
-  const upcomingIssues = all.filter((i) =>
-    ['upcoming', 'announced', 'dates_awaited', 'draft_filed'].includes(i.issue.status)
+  const confirmedUpcomingIssues = all.filter((i) => i.issue.status === 'upcoming');
+  const rhpFiledIssues = all.filter((i) =>
+    ['rhp_filed', 'announced', 'dates_awaited'].includes(i.issue.status)
+  );
+  const draftPipelineIssues = all.filter((i) =>
+    ['draft_filed', 'sebi_observations_received'].includes(i.issue.status)
   );
   const closedIssues = all.filter((i) =>
     ['closed', 'allotment_pending', 'allotted'].includes(i.issue.status)
   );
   const listedIssues = all.filter((i) => i.issue.status === 'listed');
+  const withdrawnIssues = all.filter((i) => ['withdrawn', 'deferred'].includes(i.issue.status));
 
-  // Put deeply researched case studies first for listing showcase while keeping latest filings visible
+  const completenessRank = (c: IpoListSummary['completeness']) =>
+    c === 'research_complete'
+      ? 0
+      : c === 'financials_verified'
+        ? 1
+        : c === 'partially_enriched'
+          ? 2
+          : c === 'documents_available'
+            ? 3
+            : 4;
+
+  // Put deeply researched dossiers first for listing showcase while keeping latest filings visible
   const listedSorted = [...listedIssues].sort((a, b) => {
+    const cr = completenessRank(a.completeness) - completenessRank(b.completeness);
+    if (cr !== 0) return cr;
     if (a.hasFinancials !== b.hasFinancials) return a.hasFinancials ? -1 : 1;
     return (b.latestFilingDate ?? b.issue.listingDate ?? '').localeCompare(
       a.latestFilingDate ?? a.issue.listingDate ?? ''
     );
   });
 
-  const upcomingSorted = [...upcomingIssues].sort((a, b) => {
-    const rank = (s: IpoStatus) => (s === 'upcoming' ? 0 : s === 'announced' ? 1 : s === 'dates_awaited' ? 2 : 3);
-    const rd = rank(a.issue.status) - rank(b.issue.status);
-    if (rd !== 0) return rd;
+  const rhpSorted = [...rhpFiledIssues].sort((a, b) => {
+    const cr = completenessRank(a.completeness) - completenessRank(b.completeness);
+    if (cr !== 0) return cr;
     return (b.latestFilingDate ?? '').localeCompare(a.latestFilingDate ?? '');
   });
+
+  const draftSorted = [...draftPipelineIssues].sort((a, b) =>
+    (b.latestFilingDate ?? '').localeCompare(a.latestFilingDate ?? '')
+  );
+
+  const enrichedCount =
+    enrichmentProgress.byCompleteness.research_complete +
+    enrichmentProgress.byCompleteness.financials_verified +
+    enrichmentProgress.byCompleteness.partially_enriched;
+  const financialsVerifiedCount =
+    enrichmentProgress.byCompleteness.research_complete +
+    enrichmentProgress.byCompleteness.financials_verified;
 
   const withOpenPrice = listedIssues.filter((i) => i.listingGainOpenPct !== null);
   const positiveListingOpenCount = withOpenPrice.filter((i) => (i.listingGainOpenPct ?? 0) > 0).length;
@@ -290,14 +338,23 @@ export async function getIpoOverview(): Promise<IpoOverviewResponse> {
       mainboardCount: all.filter((i) => i.issue.marketSegment === 'mainboard').length,
       smeCount: all.filter((i) => i.issue.marketSegment === 'sme').length,
       openCount: openIssues.length,
-      upcomingCount: upcomingIssues.length,
+      upcomingCount: confirmedUpcomingIssues.length,
+      confirmedUpcomingCount: confirmedUpcomingIssues.length,
+      rhpFiledCount: rhpFiledIssues.length,
+      draftPipelineCount: draftPipelineIssues.length,
       closedCount: closedIssues.length,
       listedCount: listedIssues.length,
+      withdrawnCount: withdrawnIssues.length,
+      enrichedCount,
+      financialsVerifiedCount,
       sampleCoverageNote:
-        `Indexed from official SEBI Public Issues filings (${minYear}–${maxYear}): ${archiveStats.deduplicatedSebiRecords.toLocaleString('en-IN')} deduplicated DRHP/RHP/Prospectus records plus ${archiveStats.deepCaseStudyCount} deep 14-section case studies. Live exchange bid books and SME exchange-only filings require licensed NSE/BSE feeds and are linked officially.`,
+        `${all.length.toLocaleString('en-IN')} SEBI filing-backed IPO records (${minYear}–${maxYear}): ${enrichmentProgress.totalDocumentsParsed} official SEBI PDFs parsed in full (${enrichmentProgress.byCompleteness.research_complete} Research Complete, ${enrichmentProgress.byCompleteness.financials_verified} Financials Verified, ${enrichmentProgress.byCompleteness.partially_enriched} Partially Enriched); remaining ${enrichmentProgress.byCompleteness.documents_available.toLocaleString('en-IN')} indexed with direct official SEBI document links.`,
     },
+    enrichmentProgress,
     openIssues: openIssues.slice(0, 20),
-    upcomingIssues: upcomingSorted.slice(0, 24),
+    upcomingIssues: confirmedUpcomingIssues.slice(0, 24),
+    rhpFiledIssues: rhpSorted.slice(0, 24),
+    draftPipelineIssues: draftSorted.slice(0, 24),
     closedIssues: closedIssues.slice(0, 20),
     listedIssues: listedSorted.slice(0, 24),
     announcements,
@@ -318,7 +375,7 @@ export async function getIpoOverview(): Promise<IpoOverviewResponse> {
       avgIssueSizeCr: sizes.length > 0 ? Math.round((totalCapitalRaisedCr / sizes.length) * 100) / 100 : null,
       coveragePeriod: `Official SEBI Public Issues Index (${minYear}–${maxYear})`,
       methodologyNote:
-        'Total record counts reflect all indexed SEBI DRHP/RHP/Prospectus filings and deep case studies in SQLite. Price-return aggregates reflect ONLY records with verified exchange issue & listing prices — unverified filings are excluded rather than estimated.',
+        'Total record counts reflect all indexed SEBI DRHP/RHP/Prospectus filings and enriched PDF dossiers in SQLite. Confirmed Upcoming strictly counts issues with verified bidding dates — DRHP filings are separated under Draft Pipeline and undated RHPs under RHP Filed (Dates Awaited).',
     },
     yearWiseCoverage,
     archiveMetadata: {
@@ -328,7 +385,7 @@ export async function getIpoOverview(): Promise<IpoOverviewResponse> {
       deduplicatedSebiRecords: archiveStats.deduplicatedSebiRecords,
       deepCaseStudyCount: archiveStats.deepCaseStudyCount,
       smeCoverageNote:
-        'SEBI ROC filings primarily cover Mainboard public issues. Exchange-only SME issues (NSE Emerge / BSE SME) are not fully indexed because exchange terms restrict automated scraping.',
+        'SEBI ROC filings primarily cover Mainboard public issues plus select SME filings. Exchange-only SME issues (NSE Emerge / BSE SME) are not fully indexed because exchange terms restrict automated scraping.',
     },
   };
 }
@@ -337,12 +394,13 @@ export function queryIpoIssues(params: {
   q?: string;
   segment?: IpoMarketSegment | 'all';
   status?: IpoStatus | 'all';
-  category?: 'open' | 'upcoming' | 'past' | 'all';
+  category?: 'open' | 'upcoming' | 'rhp_filed' | 'pipeline' | 'past' | 'enriched' | 'all';
   stage?: 'drhp' | 'rhp' | 'prospectus' | 'all';
+  completeness?: IpoListSummary['completeness'] | 'all';
   year?: string;
   industry?: string;
   outcome?: 'all' | 'positive' | 'negative';
-  sort?: 'date' | 'issue_size' | 'name';
+  sort?: 'date' | 'issue_size' | 'name' | 'completeness';
   dir?: 'asc' | 'desc';
   page?: number;
   pageSize?: number;
@@ -352,6 +410,7 @@ export function queryIpoIssues(params: {
   const status = params.status && params.status !== 'all' ? params.status : null;
   const category = params.category && params.category !== 'all' ? params.category : null;
   const stage = params.stage && params.stage !== 'all' ? params.stage : null;
+  const completeness = params.completeness && params.completeness !== 'all' ? params.completeness : null;
   const year = params.year && params.year !== 'all' ? params.year : null;
   const industry = params.industry && params.industry !== 'all' ? params.industry : null;
   const sort = params.sort ?? 'date';
@@ -362,13 +421,42 @@ export function queryIpoIssues(params: {
   const industries = Array.from(new Set(all.map((i) => i.industry))).sort();
   const years = yearWiseCoverage.map((y) => String(y.year));
 
+  const completenessRank = (c: IpoListSummary['completeness']) =>
+    c === 'research_complete'
+      ? 5
+      : c === 'financials_verified'
+        ? 4
+        : c === 'partially_enriched'
+          ? 3
+          : c === 'documents_available'
+            ? 2
+            : c === 'metadata_only'
+              ? 1
+              : 0;
+
   const filtered = all.filter((item) => {
     if (segment && item.issue.marketSegment !== segment) return false;
     if (status && item.issue.status !== status) return false;
+    if (completeness && item.completeness !== completeness) return false;
     if (category === 'open' && item.issue.status !== 'open') return false;
+    if (category === 'upcoming' && item.issue.status !== 'upcoming') return false;
     if (
-      category === 'upcoming' &&
-      !['upcoming', 'announced', 'dates_awaited', 'draft_filed'].includes(item.issue.status)
+      category === 'rhp_filed' &&
+      !['rhp_filed', 'announced', 'dates_awaited'].includes(item.issue.status)
+    ) {
+      return false;
+    }
+    if (
+      category === 'pipeline' &&
+      !['draft_filed', 'sebi_observations_received', 'rhp_filed', 'announced', 'dates_awaited'].includes(
+        item.issue.status
+      )
+    ) {
+      return false;
+    }
+    if (
+      category === 'enriched' &&
+      !['research_complete', 'financials_verified', 'partially_enriched'].includes(item.completeness)
     ) {
       return false;
     }
@@ -395,13 +483,18 @@ export function queryIpoIssues(params: {
       return false;
     }
     if (q) {
-      const hay = `${item.issue.displayName} ${item.issue.nseSymbol ?? ''} ${item.industry} ${item.sector} ${item.issuerSummary} ${item.filingStage ?? ''}`.toLowerCase();
+      const hay = `${item.issue.displayName} ${item.issue.nseSymbol ?? ''} ${item.issue.cin ?? ''} ${item.industry} ${item.sector} ${item.issuerSummary} ${item.filingStage ?? ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
   filtered.sort((a, b) => {
+    if (sort === 'completeness') {
+      const diff = completenessRank(a.completeness) - completenessRank(b.completeness);
+      if (diff !== 0) return diff * dir;
+      return (b.latestFilingDate ?? '').localeCompare(a.latestFilingDate ?? '');
+    }
     if (sort === 'name') {
       return a.issue.displayName.localeCompare(b.issue.displayName) * dir;
     }
@@ -487,6 +580,14 @@ export function getIpoDetailBySlug(slug: string): IpoDetailResponse | null {
   return {
     ...partial,
     brief: buildIpoDeterministicBrief(partial),
+  };
+}
+
+export function getIpoProgressPayload() {
+  return {
+    progress: ipoStore.getEnrichmentProgress(),
+    yearWiseCoverage: ipoStore.getYearWiseCoverage(),
+    archiveStats: ipoStore.getArchiveStats(),
   };
 }
 

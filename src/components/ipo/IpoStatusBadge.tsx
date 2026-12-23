@@ -1,21 +1,54 @@
 import React, { useState } from 'react';
 import { HelpCircle, ChevronDown, ChevronUp } from 'lucide-react';
-import type { IpoDataStatus, IpoStatus } from '../../types/ipo';
+import type { IpoDataStatus, IpoResearchCompleteness, IpoStatus } from '../../types/ipo';
 import { findIpoGlossaryItem } from '../../data/ipoEducationData';
 import { cn } from '../../utils/cn';
 
 const STATUS_LABELS: Record<IpoStatus, string> = {
-  draft_filed: 'Draft Filed',
+  draft_filed: 'DRHP Draft Filed',
+  sebi_observations_received: 'SEBI Observations',
+  rhp_filed: 'RHP Filed (Dates Awaited)',
   announced: 'Announced',
   dates_awaited: 'Dates Awaited',
-  upcoming: 'Upcoming',
+  upcoming: 'Confirmed Upcoming',
   open: 'Open',
   closed: 'Closed',
   allotment_pending: 'Allotment Pending',
   allotted: 'Allotted',
-  listed: 'Listed',
+  listed: 'Listed / Prospectus',
   withdrawn: 'Withdrawn',
   deferred: 'Deferred',
+};
+
+const COMPLETENESS_META: Record<IpoResearchCompleteness, { label: string; cls: string }> = {
+  research_complete: {
+    label: 'Research Complete',
+    cls: 'border-nm-green/45 bg-nm-green/15 text-nm-green',
+  },
+  financials_verified: {
+    label: 'Financials Verified',
+    cls: 'border-nm-green/35 bg-nm-green/10 text-nm-green',
+  },
+  partially_enriched: {
+    label: 'Partially Enriched',
+    cls: 'border-nm-blue/40 bg-nm-blue/10 text-nm-blue',
+  },
+  documents_available: {
+    label: 'Docs Available',
+    cls: 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary',
+  },
+  metadata_only: {
+    label: 'Metadata Only',
+    cls: 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-muted',
+  },
+  manual_review_required: {
+    label: 'Manual Review',
+    cls: 'border-nm-amber/40 bg-nm-amber/10 text-nm-amber',
+  },
+  source_unavailable: {
+    label: 'Source Unavailable',
+    cls: 'border-nm-red/40 bg-nm-red/10 text-nm-red',
+  },
 };
 
 const DATA_STATUS_META: Record<IpoDataStatus, { label: string; cls: string }> = {
@@ -49,11 +82,15 @@ export function IpoStatusBadge({ status, className }: { status: IpoStatus; class
   const tone =
     status === 'open'
       ? 'border-nm-blue/45 bg-nm-blue/10 text-nm-blue'
-      : status === 'listed'
-        ? 'border-nm-border bg-nm-bg-elevated text-nm-text-primary'
-        : status === 'withdrawn' || status === 'deferred'
-          ? 'border-nm-amber/40 bg-nm-amber/10 text-nm-amber'
-          : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary';
+      : status === 'upcoming'
+        ? 'border-nm-green/45 bg-nm-green/10 text-nm-green'
+        : status === 'rhp_filed' || status === 'sebi_observations_received'
+          ? 'border-nm-blue/35 bg-nm-blue/[0.08] text-nm-blue'
+          : status === 'listed'
+            ? 'border-nm-border bg-nm-bg-elevated text-nm-text-primary'
+            : status === 'withdrawn' || status === 'deferred'
+              ? 'border-nm-amber/40 bg-nm-amber/10 text-nm-amber'
+              : 'border-nm-border-subtle bg-nm-bg-secondary text-nm-text-secondary';
 
   return (
     <span
@@ -63,7 +100,28 @@ export function IpoStatusBadge({ status, className }: { status: IpoStatus; class
         className
       )}
     >
-      {STATUS_LABELS[status]}
+      {STATUS_LABELS[status] ?? status}
+    </span>
+  );
+}
+
+export function IpoCompletenessBadge({
+  completeness,
+  className,
+}: {
+  completeness: IpoResearchCompleteness;
+  className?: string;
+}) {
+  const meta = COMPLETENESS_META[completeness] ?? COMPLETENESS_META.metadata_only;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center rounded border px-2 py-0.5 font-mono text-[10px] font-medium whitespace-nowrap',
+        meta.cls,
+        className
+      )}
+    >
+      {meta.label}
     </span>
   );
 }

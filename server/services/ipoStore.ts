@@ -7,28 +7,41 @@ import type {
   IpoAllotmentInfo,
   IpoAnchorAllocation,
   IpoAnnouncementItem,
+  IpoBusinessSegment,
+  IpoDataProvenanceRecord,
   IpoDocument,
+  IpoEnrichmentProgress,
+  IpoExtractionJob,
+  IpoFiling,
+  IpoFinancialMetric,
   IpoFinancialPeriod,
   IpoIssue,
   IpoIssuer,
   IpoListingPerformance,
+  IpoOtherDisclosure,
   IpoPeerEntry,
   IpoPromoterEntry,
+  IpoResearchCompleteness,
+  IpoResearchProfile,
   IpoRiskFactor,
   IpoSourceRegistryItem,
   IpoSubscriptionSnapshot,
   IpoSyncLog,
   IpoTimelineEvent,
   IpoUseOfProceedsItem,
+  IpoValuationMetric,
   IpoYearCoverageEntry,
 } from '../../src/types/ipo.ts';
 import type { SebiArchivePayload } from '../scripts/ipoBackfill.ts';
+import type { ExtractedIpoEnrichment } from './ipoPdfExtractor.ts';
 
 const __ipoStoreDir = path.dirname(fileURLToPath(import.meta.url));
 const SEBI_ARCHIVE_JSON_PATH = path.resolve(__ipoStoreDir, '../data/sebiIpoArchive.json');
+const SEBI_ENRICHED_SNAPSHOT_PATH = path.resolve(__ipoStoreDir, '../data/sebiEnrichedProfiles.json');
 
 const IPO_DB_PATH =
-  process.env.IPO_DB_PATH || path.join(os.tmpdir(), 'northman-ipo.sqlite');
+  process.env.IPO_DB_PATH ||
+  path.resolve(__ipoStoreDir, '../data/northman-ipo.sqlite');
 
 const SEED_TIMESTAMP = '2026-12-21T00:00:00.000Z';
 
@@ -284,14 +297,23 @@ export class IpoSqliteStore {
   };
 
   constructor(dbPath = IPO_DB_PATH) {
+    if (dbPath !== ':memory:') {
+      const dbDir = path.dirname(dbPath);
+      if (!fs.existsSync(dbDir)) {
+        fs.mkdirSync(dbDir, { recursive: true });
+      }
+    }
     this.db = new DatabaseSync(dbPath);
     if (dbPath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;');
+      this.db.exec('PRAGMA busy_timeout = 5000;');
     }
     this.initSchema();
     this.seedRegistryIfNeeded();
     this.seedVerifiedReferenceRecords();
     this.seedSebiArchiveRecords();
+    this.migrateLegacyStatusesAndFilings();
+    this.loadEnrichedProfilesSnapshot();
   }
 
   private initSchema() {
@@ -417,6 +439,83 @@ export class IpoSqliteStore {
         items_ingested INTEGER NOT NULL,
         message TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS ipo_filings (
+        id TEXT PRIMARY KEY,
+        issue_id TEXT NOT NULL,
+        issuer_id TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        filing_date TEXT,
+        ambiguous_match_flag INTEGER NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ipo_filings_issue ON ipo_filings(issue_id);
+      CREATE INDEX IF NOT EXISTS idx_ipo_filings_issuer ON ipo_filings(issuer_id);
+      CREATE INDEX IF NOT EXISTS idx_ipo_filings_stage ON ipo_filings(stage);
+
+      CREATE TABLE IF NOT EXISTS ipo_business_segments (
+        id TEXT PRIMARY KEY,
+        issue_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ipo_segments_issue ON ipo_business_segments(issue_id);
+
+      CREATE TABLE IF NOT EXISTS ipo_financial_metrics (
+        id TEXT PRIMARY KEY,
+        issue_id TEXT NOT NULL,
+        period_id TEXT NOT NULL,
+        metric_key TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ipo_fin_metrics_issue ON ipo_financial_metrics(issue_id);
+
+      CREATE TABLE IF NOT EXISTS ipo_valuation_metrics (
+        id TEXT PRIMARY KEY,
+        issue_id TEXT NOT NULL,
+        metric_key TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ipo_val_metrics_issue ON ipo_valuation_metrics(issue_id);
+
+      CREATE TABLE IF NOT EXISTS ipo_other_disclosures (
+        id TEXT PRIMARY KEY,
+        issue_id TEXT NOT NULL,
+        category TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ipo_other_disc_issue ON ipo_other_disclosures(issue_id);
+
+      CREATE TABLE IF NOT EXISTS ipo_research_profiles (
+        issue_id TEXT PRIMARY KEY,
+        completeness TEXT NOT NULL,
+        extraction_status TEXT NOT NULL,
+        last_extracted_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ipo_profile_completeness ON ipo_research_profiles(completeness);
+
+      CREATE TABLE IF NOT EXISTS ipo_extraction_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue_id TEXT NOT NULL,
+        filing_id TEXT,
+        source_url TEXT NOT NULL,
+        pdf_url TEXT,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 1,
+        pages_parsed INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_ipo_jobs_issue ON ipo_extraction_jobs(issue_id);
+
+      CREATE TABLE IF NOT EXISTS ipo_data_provenance (
+        id TEXT PRIMARY KEY,
+        issue_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ipo_prov_issue ON ipo_data_provenance(issue_id);
     `);
   }
 
@@ -1343,6 +1442,15 @@ export class IpoSqliteStore {
           },
         };
 
+        const correctedStatus: IpoIssue['status'] =
+          rec.status === 'withdrawn'
+            ? 'withdrawn'
+            : rec.highestStage === 'prospectus'
+              ? 'listed'
+              : rec.highestStage === 'rhp'
+                ? 'rhp_filed'
+                : 'draft_filed';
+
         const issue: IpoIssue = {
           id: rec.id,
           issuerId: issuer.id,
@@ -1352,7 +1460,7 @@ export class IpoSqliteStore {
           currency: 'INR',
           marketSegment: rec.marketSegment,
           issueType: 'Public Issue (SEBI Filing)',
-          status: rec.status,
+          status: correctedStatus,
           priceBandLow: null,
           priceBandHigh: null,
           issuePrice: null,
@@ -1469,6 +1577,611 @@ export class IpoSqliteStore {
     });
   }
 
+  private migrateLegacyStatusesAndFilings() {
+    // 1. Repair legacy SEBI RHP rows mistakenly labeled 'upcoming' without confirmed dates
+    const legacyUpcoming = this.db
+      .prepare("SELECT id, payload_json FROM ipo_issues WHERE id LIKE 'sebi-%' AND status = 'upcoming' AND open_date IS NULL")
+      .all() as Array<{ id: string; payload_json: string }>;
+    if (legacyUpcoming.length > 0) {
+      const updStmt = this.db.prepare('UPDATE ipo_issues SET status = ?, payload_json = ? WHERE id = ?');
+      this.db.exec('BEGIN');
+      try {
+        for (const row of legacyUpcoming) {
+          const iss = JSON.parse(row.payload_json) as IpoIssue;
+          iss.status = 'rhp_filed';
+          updStmt.run('rhp_filed', JSON.stringify(iss), row.id);
+        }
+        this.db.exec('COMMIT');
+      } catch {
+        this.db.exec('ROLLBACK');
+      }
+    }
+
+    // 2. Idempotently populate ipo_filings from ipo_documents when missing
+    const existingFilings = this.db.prepare('SELECT COUNT(*) AS c FROM ipo_filings').get() as { c: number };
+    const existingDocs = this.db.prepare('SELECT COUNT(*) AS c FROM ipo_documents').get() as { c: number };
+    if (existingFilings.c < existingDocs.c) {
+      const docs = this.db
+        .prepare(`
+          SELECT d.id, d.issue_id, d.payload_json, i.issuer_id
+          FROM ipo_documents d
+          JOIN ipo_issues i ON i.id = d.issue_id
+        `)
+        .all() as Array<{ id: string; issue_id: string; payload_json: string; issuer_id: string }>;
+
+      // Group dates per issue & stage to flag ambiguous matches (>365 days apart)
+      const stageDates = new Map<string, string[]>();
+      for (const row of docs) {
+        const doc = JSON.parse(row.payload_json) as IpoDocument;
+        const stage =
+          doc.docType === 'Final Prospectus' ? 'prospectus' : doc.docType === 'RHP' ? 'rhp' : doc.docType === 'DRHP' ? 'drhp' : 'other';
+        if (doc.filingDate) {
+          const key = `${row.issue_id}::${stage}`;
+          if (!stageDates.has(key)) stageDates.set(key, []);
+          stageDates.get(key)!.push(doc.filingDate);
+        }
+      }
+
+      const filStmt = this.db.prepare(`
+        INSERT INTO ipo_filings (id, issue_id, issuer_id, stage, filing_date, ambiguous_match_flag, payload_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO NOTHING
+      `);
+
+      this.db.exec('BEGIN');
+      try {
+        for (const row of docs) {
+          const doc = JSON.parse(row.payload_json) as IpoDocument;
+          const stage: IpoFiling['stage'] =
+            doc.docType === 'Final Prospectus'
+              ? 'prospectus'
+              : doc.docType === 'RHP'
+                ? 'rhp'
+                : doc.docType === 'DRHP'
+                  ? 'drhp'
+                  : doc.docType === 'Addendum'
+                    ? 'addendum'
+                    : 'other';
+          const dates = (stageDates.get(`${row.issue_id}::${stage}`) ?? []).sort();
+          let ambiguous = false;
+          if (dates.length >= 2) {
+            const firstMs = Date.parse(dates[0]);
+            const lastMs = Date.parse(dates[dates.length - 1]);
+            if (Number.isFinite(firstMs) && Number.isFinite(lastMs) && lastMs - firstMs > 365 * 86_400_000) {
+              ambiguous = true;
+            }
+          }
+          const filing: IpoFiling = {
+            id: `fil-${row.id}`,
+            issueId: row.issue_id,
+            issuerId: row.issuer_id,
+            stage,
+            filingType: doc.docType,
+            filingDate: doc.filingDate,
+            title: doc.title,
+            sebiHtmlUrl: doc.officialUrl,
+            pdfUrl: doc.pdfUrl ?? null,
+            documentVersion: doc.version,
+            isFinalAuthoritative: stage === 'prospectus',
+            dedupMethod: 'normalized_issuer_name_and_year',
+            dedupConfidence: ambiguous ? 'review_required' : 'high',
+            ambiguousMatchFlag: ambiguous,
+            notes: ambiguous
+              ? 'Multiple filings of the same stage >365 days apart — review before merging.'
+              : doc.note,
+          };
+          filStmt.run(
+            filing.id,
+            filing.issueId,
+            filing.issuerId,
+            filing.stage,
+            filing.filingDate,
+            ambiguous ? 1 : 0,
+            JSON.stringify(filing)
+          );
+        }
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        console.error('Failed to migrate ipo_filings:', err);
+      }
+    }
+
+    // 3. Seed baseline ipo_research_profiles for any issue missing one
+    const missingProfiles = this.db
+      .prepare(`
+        SELECT i.id,
+               COALESCE(fc.cnt, 0) AS fin_cnt,
+               COALESCE(rc.cnt, 0) AS risk_cnt,
+               COALESCE(uc.cnt, 0) AS uop_cnt,
+               COALESCE(pc.cnt, 0) AS pr_cnt,
+               COALESCE(dc.cnt, 0) AS doc_cnt
+        FROM ipo_issues i
+        LEFT JOIN ipo_research_profiles rp ON rp.issue_id = i.id
+        LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_financial_periods GROUP BY issue_id) fc ON fc.issue_id = i.id
+        LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_risk_factors GROUP BY issue_id) rc ON rc.issue_id = i.id
+        LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_use_of_proceeds GROUP BY issue_id) uc ON uc.issue_id = i.id
+        LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_promoters GROUP BY issue_id) pc ON pc.issue_id = i.id
+        LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_documents GROUP BY issue_id) dc ON dc.issue_id = i.id
+        WHERE rp.issue_id IS NULL
+      `)
+      .all() as Array<{ id: string; fin_cnt: number; risk_cnt: number; uop_cnt: number; pr_cnt: number; doc_cnt: number }>;
+
+    if (missingProfiles.length > 0) {
+      const rpStmt = this.db.prepare(`
+        INSERT INTO ipo_research_profiles (issue_id, completeness, extraction_status, last_extracted_at, payload_json)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(issue_id) DO NOTHING
+      `);
+      const now = new Date().toISOString();
+      this.db.exec('BEGIN');
+      try {
+        for (const m of missingProfiles) {
+          const finCnt = Number(m.fin_cnt);
+          const docCnt = Number(m.doc_cnt);
+          const riskCnt = Number(m.risk_cnt);
+          const isSeededRich = !m.id.startsWith('sebi-');
+          const completeness: IpoResearchCompleteness =
+            finCnt > 0
+              ? 'partially_enriched'
+              : isSeededRich || riskCnt > 0
+                ? 'partially_enriched'
+                : docCnt > 0
+                  ? 'documents_available'
+                  : 'metadata_only';
+          const reason =
+            completeness === 'documents_available'
+              ? 'Official SEBI filing URL indexed; PDF extraction not yet executed.'
+              : completeness === 'partially_enriched'
+                ? 'Baseline archival summary populated; awaiting full official SEBI PDF extraction.'
+                : 'Filing index metadata only.';
+          const profile: IpoResearchProfile = {
+            issueId: m.id,
+            completeness,
+            completenessReason: reason,
+            cin: null,
+            isin: null,
+            exchangeIdentifier: null,
+            primaryDocType: null,
+            primaryDocVersion: null,
+            sebiHtmlUrl: null,
+            pdfUrlResolved: null,
+            pdfPageCount: null,
+            pdfBytes: null,
+            pdfSha256: null,
+            scannedOrUnreadable: false,
+            extractionStatus: 'not_attempted',
+            extractionNotes: [],
+            conflictNotes: [],
+            verifiedFinancialPeriodsCount: finCnt,
+            riskFactorsCount: riskCnt,
+            objectsCount: Number(m.uop_cnt),
+            promotersCount: Number(m.pr_cnt),
+            otherDisclosuresCount: 0,
+            businessModelPopulated: isSeededRich,
+            lastExtractedAt: null,
+            updatedAt: now,
+          };
+          rpStmt.run(m.id, completeness, 'not_attempted', null, JSON.stringify(profile));
+        }
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        console.error('Failed to seed baseline research profiles:', err);
+      }
+    }
+  }
+
+  private loadEnrichedProfilesSnapshot() {
+    if (!fs.existsSync(SEBI_ENRICHED_SNAPSHOT_PATH)) return;
+    let payload: { generatedAt?: string; profiles?: ExtractedIpoEnrichment[] };
+    try {
+      payload = JSON.parse(fs.readFileSync(SEBI_ENRICHED_SNAPSHOT_PATH, 'utf8')) as {
+        generatedAt?: string;
+        profiles?: ExtractedIpoEnrichment[];
+      };
+    } catch {
+      return;
+    }
+    if (!Array.isArray(payload.profiles) || payload.profiles.length === 0) return;
+
+    this.db.exec('BEGIN');
+    try {
+      for (const item of payload.profiles) {
+        this.saveEnrichmentResultInner(item);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      console.error('Failed to hydrate SEBI enriched profiles snapshot:', err);
+    }
+  }
+
+  saveEnrichmentResult(item: ExtractedIpoEnrichment) {
+    this.db.exec('BEGIN');
+    try {
+      this.saveEnrichmentResultInner(item);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  private saveEnrichmentResultInner(item: ExtractedIpoEnrichment) {
+    const issueRow = this.db
+      .prepare('SELECT id, issuer_id, payload_json FROM ipo_issues WHERE id = ? OR slug = ?')
+      .get(item.issueId, item.slug) as { id: string; issuer_id: string; payload_json: string } | undefined;
+    if (!issueRow) return;
+
+    const issueId = issueRow.id;
+    const issuerId = issueRow.issuer_id;
+    const issue = JSON.parse(issueRow.payload_json) as IpoIssue;
+
+    // 1. Patch Issuer (preserve verified manual fields where extracted is null)
+    const issuerRow = this.db
+      .prepare('SELECT payload_json FROM ipo_issuers WHERE id = ?')
+      .get(issuerId) as { payload_json: string } | undefined;
+    if (issuerRow) {
+      const issuer = JSON.parse(issuerRow.payload_json) as IpoIssuer;
+      const p = item.issuerPatch;
+      const nextIssuer: IpoIssuer = {
+        ...issuer,
+        cin: p.cin ?? issuer.cin,
+        isin: p.isin ?? issuer.isin ?? null,
+        sector:
+          p.sector && !/unclassified/i.test(p.sector)
+            ? p.sector
+            : issuer.sector,
+        industry:
+          p.industry && !/awaiting|pending/i.test(p.industry)
+            ? p.industry
+            : issuer.industry,
+        headquarters: p.headquarters ?? issuer.headquarters,
+        foundedYear: p.foundedYear ?? issuer.foundedYear,
+        websiteUrl: p.websiteUrl ?? issuer.websiteUrl,
+        shortSummary:
+          p.shortSummary && p.shortSummary.length > 60 && issueId.startsWith('sebi-')
+            ? p.shortSummary
+            : issuer.shortSummary,
+        businessModel: {
+          ...issuer.businessModel,
+          whatItDoes: p.businessModel?.whatItDoes ?? issuer.businessModel.whatItDoes,
+          revenueModel: p.businessModel?.revenueModel ?? issuer.businessModel.revenueModel,
+          customerGroups: p.businessModel?.customerGroups ?? issuer.businessModel.customerGroups,
+          geography: p.businessModel?.geography ?? issuer.businessModel.geography,
+          keySegments:
+            p.businessModel?.keySegments && p.businessModel.keySegments.length > 0
+              ? p.businessModel.keySegments
+              : issuer.businessModel.keySegments,
+          operationalScale: p.businessModel?.operationalScale ?? issuer.businessModel.operationalScale,
+          subsidiaries: p.businessModel?.subsidiaries ?? issuer.businessModel.subsidiaries,
+          distributionModel: p.businessModel?.distributionModel ?? issuer.businessModel.distributionModel,
+          industryPosition: p.businessModel?.industryPosition ?? issuer.businessModel.industryPosition,
+          issuerClaimDisclosure:
+            p.businessModel?.issuerClaimDisclosure ?? issuer.businessModel.issuerClaimDisclosure,
+        },
+        provenance: {
+          ...issuer.provenance,
+          sourceUrl: item.pdfUrl ?? item.sebiHtmlUrl ?? issuer.provenance.sourceUrl,
+          documentVersion: item.docVersion || issuer.provenance.documentVersion,
+          lastValidatedAt: item.researchProfile.lastExtractedAt ?? issuer.provenance.lastValidatedAt,
+        },
+      };
+      this.db
+        .prepare('UPDATE ipo_issuers SET sector = ?, industry = ?, payload_json = ? WHERE id = ?')
+        .run(nextIssuer.sector, nextIssuer.industry, JSON.stringify(nextIssuer), issuerId);
+    }
+
+    // 2. Patch Issue (preserve verified confirmed dates / issue price / listing exchange fields)
+    const ip = item.issuePatch;
+    const nextIssue: IpoIssue = {
+      ...issue,
+      cin: ip.cin ?? issue.cin ?? null,
+      isin: ip.isin ?? issue.isin ?? null,
+      completeness: item.completeness,
+      issueType: ip.issueType && ip.issueType !== 'Public Issue' ? ip.issueType : issue.issueType,
+      priceBandLow: issue.priceBandLow ?? ip.priceBandLow ?? null,
+      priceBandHigh: issue.priceBandHigh ?? ip.priceBandHigh ?? null,
+      issuePrice: issue.issuePrice ?? ip.issuePrice ?? null,
+      faceValue: issue.faceValue ?? ip.faceValue ?? null,
+      lotSize: issue.lotSize ?? ip.lotSize ?? null,
+      minApplicationAmount: issue.minApplicationAmount ?? ip.minApplicationAmount ?? null,
+      totalIssueSizeCr: issue.totalIssueSizeCr ?? ip.totalIssueSizeCr ?? null,
+      freshIssueCr: issue.freshIssueCr !== null ? issue.freshIssueCr : (ip.freshIssueCr ?? null),
+      ofsCr: issue.ofsCr !== null ? issue.ofsCr : (ip.ofsCr ?? null),
+      exchanges:
+        ip.exchanges && ip.exchanges.length > 0 && issueId.startsWith('sebi-')
+          ? ip.exchanges
+          : issue.exchanges,
+      leadManagers:
+        ip.leadManagers && ip.leadManagers.length > 0
+          ? ip.leadManagers
+          : issue.leadManagers,
+      registrarName: issue.registrarName ?? ip.registrarName ?? null,
+      registrarUrl: issue.registrarUrl ?? ip.registrarUrl ?? null,
+      issueSizeNote: ip.issueSizeNote ?? issue.issueSizeNote ?? null,
+      dataStatus:
+        item.completeness === 'research_complete' || item.completeness === 'financials_verified'
+          ? 'verified'
+          : issue.dataStatus,
+    };
+    this.db
+      .prepare('UPDATE ipo_issues SET payload_json = ? WHERE id = ?')
+      .run(JSON.stringify(nextIssue), issueId);
+
+    // 3. Patch/Upsert Primary Authoritative Document & update ipo_filings pdf_url
+    const docRows = this.db
+      .prepare('SELECT id, payload_json FROM ipo_documents WHERE issue_id = ?')
+      .all(issueId) as Array<{ id: string; payload_json: string }>;
+    let matchedDoc = false;
+    const updDoc = this.db.prepare('UPDATE ipo_documents SET payload_json = ? WHERE id = ?');
+    for (const dr of docRows) {
+      const doc = JSON.parse(dr.payload_json) as IpoDocument;
+      if (doc.officialUrl === item.sebiHtmlUrl || (docRows.length === 1 && item.pdfUrl)) {
+        const nextDoc: IpoDocument = {
+          ...doc,
+          officialUrl: item.sebiHtmlUrl,
+          pdfUrl: item.documentPatch.pdfUrl ?? doc.pdfUrl ?? null,
+          pageCount: item.documentPatch.pageCount ?? doc.pageCount ?? null,
+          fileSizeBytes: item.documentPatch.fileSizeBytes ?? doc.fileSizeBytes ?? null,
+          sha256: item.documentPatch.sha256 ?? doc.sha256 ?? null,
+          extractionStatus: item.documentPatch.extractionStatus ?? doc.extractionStatus,
+          isPrimaryAuthoritative: true,
+        };
+        updDoc.run(JSON.stringify(nextDoc), dr.id);
+        matchedDoc = true;
+      }
+    }
+    if (!matchedDoc) {
+      const newDoc: IpoDocument = {
+        id: `${issueId}-doc-primary`,
+        issueId,
+        docType: item.docType,
+        title: `${nextIssue.displayName} — ${item.docType} (Official SEBI PDF)`,
+        version: item.docVersion,
+        filingDate: nextIssue.listingDate,
+        officialUrl: item.sebiHtmlUrl,
+        verificationStatus: item.pdfUrl ? 'verified' : 'unavailable',
+        note: 'Resolved directly from official SEBI public issues filing page.',
+        pdfUrl: item.pdfUrl,
+        pageCount: item.pdfPageCount,
+        fileSizeBytes: item.pdfBytes || null,
+        sha256: item.pdfSha256,
+        extractionStatus: item.documentPatch.extractionStatus ?? 'extracted',
+        isPrimaryAuthoritative: true,
+      };
+      this.db
+        .prepare('INSERT INTO ipo_documents (id, issue_id, payload_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json')
+        .run(newDoc.id, issueId, JSON.stringify(newDoc));
+    }
+
+    // Update/insert primary filing with resolved PDF URL
+    if (item.pdfUrl) {
+      const filRows = this.db
+        .prepare('SELECT id, payload_json FROM ipo_filings WHERE issue_id = ?')
+        .all(issueId) as Array<{ id: string; payload_json: string }>;
+      let matchedFil = false;
+      const updFil = this.db.prepare('UPDATE ipo_filings SET payload_json = ? WHERE id = ?');
+      for (const fr of filRows) {
+        const f = JSON.parse(fr.payload_json) as IpoFiling;
+        if (f.sebiHtmlUrl === item.sebiHtmlUrl) {
+          f.pdfUrl = item.pdfUrl;
+          f.isFinalAuthoritative = item.docType === 'Final Prospectus';
+          updFil.run(JSON.stringify(f), fr.id);
+          matchedFil = true;
+        }
+      }
+      if (!matchedFil) {
+        const stage: IpoFiling['stage'] =
+          item.docType === 'Final Prospectus' ? 'prospectus' : item.docType === 'RHP' ? 'rhp' : 'drhp';
+        const fil: IpoFiling = {
+          id: `fil-${issueId}-primary`,
+          issueId,
+          issuerId,
+          stage,
+          filingType: item.docType,
+          filingDate: nextIssue.listingDate,
+          title: `${nextIssue.displayName} — ${item.docType}`,
+          sebiHtmlUrl: item.sebiHtmlUrl,
+          pdfUrl: item.pdfUrl,
+          documentVersion: item.docVersion,
+          isFinalAuthoritative: stage === 'prospectus',
+          dedupMethod: 'direct_sebi_url_verified',
+          dedupConfidence: 'high',
+          ambiguousMatchFlag: false,
+          notes: 'Primary authoritative SEBI filing resolved and parsed.',
+        };
+        this.db
+          .prepare(`
+            INSERT INTO ipo_filings (id, issue_id, issuer_id, stage, filing_date, ambiguous_match_flag, payload_json)
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+            ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json
+          `)
+          .run(fil.id, issueId, issuerId, fil.stage, fil.filingDate, JSON.stringify(fil));
+      }
+    }
+
+    // 4. Replace extracted child collections only when extractor returned non-empty data
+    if (item.businessSegments.length > 0) {
+      this.db.prepare('DELETE FROM ipo_business_segments WHERE issue_id = ?').run(issueId);
+      const segStmt = this.db.prepare('INSERT INTO ipo_business_segments (id, issue_id, payload_json) VALUES (?, ?, ?)');
+      for (const s of item.businessSegments) segStmt.run(s.id, issueId, JSON.stringify({ ...s, issueId }));
+    }
+
+    if (item.financialPeriods.length > 0) {
+      this.db.prepare('DELETE FROM ipo_financial_periods WHERE issue_id = ?').run(issueId);
+      const finStmt = this.db.prepare('INSERT INTO ipo_financial_periods (id, issue_id, period_end_date, payload_json) VALUES (?, ?, ?, ?)');
+      for (const f of item.financialPeriods) {
+        finStmt.run(f.id, issueId, f.periodEndDate, JSON.stringify({ ...f, issueId }));
+      }
+    }
+
+    if (item.financialMetrics.length > 0) {
+      this.db.prepare('DELETE FROM ipo_financial_metrics WHERE issue_id = ?').run(issueId);
+      const fmStmt = this.db.prepare('INSERT INTO ipo_financial_metrics (id, issue_id, period_id, metric_key, payload_json) VALUES (?, ?, ?, ?, ?)');
+      for (const fm of item.financialMetrics) {
+        fmStmt.run(fm.id, issueId, fm.periodId, fm.metricKey, JSON.stringify({ ...fm, issueId }));
+      }
+    }
+
+    if (item.valuationMetrics.length > 0) {
+      this.db.prepare('DELETE FROM ipo_valuation_metrics WHERE issue_id = ?').run(issueId);
+      const vmStmt = this.db.prepare('INSERT INTO ipo_valuation_metrics (id, issue_id, metric_key, payload_json) VALUES (?, ?, ?, ?)');
+      for (const vm of item.valuationMetrics) {
+        vmStmt.run(vm.id, issueId, vm.metricKey, JSON.stringify({ ...vm, issueId }));
+      }
+    }
+
+    if (item.useOfProceeds.length > 0) {
+      this.db.prepare('DELETE FROM ipo_use_of_proceeds WHERE issue_id = ?').run(issueId);
+      const uopStmt = this.db.prepare('INSERT INTO ipo_use_of_proceeds (id, issue_id, payload_json) VALUES (?, ?, ?)');
+      for (const u of item.useOfProceeds) uopStmt.run(u.id, issueId, JSON.stringify({ ...u, issueId }));
+    }
+
+    if (item.riskFactors.length > 0) {
+      this.db.prepare('DELETE FROM ipo_risk_factors WHERE issue_id = ?').run(issueId);
+      const rfStmt = this.db.prepare('INSERT INTO ipo_risk_factors (id, issue_id, payload_json) VALUES (?, ?, ?)');
+      for (const rf of item.riskFactors) rfStmt.run(rf.id, issueId, JSON.stringify({ ...rf, issueId }));
+    }
+
+    if (item.promoters.length > 0) {
+      this.db.prepare('DELETE FROM ipo_promoters WHERE issue_id = ?').run(issueId);
+      const prStmt = this.db.prepare('INSERT INTO ipo_promoters (id, issue_id, payload_json) VALUES (?, ?, ?)');
+      for (const pr of item.promoters) prStmt.run(pr.id, issueId, JSON.stringify({ ...pr, issueId }));
+    }
+
+    if (item.otherDisclosures.length > 0) {
+      this.db.prepare('DELETE FROM ipo_other_disclosures WHERE issue_id = ?').run(issueId);
+      const odStmt = this.db.prepare('INSERT INTO ipo_other_disclosures (id, issue_id, category, payload_json) VALUES (?, ?, ?, ?)');
+      for (const od of item.otherDisclosures) odStmt.run(od.id, issueId, od.category, JSON.stringify({ ...od, issueId }));
+    }
+
+    if (item.provenanceRecords.length > 0) {
+      this.db.prepare('DELETE FROM ipo_data_provenance WHERE issue_id = ?').run(issueId);
+      const pvStmt = this.db.prepare('INSERT INTO ipo_data_provenance (id, issue_id, entity_type, payload_json) VALUES (?, ?, ?, ?)');
+      for (const pv of item.provenanceRecords) pvStmt.run(pv.id, issueId, pv.entityType, JSON.stringify({ ...pv, issueId }));
+    }
+
+    // 5. Upsert Research Profile
+    const profile: IpoResearchProfile = {
+      ...item.researchProfile,
+      issueId,
+      completeness: item.completeness,
+    };
+    this.db
+      .prepare(`
+        INSERT INTO ipo_research_profiles (issue_id, completeness, extraction_status, last_extracted_at, payload_json)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(issue_id) DO UPDATE SET
+          completeness = excluded.completeness,
+          extraction_status = excluded.extraction_status,
+          last_extracted_at = excluded.last_extracted_at,
+          payload_json = excluded.payload_json
+      `)
+      .run(issueId, profile.completeness, profile.extractionStatus, profile.lastExtractedAt, JSON.stringify(profile));
+  }
+
+  recordExtractionJob(job: Omit<IpoExtractionJob, 'id'>) {
+    this.db
+      .prepare(`
+        INSERT INTO ipo_extraction_jobs (issue_id, filing_id, source_url, pdf_url, status, attempts, pages_parsed, error_message, started_at, finished_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        job.issueId,
+        job.filingId,
+        job.sourceUrl,
+        job.pdfUrl,
+        job.status,
+        job.attempts,
+        job.pagesParsed,
+        job.errorMessage,
+        job.startedAt,
+        job.finishedAt
+      );
+  }
+
+  getEnrichmentProgress(): IpoEnrichmentProgress {
+    const filingCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_filings').get() as { c: number }).c;
+    const issueCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_issues').get() as { c: number }).c;
+    const issuerCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_issuers').get() as { c: number }).c;
+    const docsLocated = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_documents').get() as { c: number }).c;
+    const profileRows = this.db
+      .prepare('SELECT completeness, extraction_status, last_extracted_at, payload_json FROM ipo_research_profiles')
+      .all() as Array<{
+        completeness: IpoResearchCompleteness;
+        extraction_status: string;
+        last_extracted_at: string | null;
+        payload_json: string;
+      }>;
+
+    const byCompleteness: Record<IpoResearchCompleteness, number> = {
+      metadata_only: 0,
+      documents_available: 0,
+      partially_enriched: 0,
+      financials_verified: 0,
+      research_complete: 0,
+      manual_review_required: 0,
+      source_unavailable: 0,
+    };
+
+    let totalDocumentsDownloaded = 0;
+    let totalDocumentsParsed = 0;
+    let failedExtractionCount = 0;
+    let manualReviewCount = 0;
+    let lastExtractionAt: string | null = null;
+
+    for (const r of profileRows) {
+      if (r.completeness in byCompleteness) byCompleteness[r.completeness] += 1;
+      const p = JSON.parse(r.payload_json) as IpoResearchProfile;
+      if (p.pdfUrlResolved) totalDocumentsDownloaded += 1;
+      if (p.extractionStatus === 'extracted' || p.extractionStatus === 'partial') totalDocumentsParsed += 1;
+      if (p.extractionStatus === 'failed' || p.extractionStatus === 'source_unavailable') failedExtractionCount += 1;
+      if (p.completeness === 'manual_review_required') manualReviewCount += 1;
+      if (p.lastExtractedAt && (!lastExtractionAt || p.lastExtractedAt > lastExtractionAt)) {
+        lastExtractionAt = p.lastExtractedAt;
+      }
+    }
+
+    const finCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_financial_periods').get() as { c: number }).c;
+    const riskCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_risk_factors').get() as { c: number }).c;
+    const uopCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_use_of_proceeds').get() as { c: number }).c;
+    const prCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_promoters').get() as { c: number }).c;
+    const odCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_other_disclosures').get() as { c: number }).c;
+    const ambigCount = (this.db.prepare('SELECT COUNT(*) AS c FROM ipo_filings WHERE ambiguous_match_flag = 1').get() as { c: number }).c;
+
+    const fyRows = this.db
+      .prepare(`
+        SELECT DISTINCT i.listing_year AS yr
+        FROM ipo_issues i
+        JOIN ipo_financial_periods fp ON fp.issue_id = i.id
+        WHERE i.listing_year IS NOT NULL AND i.listing_year > 0
+        ORDER BY i.listing_year DESC
+      `)
+      .all() as Array<{ yr: number }>;
+
+    return {
+      totalFilingRecords: Number(filingCount),
+      totalUniqueIssues: Number(issueCount),
+      totalUniqueIssuers: Number(issuerCount),
+      totalDocumentsLocated: Number(docsLocated),
+      totalDocumentsDownloaded,
+      totalDocumentsParsed,
+      totalFinancialPeriodsStored: Number(finCount),
+      totalRiskFactorsStored: Number(riskCount),
+      totalIssueObjectsStored: Number(uopCount),
+      totalPromotersStored: Number(prCount),
+      totalOtherDisclosuresStored: Number(odCount),
+      byCompleteness,
+      failedExtractionCount,
+      manualReviewCount,
+      ambiguousMatchesCount: Number(ambigCount),
+      financialYearsCovered: fyRows.map((r) => String(r.yr)),
+      lastExtractionAt,
+    };
+  }
+
   getArchiveStats() {
     const deepCountRow = this.db
       .prepare("SELECT COUNT(*) AS c FROM ipo_issues WHERE id NOT LIKE 'sebi-%'")
@@ -1483,17 +2196,20 @@ export class IpoSqliteStore {
     const rows = this.db
       .prepare(`
         SELECT
-          COALESCE(listing_year, 0) AS yr,
+          COALESCE(i.listing_year, 0) AS yr,
           COUNT(*) AS total,
-          SUM(CASE WHEN market_segment = 'mainboard' THEN 1 ELSE 0 END) AS mainboard,
-          SUM(CASE WHEN market_segment = 'sme' THEN 1 ELSE 0 END) AS sme,
-          SUM(CASE WHEN status IN ('listed', 'closed', 'allotment_pending', 'allotted') THEN 1 ELSE 0 END) AS prospectus_cnt,
-          SUM(CASE WHEN status IN ('upcoming', 'open', 'dates_awaited', 'announced') THEN 1 ELSE 0 END) AS rhp_cnt,
-          SUM(CASE WHEN status = 'draft_filed' THEN 1 ELSE 0 END) AS drhp_cnt
-        FROM ipo_issues
-        WHERE listing_year IS NOT NULL AND listing_year > 0
-        GROUP BY listing_year
-        ORDER BY listing_year DESC
+          SUM(CASE WHEN i.market_segment = 'mainboard' THEN 1 ELSE 0 END) AS mainboard,
+          SUM(CASE WHEN i.market_segment = 'sme' THEN 1 ELSE 0 END) AS sme,
+          SUM(CASE WHEN i.status IN ('listed', 'closed', 'allotment_pending', 'allotted') THEN 1 ELSE 0 END) AS prospectus_cnt,
+          SUM(CASE WHEN i.status IN ('upcoming', 'open', 'dates_awaited', 'announced', 'rhp_filed') THEN 1 ELSE 0 END) AS rhp_cnt,
+          SUM(CASE WHEN i.status = 'draft_filed' THEN 1 ELSE 0 END) AS drhp_cnt,
+          SUM(CASE WHEN rp.completeness IN ('research_complete', 'financials_verified', 'partially_enriched') THEN 1 ELSE 0 END) AS enriched_cnt,
+          SUM(CASE WHEN rp.completeness IN ('research_complete', 'financials_verified') THEN 1 ELSE 0 END) AS fin_verified_cnt
+        FROM ipo_issues i
+        LEFT JOIN ipo_research_profiles rp ON rp.issue_id = i.id
+        WHERE i.listing_year IS NOT NULL AND i.listing_year > 0
+        GROUP BY i.listing_year
+        ORDER BY i.listing_year DESC
       `)
       .all() as Array<{
         yr: number;
@@ -1503,6 +2219,8 @@ export class IpoSqliteStore {
         prospectus_cnt: number;
         rhp_cnt: number;
         drhp_cnt: number;
+        enriched_cnt: number;
+        fin_verified_cnt: number;
       }>;
 
     return rows.map((r) => ({
@@ -1513,6 +2231,8 @@ export class IpoSqliteStore {
       prospectusCount: Number(r.prospectus_cnt),
       rhpCount: Number(r.rhp_cnt),
       drhpCount: Number(r.drhp_cnt),
+      enrichedCount: Number(r.enriched_cnt),
+      financialsVerifiedCount: Number(r.fin_verified_cnt),
     }));
   }
 
@@ -1523,6 +2243,11 @@ export class IpoSqliteStore {
     financialCount: number;
     riskCount: number;
     docCount: number;
+    filingCount: number;
+    completeness: IpoResearchCompleteness;
+    hasBusinessOverview: boolean;
+    hasValuation: boolean;
+    hasProceeds: boolean;
   }> {
     const rows = this.db
       .prepare(`
@@ -1530,50 +2255,81 @@ export class IpoSqliteStore {
           i.payload_json AS issue_json,
           iss.payload_json AS issuer_json,
           lp.payload_json AS lp_json,
+          rp.completeness AS rp_completeness,
           COALESCE(fc.cnt, 0) AS fin_cnt,
           COALESCE(rc.cnt, 0) AS risk_cnt,
-          COALESCE(dc.cnt, 0) AS doc_cnt
+          COALESCE(dc.cnt, 0) AS doc_cnt,
+          COALESCE(flc.cnt, 0) AS fil_cnt,
+          COALESCE(vmc.cnt, 0) AS val_cnt,
+          COALESCE(uc.cnt, 0) AS uop_cnt
         FROM ipo_issues i
         JOIN ipo_issuers iss ON iss.id = i.issuer_id
         LEFT JOIN ipo_listing_performance lp ON lp.issue_id = i.id
+        LEFT JOIN ipo_research_profiles rp ON rp.issue_id = i.id
         LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_financial_periods GROUP BY issue_id) fc ON fc.issue_id = i.id
         LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_risk_factors GROUP BY issue_id) rc ON rc.issue_id = i.id
         LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_documents GROUP BY issue_id) dc ON dc.issue_id = i.id
+        LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_filings GROUP BY issue_id) flc ON flc.issue_id = i.id
+        LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_valuation_metrics GROUP BY issue_id) vmc ON vmc.issue_id = i.id
+        LEFT JOIN (SELECT issue_id, COUNT(*) AS cnt FROM ipo_use_of_proceeds GROUP BY issue_id) uc ON uc.issue_id = i.id
         ORDER BY COALESCE(i.listing_date, i.open_date, i.id) DESC
       `)
       .all() as Array<{
         issue_json: string;
         issuer_json: string;
         lp_json: string | null;
+        rp_completeness: IpoResearchCompleteness | null;
         fin_cnt: number;
         risk_cnt: number;
         doc_cnt: number;
+        fil_cnt: number;
+        val_cnt: number;
+        uop_cnt: number;
       }>;
 
-    return rows.map((r) => ({
-      issue: JSON.parse(r.issue_json) as IpoIssue,
-      issuer: JSON.parse(r.issuer_json) as IpoIssuer,
-      listingPerformance: r.lp_json ? (JSON.parse(r.lp_json) as IpoListingPerformance) : null,
-      financialCount: Number(r.fin_cnt),
-      riskCount: Number(r.risk_cnt),
-      docCount: Number(r.doc_cnt),
-    }));
+    return rows.map((r) => {
+      const issue = JSON.parse(r.issue_json) as IpoIssue;
+      const issuer = JSON.parse(r.issuer_json) as IpoIssuer;
+      const completeness: IpoResearchCompleteness =
+        r.rp_completeness ?? issue.completeness ?? (Number(r.doc_cnt) > 0 ? 'documents_available' : 'metadata_only');
+      issue.completeness = completeness;
+      return {
+        issue,
+        issuer,
+        listingPerformance: r.lp_json ? (JSON.parse(r.lp_json) as IpoListingPerformance) : null,
+        financialCount: Number(r.fin_cnt),
+        riskCount: Number(r.risk_cnt),
+        docCount: Number(r.doc_cnt),
+        filingCount: Number(r.fil_cnt),
+        completeness,
+        hasBusinessOverview: Boolean(issuer.businessModel.whatItDoes),
+        hasValuation: Number(r.val_cnt) > 0,
+        hasProceeds: Number(r.uop_cnt) > 0,
+      };
+    });
   }
 
   getIssueBundleBySlug(slug: string): {
     issuer: IpoIssuer;
     issue: IpoIssue;
+    filings: IpoFiling[];
+    businessSegments: IpoBusinessSegment[];
     timeline: IpoTimelineEvent[];
     documents: IpoDocument[];
     financialPeriods: IpoFinancialPeriod[];
+    financialMetrics: IpoFinancialMetric[];
+    valuationMetrics: IpoValuationMetric[];
     useOfProceeds: IpoUseOfProceedsItem[];
     riskFactors: IpoRiskFactor[];
     promoters: IpoPromoterEntry[];
+    otherDisclosures: IpoOtherDisclosure[];
     subscriptions: IpoSubscriptionSnapshot[];
     anchorAllocations: IpoAnchorAllocation[];
     allotmentInfo: IpoAllotmentInfo;
     listingPerformance: IpoListingPerformance | null;
     peers: IpoPeerEntry[];
+    researchProfile: IpoResearchProfile | null;
+    provenanceRecords: IpoDataProvenanceRecord[];
   } | null {
     const issueRow = this.db
       .prepare('SELECT payload_json FROM ipo_issues WHERE slug = ? OR id = ?')
@@ -1598,6 +2354,12 @@ export class IpoSqliteStore {
     const lpRow = this.db
       .prepare('SELECT payload_json FROM ipo_listing_performance WHERE issue_id = ?')
       .get(issue.id) as { payload_json: string } | undefined;
+    const rpRow = this.db
+      .prepare('SELECT payload_json FROM ipo_research_profiles WHERE issue_id = ?')
+      .get(issue.id) as { payload_json: string } | undefined;
+
+    const researchProfile = rpRow ? (JSON.parse(rpRow.payload_json) as IpoResearchProfile) : null;
+    if (researchProfile) issue.completeness = researchProfile.completeness;
 
     const fallbackAllotment: IpoAllotmentInfo = {
       issueId: issue.id,
@@ -1613,19 +2375,28 @@ export class IpoSqliteStore {
     return {
       issuer: JSON.parse(issuerRow.payload_json) as IpoIssuer,
       issue,
+      filings: getMany<IpoFiling>('ipo_filings').sort((a, b) =>
+        (b.filingDate ?? '').localeCompare(a.filingDate ?? '')
+      ),
+      businessSegments: getMany<IpoBusinessSegment>('ipo_business_segments'),
       timeline: getMany<IpoTimelineEvent>('ipo_timeline_events'),
       documents: getMany<IpoDocument>('ipo_documents'),
       financialPeriods: getMany<IpoFinancialPeriod>('ipo_financial_periods').sort((a, b) =>
         (b.periodEndDate ?? '').localeCompare(a.periodEndDate ?? '')
       ),
+      financialMetrics: getMany<IpoFinancialMetric>('ipo_financial_metrics'),
+      valuationMetrics: getMany<IpoValuationMetric>('ipo_valuation_metrics'),
       useOfProceeds: getMany<IpoUseOfProceedsItem>('ipo_use_of_proceeds'),
       riskFactors: getMany<IpoRiskFactor>('ipo_risk_factors'),
       promoters: getMany<IpoPromoterEntry>('ipo_promoters'),
+      otherDisclosures: getMany<IpoOtherDisclosure>('ipo_other_disclosures'),
       subscriptions: getMany<IpoSubscriptionSnapshot>('ipo_subscription_snapshots'),
       anchorAllocations: getMany<IpoAnchorAllocation>('ipo_anchor_allocations'),
       allotmentInfo: allotRow ? (JSON.parse(allotRow.payload_json) as IpoAllotmentInfo) : fallbackAllotment,
       listingPerformance: lpRow ? (JSON.parse(lpRow.payload_json) as IpoListingPerformance) : null,
       peers: getMany<IpoPeerEntry>('ipo_peers'),
+      researchProfile,
+      provenanceRecords: getMany<IpoDataProvenanceRecord>('ipo_data_provenance'),
     };
   }
 }

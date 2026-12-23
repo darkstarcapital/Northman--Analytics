@@ -12,7 +12,7 @@ import {
 import type { IpoListSummary, IpoOverviewResponse } from '../../types/ipo';
 import { formatIpoDateIST } from '../../utils/ipoCalculations';
 import { IpoShellNav } from '../../components/ipo/IpoShellNav';
-import { IpoDataStatusBadge, IpoStatusBadge } from '../../components/ipo/IpoStatusBadge';
+import { IpoCompletenessBadge, IpoDataStatusBadge, IpoStatusBadge } from '../../components/ipo/IpoStatusBadge';
 import { cn } from '../../utils/cn';
 
 const OFFICIAL_PORTALS = [
@@ -125,7 +125,11 @@ export function IpoOverviewPage() {
     navigate(`/ipo/library?category=all&q=${encodeURIComponent(q)}`);
   };
 
-  const latestYearRow = data?.yearWiseCoverage[0];
+  const ep = data?.enrichmentProgress;
+  const parsedPct =
+    ep && ep.totalUniqueIssues > 0
+      ? Math.min(100, Math.round((ep.totalDocumentsParsed / ep.totalUniqueIssues) * 1000) / 10)
+      : 0;
 
   return (
     <div className="space-y-5">
@@ -139,7 +143,7 @@ export function IpoOverviewPage() {
             IPO Intelligence Centre
           </h1>
           <p className="max-w-2xl text-xs sm:text-sm text-nm-text-secondary">
-            Official SEBI-indexed Indian IPO research archive covering current filings, upcoming DRHP/RHP pipeline, and historical Mainboard offerings — with zero grey-market noise.
+            Official SEBI-indexed Indian IPO research library separating confirmed upcoming issues, RHP filings awaiting dates, DRHP draft pipeline, and parsed multi-year research dossiers — zero grey-market noise.
           </p>
         </div>
 
@@ -150,7 +154,7 @@ export function IpoOverviewPage() {
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search any issuer (e.g. Razorpay, Carlsberg)…"
+              placeholder="Search any issuer (e.g. Bajaj, Carlsberg)…"
               aria-label="Search IPO database"
               className="h-9 w-full rounded-md border border-nm-border bg-nm-bg-card pl-8 pr-2.5 text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
             />
@@ -199,15 +203,28 @@ export function IpoOverviewPage() {
             className="grid grid-cols-2 lg:grid-cols-4 gap-3"
           >
             <Link
-              to="/ipo/upcoming?stage=all"
+              to="/ipo/library?category=all"
               className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 hover:border-nm-blue/50 transition-colors"
             >
-              <div className="text-[11px] text-nm-text-muted">Indexed IPO Records</div>
+              <div className="text-[11px] text-nm-text-muted">Indexed IPO Issues</div>
               <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-nm-text-primary">
                 {data.summary.totalTrackedRecords.toLocaleString('en-IN')}
               </div>
               <div className="mt-1 text-[11px] text-nm-text-secondary">
-                {data.summary.mainboardCount.toLocaleString('en-IN')} Mainboard · {data.summary.smeCount} SME
+                {data.enrichmentProgress.totalFilingRecords.toLocaleString('en-IN')} filings · {data.summary.smeCount} SME
+              </div>
+            </Link>
+
+            <Link
+              to="/ipo/library?category=enriched&sort=completeness"
+              className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 hover:border-nm-blue/50 transition-colors"
+            >
+              <div className="text-[11px] text-nm-text-muted">PDF-Enriched Dossiers</div>
+              <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-nm-green">
+                {data.summary.enrichedCount.toLocaleString('en-IN')}
+              </div>
+              <div className="mt-1 text-[11px] text-nm-text-secondary">
+                {data.summary.financialsVerifiedCount} financials verified · {data.enrichmentProgress.totalDocumentsParsed} parsed
               </div>
             </Link>
 
@@ -215,29 +232,12 @@ export function IpoOverviewPage() {
               to="/ipo/upcoming?stage=rhp"
               className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 hover:border-nm-blue/50 transition-colors"
             >
-              <div className="text-[11px] text-nm-text-muted">Upcoming / Draft Pipeline</div>
+              <div className="text-[11px] text-nm-text-muted">RHP Filed (Dates Awaited)</div>
               <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-nm-text-primary">
-                {data.summary.upcomingCount.toLocaleString('en-IN')}
+                {data.summary.rhpFiledCount.toLocaleString('en-IN')}
               </div>
               <div className="mt-1 text-[11px] text-nm-text-secondary">
-                RHP &amp; DRHP filed with SEBI
-              </div>
-            </Link>
-
-            <Link
-              to={latestYearRow ? `/ipo/library?year=${latestYearRow.year}` : '/ipo/library'}
-              className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 hover:border-nm-blue/50 transition-colors"
-            >
-              <div className="text-[11px] text-nm-text-muted">
-                {latestYearRow ? `${latestYearRow.year} Filings Indexed` : 'Latest Year Filings'}
-              </div>
-              <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-nm-text-primary">
-                {latestYearRow ? latestYearRow.total.toLocaleString('en-IN') : '—'}
-              </div>
-              <div className="mt-1 text-[11px] text-nm-text-secondary">
-                {latestYearRow
-                  ? `${latestYearRow.prospectusCount} prospectus · ${latestYearRow.rhpCount} RHP · ${latestYearRow.drhpCount} DRHP`
-                  : 'Check historical archive'}
+                {data.summary.confirmedUpcomingCount} confirmed · {data.summary.draftPipelineCount} DRHP drafts
               </div>
             </Link>
 
@@ -245,15 +245,110 @@ export function IpoOverviewPage() {
               to="/ipo/library"
               className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 hover:border-nm-blue/50 transition-colors"
             >
-              <div className="text-[11px] text-nm-text-muted">Past / Prospectus Archive</div>
+              <div className="text-[11px] text-nm-text-muted">Listed / Prospectus Archive</div>
               <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-nm-text-primary">
                 {data.summary.listedCount.toLocaleString('en-IN')}
               </div>
               <div className="mt-1 text-[11px] text-nm-text-secondary">
-                {data.archiveMetadata.deepCaseStudyCount} deep 14-section studies
+                {data.summary.withdrawnCount > 0 ? `${data.summary.withdrawnCount} withdrawn · ` : ''}
+                {data.enrichmentProgress.byCompleteness.research_complete} complete studies
               </div>
             </Link>
           </section>
+
+          {/* Real SQLite Research Enrichment Progress */}
+          {ep && (
+            <section
+              aria-label="Research enrichment progress"
+              className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-xs sm:text-sm font-semibold text-nm-text-primary">
+                    SEBI Offer Document Research Progress
+                  </h2>
+                  <p className="text-[11px] text-nm-text-muted">
+                    Live counts from SQLite showing parsed official SEBI PDFs versus indexed filing references awaiting enrichment.
+                  </p>
+                </div>
+                <Link
+                  to="/ipo/library?category=enriched&sort=completeness"
+                  className="text-xs text-nm-blue hover:underline inline-flex items-center gap-1 shrink-0"
+                >
+                  <span>Browse enriched ({data.summary.enrichedCount})</span>
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                  <span className="text-nm-text-secondary">
+                    {ep.totalDocumentsParsed.toLocaleString('en-IN')} / {ep.totalUniqueIssues.toLocaleString('en-IN')} unique issues PDF-parsed ({parsedPct}%)
+                  </span>
+                  <span className="text-nm-text-muted">
+                    {ep.totalDocumentsLocated.toLocaleString('en-IN')} official SEBI links indexed
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded bg-nm-bg-secondary overflow-hidden">
+                  <div
+                    className="h-full bg-nm-green transition-all"
+                    style={{ width: `${Math.max(parsedPct > 0 ? 1.5 : 0, parsedPct)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-[11px]">
+                <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-2">
+                  <div className="text-[10px] text-nm-text-muted">Complete</div>
+                  <div className="font-mono font-semibold tabular-nums text-nm-green">
+                    {ep.byCompleteness.research_complete}
+                  </div>
+                </div>
+                <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-2">
+                  <div className="text-[10px] text-nm-text-muted">Fin. Verified</div>
+                  <div className="font-mono font-semibold tabular-nums text-nm-green">
+                    {ep.byCompleteness.financials_verified}
+                  </div>
+                </div>
+                <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-2">
+                  <div className="text-[10px] text-nm-text-muted">Partial</div>
+                  <div className="font-mono font-semibold tabular-nums text-nm-blue">
+                    {ep.byCompleteness.partially_enriched}
+                  </div>
+                </div>
+                <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-2">
+                  <div className="text-[10px] text-nm-text-muted">Docs Only</div>
+                  <div className="font-mono font-semibold tabular-nums text-nm-text-primary">
+                    {ep.byCompleteness.documents_available.toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-2">
+                  <div className="text-[10px] text-nm-text-muted">Fin. Periods</div>
+                  <div className="font-mono font-semibold tabular-nums text-nm-text-primary">
+                    {ep.totalFinancialPeriodsStored}
+                  </div>
+                </div>
+                <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-2">
+                  <div className="text-[10px] text-nm-text-muted">Risk Factors</div>
+                  <div className="font-mono font-semibold tabular-nums text-nm-text-primary">
+                    {ep.totalRiskFactorsStored}
+                  </div>
+                </div>
+                <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-2">
+                  <div className="text-[10px] text-nm-text-muted">Disclosures</div>
+                  <div className="font-mono font-semibold tabular-nums text-nm-text-primary">
+                    {ep.totalOtherDisclosuresStored}
+                  </div>
+                </div>
+                <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-2">
+                  <div className="text-[10px] text-nm-text-muted">Ambiguous</div>
+                  <div className="font-mono font-semibold tabular-nums text-nm-amber">
+                    {ep.ambiguousMatchesCount}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Clickable Year-Wise Archive Strip */}
           {data.yearWiseCoverage.length > 0 && (
@@ -264,7 +359,7 @@ export function IpoOverviewPage() {
                     Historical Archive by Year (SEBI Filings)
                   </h2>
                   <p className="text-[11px] text-nm-text-muted">
-                    Select any year to explore every indexed public-issue filing in that cycle.
+                    Select any year to explore every indexed public-issue filing in that cycle. Green dots mark years with parsed PDF research profiles.
                   </p>
                 </div>
                 <Link
@@ -280,13 +375,20 @@ export function IpoOverviewPage() {
                   <Link
                     key={row.year}
                     to={`/ipo/library?category=all&year=${row.year}`}
-                    className="shrink-0 rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-1.5 text-center hover:border-nm-blue/50 transition-colors min-w-[68px]"
+                    className="shrink-0 rounded border border-nm-border-subtle bg-nm-bg-secondary px-2.5 py-1.5 text-center hover:border-nm-blue/50 transition-colors min-w-[74px]"
                   >
-                    <div className="font-mono text-xs font-semibold text-nm-text-primary">
-                      {row.year}
+                    <div className="font-mono text-xs font-semibold text-nm-text-primary flex items-center justify-center gap-1">
+                      <span>{row.year}</span>
+                      {(row.enrichedCount ?? 0) > 0 && (
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-nm-green"
+                          title={`${row.enrichedCount} enriched profiles`}
+                        />
+                      )}
                     </div>
                     <div className="font-mono text-[10px] tabular-nums text-nm-text-muted">
                       {row.total}
+                      {(row.enrichedCount ?? 0) > 0 ? ` · ${row.enrichedCount}★` : ''}
                     </div>
                   </Link>
                 ))}
@@ -307,79 +409,31 @@ export function IpoOverviewPage() {
             </div>
           </section>
 
-          {/* Main Grid: Upcoming Pipeline + Deep Studies & Recent Prospectuses + Right Rail */}
+          {/* Main Grid: Research Dossiers + Separated RHP/DRHP Pipeline + Right Rail */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
             <div className="xl:col-span-7 space-y-4">
-              {/* Open / Upcoming RHP & DRHP Preview */}
+              {/* Research Enriched Dossiers & Recent Prospectuses */}
               <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-nm-text-primary">
-                      Upcoming RHP &amp; DRHP Pipeline
+                      Verified Research Dossiers &amp; Recent Prospectuses
                     </h2>
                     <p className="text-[11px] text-nm-text-muted">
-                      RHP filings are further along than DRHP drafts. Dates await exchange confirmation.
+                      PDF-extracted studies with financials, risks, and disclosures appear first, followed by indexed SEBI prospectuses.
                     </p>
                   </div>
                   <Link
-                    to="/ipo/upcoming"
+                    to="/ipo/library?category=enriched&sort=completeness"
                     className="text-xs text-nm-blue hover:underline inline-flex items-center gap-1"
                   >
-                    <span>All {data.summary.upcomingCount} pipeline</span>
+                    <span>All {data.summary.enrichedCount} enriched</span>
                     <ArrowRight className="h-3 w-3" />
                   </Link>
                 </div>
 
                 <div className="divide-y divide-nm-border-subtle">
-                  {data.upcomingIssues.slice(0, 8).map((item) => (
-                    <Link
-                      key={item.issue.id}
-                      to={`/ipo/${item.issue.slug}`}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 py-2.5 hover:bg-nm-bg-secondary/50 -mx-2 px-2 rounded transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold text-nm-text-primary truncate max-w-[260px] sm:max-w-md">
-                            {item.issue.displayName}
-                          </span>
-                          <IpoStatusBadge status={item.issue.status} />
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-nm-text-muted">
-                          {item.filingStage ? `${item.filingStage.toUpperCase()} filed` : item.industry} ·{' '}
-                          {item.latestFilingDate ? formatIpoDateIST(item.latestFilingDate, true) : 'Date awaited'}
-                        </div>
-                      </div>
-                      <span className="text-[11px] text-nm-blue shrink-0 inline-flex items-center gap-1">
-                        <span>View filing</span>
-                        <ArrowRight className="h-3 w-3" />
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-              </section>
-
-              {/* Verified Case Studies + Recent Prospectuses */}
-              <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-nm-text-primary">
-                      Deep Case Studies &amp; Recent Prospectuses
-                    </h2>
-                    <p className="text-[11px] text-nm-text-muted">
-                      Fully extracted reference studies appear first, followed by the latest SEBI ROC prospectuses.
-                    </p>
-                  </div>
-                  <Link
-                    to="/ipo/library"
-                    className="text-xs text-nm-blue hover:underline inline-flex items-center gap-1"
-                  >
-                    <span>All {data.summary.listedCount} past IPOs</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </div>
-
-                <div className="divide-y divide-nm-border-subtle">
-                  {data.listedIssues.slice(0, 8).map((item) => (
+                  {data.listedIssues.slice(0, 10).map((item) => (
                     <Link
                       key={item.issue.id}
                       to={`/ipo/${item.issue.slug}`}
@@ -387,25 +441,24 @@ export function IpoOverviewPage() {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-xs sm:text-sm font-semibold text-nm-text-primary">
                               {item.issue.displayName}
                             </span>
                             <IpoStatusBadge status={item.issue.status} />
-                            {item.hasFinancials && (
-                              <span className="rounded border border-nm-green/35 bg-nm-green/10 px-1.5 py-0.5 font-mono text-[10px] text-nm-green">
-                                Full Dossier
-                              </span>
-                            )}
+                            <IpoCompletenessBadge completeness={item.completeness} />
                           </div>
                           <div className="text-[11px] text-nm-text-muted">
-                            {item.hasFinancials ? item.industry : `SEBI Prospectus · ${item.latestFilingDate ? formatIpoDateIST(item.latestFilingDate, true) : item.issue.fiscalYearLabel ?? '—'}`}
+                            {item.industry}
+                            {item.financialPeriodsCount > 0 ? ` · ${item.financialPeriodsCount} fin. periods` : ''}
+                            {item.riskCount > 0 ? ` · ${item.riskCount} risks` : ''}
+                            {item.latestFilingDate ? ` · ${formatIpoDateIST(item.latestFilingDate, true)}` : ''}
                           </div>
                         </div>
                         <ArrowRight className="h-4 w-4 text-nm-text-muted shrink-0 mt-0.5" />
                       </div>
 
-                      {item.hasFinancials && (
+                      {(item.issue.totalIssueSizeCr !== null || item.issue.issuePrice !== null || item.listingGainOpenPct !== null) && (
                         <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                           <div>
                             <div className="text-nm-text-muted">Issue Size</div>
@@ -445,6 +498,113 @@ export function IpoOverviewPage() {
                     </Link>
                   ))}
                 </div>
+              </section>
+
+              {/* RHP Filed (Dates Awaited) — Distinct from Confirmed Upcoming */}
+              <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-nm-text-primary">
+                      RHP Filed — Bidding Dates Awaited
+                    </h2>
+                    <p className="text-[11px] text-nm-text-muted">
+                      Undated RHP filings are not marked as confirmed upcoming until bidding windows are officially announced.
+                    </p>
+                  </div>
+                  <Link
+                    to="/ipo/upcoming?stage=rhp"
+                    className="text-xs text-nm-blue hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>All {data.summary.rhpFiledCount} RHPs</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </div>
+
+                {data.rhpFiledIssues.length === 0 ? (
+                  <p className="text-xs text-nm-text-muted py-2">
+                    No undated RHP filings currently indexed.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-nm-border-subtle">
+                    {data.rhpFiledIssues.slice(0, 6).map((item) => (
+                      <Link
+                        key={item.issue.id}
+                        to={`/ipo/${item.issue.slug}`}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 py-2.5 hover:bg-nm-bg-secondary/50 -mx-2 px-2 rounded transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-semibold text-nm-text-primary truncate max-w-[260px] sm:max-w-md">
+                              {item.issue.displayName}
+                            </span>
+                            <IpoCompletenessBadge completeness={item.completeness} />
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-nm-text-muted">
+                            {item.industry} · {item.latestFilingDate ? formatIpoDateIST(item.latestFilingDate, true) : 'Date awaited'}
+                            {item.financialPeriodsCount > 0 ? ` · ${item.financialPeriodsCount} periods` : ''}
+                          </div>
+                        </div>
+                        <span className="text-[11px] text-nm-blue shrink-0 inline-flex items-center gap-1">
+                          <span>View</span>
+                          <ArrowRight className="h-3 w-3" />
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* DRHP Draft Pipeline — Separate Early-Stage Section */}
+              <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-nm-text-primary">
+                      DRHP Draft Pipeline (Early Stage)
+                    </h2>
+                    <p className="text-[11px] text-nm-text-muted">
+                      Draft filings are under regulatory review and may be revised, delayed, or withdrawn. DRHP ≠ upcoming IPO.
+                    </p>
+                  </div>
+                  <Link
+                    to="/ipo/upcoming?stage=drhp"
+                    className="text-xs text-nm-blue hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>All {data.summary.draftPipelineCount} DRHPs</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </div>
+
+                {data.draftPipelineIssues.length === 0 ? (
+                  <p className="text-xs text-nm-text-muted py-2">
+                    No DRHP drafts currently indexed.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-nm-border-subtle">
+                    {data.draftPipelineIssues.slice(0, 5).map((item) => (
+                      <Link
+                        key={item.issue.id}
+                        to={`/ipo/${item.issue.slug}`}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 py-2.5 hover:bg-nm-bg-secondary/50 -mx-2 px-2 rounded transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-semibold text-nm-text-primary truncate max-w-[260px] sm:max-w-md">
+                              {item.issue.displayName}
+                            </span>
+                            <IpoStatusBadge status={item.issue.status} />
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-nm-text-muted">
+                            {item.latestFilingDate ? formatIpoDateIST(item.latestFilingDate, true) : 'Date awaited'} · {item.issue.marketSegment.toUpperCase()}
+                          </div>
+                        </div>
+                        <span className="text-[11px] text-nm-blue shrink-0 inline-flex items-center gap-1">
+                          <span>Filing</span>
+                          <ArrowRight className="h-3 w-3" />
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
               </section>
             </div>
 

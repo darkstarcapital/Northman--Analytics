@@ -32,8 +32,14 @@ import {
   type AiPublicProviderStatus,
   type TextGenerationProviderAdapter,
 } from './aiProviders/types.ts';
-import { defaultGroqAdapter } from './aiProviders/groqAdapter.ts';
+import { defaultGroqAdapter, GroqAdapter } from './aiProviders/groqAdapter.ts';
 import { runNorthManDataAssist } from './northmanDataAssist.ts';
+import {
+  executeRegisteredTool,
+  runRetrievalFirstPreFetch,
+  toGeminiFunctionDeclarations,
+  toGroqToolDefinitions,
+} from './aiToolRegistry.ts';
 
 export type AiStreamEvent =
   | { type: 'conversation'; conversationId: string; title: string; mode: AiResolvedMode }
@@ -719,6 +725,15 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<RunNor
     emitStage(stageId, label, detail, 'running');
   });
 
+  // Deterministic Retrieval-First Engine: always fetch real market/IPO/news facts
+  // before asking Gemini or Groq to explain them.
+  const retrieval = await runRetrievalFirstPreFetch({
+    query: queryClean,
+    context: req.context,
+    artifacts,
+    skipTools: plan.skipTools,
+  });
+
   const systemInstruction = buildNorthManSystemInstruction({
     resolvedMode: plan.resolvedMode,
     plan,
@@ -822,11 +837,15 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<RunNor
       ? `\n\n[RESEARCH PLAN — ${plan.intentLabel}: ${plan.planSteps.join('; ')}]`
       : '';
 
+    const preFetchBlock = retrieval.preFetchedContextMarkdown
+      ? `\n\n${retrieval.preFetchedContextMarkdown}`
+      : '';
+
     const contents: Content[] = [
       ...priorContents,
       {
         role: 'user',
-        parts: [{ text: `${queryClean}${portfolioHint}${planHint}` }],
+        parts: [{ text: `${queryClean}${portfolioHint}${planHint}${preFetchBlock}` }],
       },
     ];
 
@@ -862,7 +881,7 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<RunNor
       }
 
       if (includeTools && !plan.skipTools) {
-        const tools: Array<Record<string, unknown>> = [{ functionDeclarations: NORTHMAN_TOOL_DECLARATIONS }];
+        const tools: Array<Record<string, unknown>> = [{ functionDeclarations: toGeminiFunctionDeclarations() }];
         if (useHybrid) {
           tools.push({ googleSearch: {} });
           config.toolConfig = { includeServerSideToolInvocations: true };
@@ -990,7 +1009,7 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<RunNor
             const toolName = fnCall.name ?? 'unknown';
             const callId = fnCall.id ?? `call-${crypto.randomUUID().slice(0, 8)}`;
             const args = (fnCall.args ?? {}) as Record<string, unknown>;
-            const toolResult = await executeNorthManTool(toolName, callId, args, artifacts);
+            const toolResult = await executeRegisteredTool(toolName, callId, args, artifacts);
             return {
               functionResponse: {
                 id: fnCall.id,
@@ -1080,30 +1099,92 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<RunNor
     }
 
     try {
-      const messages = conv.messages
+      const preFetchBlock = retrieval.preFetchedContextMarkdown
+        ? `\n\n${retrieval.preFetchedContextMarkdown}`
+        : '';
+
+      const baseMessages: Array<Record<string, unknown>> = conv.messages
         .slice(-6)
         .filter((m) => m.content?.trim())
         .map((m) => ({
-          role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+          role: m.role === 'assistant' ? 'assistant' : 'user',
           content: m.content.slice(0, 1800),
         }));
-      messages.push({ role: 'user', content: queryClean });
-
-      const groqInstruction = `${systemInstruction}\n\nIMPORTANT FALLBACK CONTEXT: You are running in text-only backup mode without live backend tool access for this turn. Never invent current prices, live NAVs, or recent breaking news. For live numbers, state clearly that they are UNAVAILABLE in backup mode and direct users to the corresponding NorthMan workspace.`;
-
-      const result = await groq.generateText({
-        systemInstruction: groqInstruction,
-        messages,
-        maxOutputTokens: limits.maxOutputTokens,
-        timeoutMs: limits.timeoutMs,
+      baseMessages.push({
+        role: 'user',
+        content: `${queryClean}${preFetchBlock}`,
       });
 
+      const groqToolEnabled =
+        !plan.skipTools &&
+        groq instanceof GroqAdapter &&
+        typeof groq.generateWithTools === 'function';
+
+      let finalText = '';
+      let modelUsed = groq.getModelLabel();
+
+      if (groqToolEnabled) {
+        const groqTools = toGroqToolDefinitions();
+        const convMsgs = [...baseMessages];
+        let totalGroqCalls = 0;
+
+        for (let round = 0; round < 3; round += 1) {
+          const turnRes = await groq.generateWithTools({
+            systemInstruction: `${systemInstruction}\n\nYou have access to NorthMan's verified backend data tools. If verified backend data is already supplied in the user prompt, explain ONLY those exact values, timestamps, units, delay labels, and PDF page refs. Otherwise call the appropriate tool before answering. Never invent prices, ratios, NAVs, news, or IPO numbers.`,
+            messages: convMsgs,
+            tools: round === 0 && retrieval.toolsExecutedCount === 0 ? groqTools : [],
+            maxOutputTokens: limits.maxOutputTokens,
+            timeoutMs: limits.timeoutMs,
+          });
+          modelUsed = turnRes.modelUsed;
+
+          if (turnRes.toolCalls.length === 0 || totalGroqCalls >= 6) {
+            finalText = turnRes.text;
+            break;
+          }
+
+          convMsgs.push(turnRes.rawAssistantMessage);
+          const calls = turnRes.toolCalls.slice(0, 6 - totalGroqCalls);
+          totalGroqCalls += calls.length;
+
+          for (const tc of calls) {
+            const toolResult = await executeRegisteredTool(tc.name, tc.id, tc.args, artifacts);
+            convMsgs.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              content: JSON.stringify(toolResult).slice(0, 12_000),
+            });
+          }
+        }
+      } else {
+        const textOnlyMessages = baseMessages.map((m) => ({
+          role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+          content: String(m.content ?? ''),
+        }));
+        const result = await groq.generateText({
+          systemInstruction: retrieval.toolsExecutedCount > 0
+            ? `${systemInstruction}\n\nExplain ONLY the verified backend data supplied in the user prompt. Preserve every figure, unit, timestamp, delay label, and PDF page reference verbatim. Never invent missing figures.`
+            : `${systemInstruction}\n\nNever invent current prices, live NAVs, or recent breaking news. For missing live numbers, state clearly that they are UNAVAILABLE and direct users to the corresponding NorthMan workspace.`,
+          messages: textOnlyMessages,
+          maxOutputTokens: limits.maxOutputTokens,
+          timeoutMs: limits.timeoutMs,
+        });
+        finalText = result.text;
+        modelUsed = result.modelUsed;
+      }
+
+      if (!finalText) {
+        providerHealthTracker.recordFailure('groq', 'malformed_response');
+        lastFailureReason = 'backup AI provider returned an empty response';
+        return false;
+      }
+
       providerHealthTracker.recordSuccess('groq');
-      const { cleanBody, followUpQuestions } = extractFollowUps(result.text);
+      const { cleanBody, followUpQuestions } = extractFollowUps(finalText);
       emitAndPersistAssistant({
         content: cleanBody,
         followUpQuestions,
-        modelUsed: result.modelUsed,
+        modelUsed,
         providerId: 'groq',
         providerStatus: usedFallback ? 'fallback_provider' : 'ai_available',
         isDataAssist: false,
@@ -1130,6 +1211,26 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<RunNor
     }
   };
 
+  // Return immediate factual clarification when security name is genuinely ambiguous (e.g. "HDFC")
+  if (retrieval.ambiguityClarification) {
+    emitAndPersistAssistant({
+      content: retrieval.ambiguityClarification.markdown,
+      followUpQuestions: retrieval.ambiguityClarification.candidates.slice(0, 3).map((c) => `What is the current price of ${c.identifier}?`),
+      modelUsed: 'security-resolver-v1',
+      providerId: 'data_assist',
+      providerStatus: 'data_assist',
+      isDataAssist: true,
+      researchIntent: 'Clarification Required',
+      skipCacheStore: true,
+    });
+    return {
+      liveProviderSucceeded: false,
+      cached: false,
+      usedDataAssist: true,
+      providerId: 'data_assist',
+    };
+  }
+
   // Route through configured providers in order (default: Gemini -> Groq)
   for (let idx = 0; idx < providerOrder.length; idx += 1) {
     const providerId = providerOrder[idx];
@@ -1146,6 +1247,28 @@ export async function runNorthManAiTurn(req: OrchestrateRequest): Promise<RunNor
         providerId,
       };
     }
+  }
+
+  // If retrieval-first fetched real verified quotes/IPO data, return it deterministically
+  // clearly labelled as a non-AI Data Service Response!
+  if (retrieval.deterministicDataResponse) {
+    emitStage('data_assist', 'Returning verified data-service snapshot', 'AI providers unavailable', 'completed');
+    emitAndPersistAssistant({
+      content: retrieval.deterministicDataResponse,
+      followUpQuestions: [],
+      modelUsed: 'data-service-direct-v1',
+      providerId: 'data_assist',
+      providerStatus: sawQuotaExhausted ? 'provider_quota_exhausted' : 'data_assist',
+      isDataAssist: true,
+      researchIntent: plan.intentLabel,
+      skipCacheStore: true,
+    });
+    return {
+      liveProviderSucceeded: false,
+      cached: false,
+      usedDataAssist: true,
+      providerId: 'data_assist',
+    };
   }
 
   // Deterministic Data Assist fallback — zero external AI API cost

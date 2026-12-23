@@ -96,7 +96,7 @@ export function planResearchQuery(
   const isConceptualPhrase =
     /^(what is|what's|what are|define|explain|how does|how do|formula for|meaning of)\b/i.test(trimmed);
   const mentionsLiveMarketOrEntity =
-    /\b(today|current|latest|price|stock|share|market|company|reliance|hal|hdfc|tcs|infosys|nifty|sensex|aapl|nvda|msft|isin|rbi|fed|repo|treasury|riskray|shark lens|compare|two|sector|outlook|portfolio)\b/i.test(
+    /\b(today|current|latest|price|stock|share|market|company|trading|gainers?|losers?|movers?|news|headline|nav|etf|mutual\s+fund|ipo|drhp|rhp|prospectus|reliance|hal|hdfc|icici|sbi|kotak|axis|bajaj|hyundai|paytm|carlsberg|tcs|infosys|wipro|hcl|itc|airtel|nifty|sensex|aapl|nvda|msft|tsla|googl|amzn|isin|rbi|fed|repo|treasury|riskray|shark lens|compare|two|sector|outlook|portfolio)\b/i.test(
       trimmed
     );
 

@@ -31,6 +31,7 @@ import { searchLiveFinancialNews } from './newsService.ts';
 import { evaluateMutualFundRiskRay, evaluateEtfRiskRay, evaluateBondRiskRay } from '../../src/utils/multiAssetRiskRay.ts';
 import type { NavPoint } from '../../src/types/multiAsset.ts';
 import { computeHorizonReturnPct } from '../../src/utils/multiAssetCalculations.ts';
+import { getIpoDetailBySlug, queryIpoIssues } from './ipoService.ts';
 
 export const NORTHMAN_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -297,6 +298,25 @@ export const NORTHMAN_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
       },
       required: ['title', 'unit', 'sourceLabel', 'bars'],
+    },
+  },
+  {
+    name: 'get_ipo_research',
+    description:
+      'Search and retrieve verified Indian IPO research from NorthMan’s SEBI-indexed SQLite IPO library: overview, filing history, business model, restated financial periods (with original units, INR Cr normalized values, and PDF page references), valuation metrics, use of proceeds, promoters, risk disclosures, and research completeness status.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        queryOrSlug: {
+          type: Type.STRING,
+          description: 'Company name or IPO slug (e.g., "Bajaj Housing Finance", "Hyundai Motor India", "Paytm", "Carlsberg India", "bajaj-housing-finance-2024").',
+        },
+        includeRisks: {
+          type: Type.BOOLEAN,
+          description: 'Include extracted risk disclosures (default true).',
+        },
+      },
+      required: ['queryOrSlug'],
     },
   },
 ];
@@ -1949,6 +1969,183 @@ export async function executeNorthManTool(
         });
 
         return finish('ok', { attached: true, title, barCount: bars.length });
+      }
+
+      case 'get_ipo_research': {
+        artifacts.specialistsUsed.add('Equity Research Analyst');
+        const rawQuery = sanitizeUntrustedText(safeArgs.queryOrSlug, 100);
+        const includeRisks = safeArgs.includeRisks !== false;
+        artifacts.onStage?.('retrieving_ipo_data', `Searching IPO research library for ${rawQuery}`);
+        if (!rawQuery) {
+          return finish('unavailable', { error: 'Please provide an IPO company name or slug.' }, { dataStatus: 'UNAVAILABLE' });
+        }
+
+        let detail = getIpoDetailBySlug(rawQuery.toLowerCase());
+        let searchCandidates: Array<{ slug: string; name: string; status: string; completeness: string }> = [];
+
+        if (!detail) {
+          const searchRes = queryIpoIssues({ q: rawQuery, category: 'all', sort: 'completeness', pageSize: 8 });
+          searchCandidates = searchRes.items.map((item) => ({
+            slug: item.issue.slug,
+            name: item.issue.displayName,
+            status: item.issue.status,
+            completeness: item.completeness,
+          }));
+          if (searchRes.items.length > 0) {
+            detail = getIpoDetailBySlug(searchRes.items[0].issue.slug);
+          }
+        }
+
+        if (!detail) {
+          return finish(
+            'unavailable',
+            {
+              query: rawQuery,
+              error: `No matching IPO found in NorthMan’s SEBI-indexed archive for "${rawQuery}".`,
+            },
+            { sourceName: 'NorthMan IPO Research Library (SQLite)', dataStatus: 'UNAVAILABLE' }
+          );
+        }
+
+        const completeness = detail.researchProfile?.completeness ?? detail.issue.completeness ?? 'documents_available';
+        const isEnriched =
+          detail.financialPeriods.length > 0 ||
+          detail.riskFactors.length > 0 ||
+          detail.useOfProceeds.length > 0 ||
+          detail.otherDisclosures.length > 0;
+
+        artifacts.resolvedInstruments.add(`${detail.issue.displayName} (IPO:${detail.issue.slug})`);
+
+        const primaryUrl =
+          detail.documents[0]?.officialUrl ??
+          detail.filings[0]?.sebiHtmlUrl ??
+          detail.issue.provenance?.sourceUrl ??
+          'https://www.sebi.gov.in/filings/public-issues.html';
+
+        addCitation(artifacts, {
+          id: `cit-ipo-${detail.issue.slug}`,
+          title: `${detail.issue.displayName} — SEBI Offer Documents & Research Dossier`,
+          sourceName: 'SEBI Public Issues Archive / NorthMan IPO Library',
+          url: primaryUrl,
+          observationDate: detail.filings[0]?.filingDate ?? detail.issue.listingDate ?? new Date().toISOString().slice(0, 10),
+          retrievedAt: detail.researchProfile?.lastExtractedAt ?? new Date().toISOString(),
+          category: 'Exchange / Regulator',
+          dataStatus: isEnriched ? 'DISCLOSED' : 'UNAVAILABLE',
+        });
+
+        const payload: Record<string, unknown> = {
+          slug: detail.issue.slug,
+          displayName: detail.issue.displayName,
+          legalName: detail.issuer.legalName,
+          marketSegment: detail.issue.marketSegment,
+          status: detail.issue.status,
+          sector: detail.issuer.sector,
+          industry: detail.issuer.industry,
+          completeness,
+          completenessReason: detail.researchProfile?.completenessReason ?? null,
+          isFullyEnriched: completeness === 'research_complete',
+          hasExtractedResearch: isEnriched,
+          honestLimitation:
+            !isEnriched
+              ? 'This IPO currently contains only official SEBI filing metadata and document links. Detailed financial, business, and risk extraction from the PDF has NOT been completed yet — do NOT invent financials or risks.'
+              : completeness === 'partially_enriched'
+                ? 'Partial PDF extraction completed; missing metrics remain null and must NOT be guessed or filled from training memory.'
+                : null,
+          issueStructure: {
+            issuePrice: detail.issue.issuePrice,
+            priceBandLow: detail.issue.priceBandLow,
+            priceBandHigh: detail.issue.priceBandHigh,
+            totalIssueSizeCr: detail.issue.totalIssueSizeCr,
+            freshIssueCr: detail.issue.freshIssueCr,
+            ofsCr: detail.issue.ofsCr,
+            openDate: detail.issue.openDate,
+            closeDate: detail.issue.closeDate,
+            listingDate: detail.issue.listingDate,
+            listingDateConfirmed: detail.issue.listingDateConfirmed,
+            exchanges: detail.issue.exchanges,
+          },
+          companyOverview: detail.issuer.shortSummary,
+          businessModel: {
+            whatItDoes: detail.issuer.businessModel.whatItDoes,
+            revenueModel: detail.issuer.businessModel.revenueModel,
+            keySegments: detail.businessSegments.slice(0, 6).map((s) => ({
+              name: s.segmentName,
+              pageRef: s.pageRef,
+            })),
+          },
+          financialPeriods: detail.financialPeriods.slice(0, 6).map((p) => ({
+            periodLabel: p.periodLabel,
+            periodEndDate: p.periodEndDate,
+            isInterim: p.isInterim,
+            basis: p.basis,
+            auditStatus: p.auditStatus,
+            unit: p.unit,
+            originalUnit: p.originalUnit ?? null,
+            sourcePageRef: p.sourcePageRef ?? p.provenance?.pageAndSection ?? null,
+            revenueFromOperationsCr: p.revenueFromOperations,
+            totalIncomeCr: p.totalIncome,
+            ebitdaCr: p.ebitda,
+            pbtCr: p.pbt,
+            patCr: p.pat,
+            epsBasic: p.epsBasic,
+            totalAssetsCr: p.totalAssets,
+            totalEquityCr: p.totalEquity,
+            totalBorrowingsCr: p.totalBorrowings,
+            cfoCr: p.cfo,
+          })),
+          valuationMetrics: detail.valuationMetrics.slice(0, 6).map((v) => ({
+            label: v.label,
+            value: v.value,
+            unit: v.unit,
+            formula: v.formula,
+            status: v.status,
+            pageRefs: v.pageRefs,
+            note: v.note,
+          })),
+          useOfProceeds: detail.useOfProceeds.slice(0, 8).map((u) => ({
+            label: u.label,
+            amountCr: u.amountCr,
+            sharePct: u.shareOfFreshIssuePct,
+            pageRef: u.pageRef,
+          })),
+          promoters: detail.promoters.slice(0, 8).map((p) => ({
+            name: p.name,
+            role: p.role,
+            preIssueHoldingPct: p.preIssueHoldingPct,
+            postIssueHoldingPct: p.postIssueHoldingPct,
+            isSellingShareholder: p.isSellingShareholder,
+          })),
+          riskDisclosures: includeRisks
+            ? detail.riskFactors.slice(0, 8).map((r) => ({
+                category: r.category,
+                title: r.title,
+                summary: sanitizeUntrustedText(r.plainEnglishExplanation, 280),
+                pageAndSection: r.pageAndSection,
+              }))
+            : [],
+          officialFilings: detail.filings.slice(0, 6).map((f) => ({
+            stage: f.stage,
+            filingType: f.filingType,
+            filingDate: f.filingDate,
+            sebiHtmlUrl: f.sebiHtmlUrl,
+            pdfUrl: f.pdfUrl,
+            ambiguousMatchFlag: f.ambiguousMatchFlag,
+          })),
+          pdfMeta: detail.researchProfile
+            ? {
+                pageCount: detail.researchProfile.pdfPageCount,
+                lastExtractedAt: detail.researchProfile.lastExtractedAt,
+                primaryDocVersion: detail.researchProfile.primaryDocVersion,
+              }
+            : null,
+          alternativeMatches: searchCandidates.slice(1, 5),
+        };
+
+        return finish('ok', payload, {
+          sourceName: 'SEBI Public Issues / NorthMan IPO Research Library',
+          observationTimestamp: detail.researchProfile?.lastExtractedAt ?? detail.filings[0]?.filingDate ?? null,
+          dataStatus: isEnriched ? 'DISCLOSED' : 'UNAVAILABLE',
+        });
       }
 
       default:

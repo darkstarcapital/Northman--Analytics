@@ -55,10 +55,11 @@ import type { AiDepthMode, AiPageContext, ResearchPortfolioHoldingInput } from '
 import type { DayCountConvention } from './src/types/multiAsset.ts';
 import type { ChartTimeframe, ChartPreferences, OhlcvBar, PaperOrderRequest, USSecurityType } from './src/types/paper.ts';
 import type { HeatmapMarket, HeatmapPeriod } from './src/types/heatmap.ts';
-import type { IpoMarketSegment, IpoStatus } from './src/types/ipo.ts';
+import type { IpoMarketSegment, IpoResearchCompleteness, IpoStatus } from './src/types/ipo.ts';
 import {
   getIpoDetailBySlug,
   getIpoOverview,
+  getIpoProgressPayload,
   getIpoSourceRegistryPayload,
   queryIpoIssues,
   refreshIpoPublicFeeds,
@@ -942,6 +943,17 @@ const IPO_VALID_STATUSES = new Set([
   'listed',
   'withdrawn',
   'deferred',
+  'rhp_filed',
+  'sebi_observations_received',
+]);
+const IPO_VALID_COMPLETENESS = new Set([
+  'metadata_only',
+  'documents_available',
+  'partially_enriched',
+  'financials_verified',
+  'research_complete',
+  'manual_review_required',
+  'source_unavailable',
 ]);
 let lastIpoManualRefreshMs = 0;
 
@@ -955,12 +967,22 @@ app.get('/api/ipo/overview', async (_req, res) => {
   }
 });
 
+app.get('/api/ipo/progress', (_req, res) => {
+  try {
+    res.json(getIpoProgressPayload());
+  } catch (err) {
+    console.error('IPO progress error:', err);
+    res.status(500).json({ error: 'Unable to load IPO enrichment progress' });
+  }
+});
+
 app.get('/api/ipo/issues', (req, res) => {
   try {
     const rawSeg = typeof req.query.segment === 'string' ? req.query.segment.toLowerCase() : 'all';
     const rawStatus = typeof req.query.status === 'string' ? req.query.status.toLowerCase() : 'all';
     const rawCategory = typeof req.query.category === 'string' ? req.query.category.toLowerCase() : 'all';
     const rawStage = typeof req.query.stage === 'string' ? req.query.stage.toLowerCase() : 'all';
+    const rawCompleteness = typeof req.query.completeness === 'string' ? req.query.completeness.toLowerCase() : 'all';
     const rawOutcome = typeof req.query.outcome === 'string' ? req.query.outcome.toLowerCase() : 'all';
     const rawSort = typeof req.query.sort === 'string' ? req.query.sort.toLowerCase() : 'date';
     const rawDir = typeof req.query.dir === 'string' ? req.query.dir.toLowerCase() : 'desc';
@@ -968,16 +990,24 @@ app.get('/api/ipo/issues', (req, res) => {
     const segment = (IPO_VALID_SEGMENTS.has(rawSeg) ? rawSeg : 'all') as IpoMarketSegment | 'all';
     const status = (IPO_VALID_STATUSES.has(rawStatus) ? rawStatus : 'all') as IpoStatus | 'all';
     const category =
-      rawCategory === 'open' || rawCategory === 'upcoming' || rawCategory === 'past'
+      rawCategory === 'open' ||
+      rawCategory === 'upcoming' ||
+      rawCategory === 'rhp_filed' ||
+      rawCategory === 'pipeline' ||
+      rawCategory === 'enriched' ||
+      rawCategory === 'past'
         ? rawCategory
         : 'all';
     const stage =
       rawStage === 'drhp' || rawStage === 'rhp' || rawStage === 'prospectus'
         ? rawStage
         : 'all';
+    const completeness = (IPO_VALID_COMPLETENESS.has(rawCompleteness) ? rawCompleteness : 'all') as
+      | IpoResearchCompleteness
+      | 'all';
     const outcome = rawOutcome === 'positive' || rawOutcome === 'negative' ? rawOutcome : 'all';
     const sort =
-      rawSort === 'issue_size' || rawSort === 'name' ? rawSort : 'date';
+      rawSort === 'issue_size' || rawSort === 'name' || rawSort === 'completeness' ? rawSort : 'date';
     const dir = rawDir === 'asc' ? 'asc' : 'desc';
 
     const payload = queryIpoIssues({
@@ -986,6 +1016,7 @@ app.get('/api/ipo/issues', (req, res) => {
       status,
       category,
       stage,
+      completeness,
       year: typeof req.query.year === 'string' ? req.query.year.slice(0, 10) : undefined,
       industry: typeof req.query.industry === 'string' ? req.query.industry.slice(0, 80) : undefined,
       outcome,

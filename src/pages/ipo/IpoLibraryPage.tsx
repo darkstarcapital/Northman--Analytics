@@ -9,10 +9,15 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import type { IpoListSummary, IpoMarketSegment, IpoYearCoverageEntry } from '../../types/ipo';
+import type {
+  IpoListSummary,
+  IpoMarketSegment,
+  IpoResearchCompleteness,
+  IpoYearCoverageEntry,
+} from '../../types/ipo';
 import { formatIpoDateIST } from '../../utils/ipoCalculations';
 import { IpoShellNav } from '../../components/ipo/IpoShellNav';
-import { IpoStatusBadge } from '../../components/ipo/IpoStatusBadge';
+import { IpoCompletenessBadge, IpoStatusBadge } from '../../components/ipo/IpoStatusBadge';
 import { IpoCalculatorPanel } from '../../components/ipo/IpoCalculatorPanel';
 import { cn } from '../../utils/cn';
 
@@ -30,16 +35,40 @@ interface IssuesResponse {
   };
 }
 
+type LibraryCategory = 'past' | 'all' | 'enriched';
+type LibrarySort = 'date' | 'name' | 'issue_size' | 'completeness';
+
+const VALID_COMPLETENESS: IpoResearchCompleteness[] = [
+  'research_complete',
+  'financials_verified',
+  'partially_enriched',
+  'documents_available',
+  'metadata_only',
+  'manual_review_required',
+  'source_unavailable',
+];
+
 export function IpoLibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const rawCategory = searchParams.get('category');
+  const initialCategory: LibraryCategory =
+    rawCategory === 'all' || rawCategory === 'enriched' ? rawCategory : 'past';
+  const rawSort = searchParams.get('sort');
+  const initialSort: LibrarySort =
+    rawSort === 'completeness' || rawSort === 'name' || rawSort === 'issue_size' ? rawSort : 'date';
+  const rawCompleteness = searchParams.get('completeness');
+  const initialCompleteness: 'all' | IpoResearchCompleteness =
+    rawCompleteness && VALID_COMPLETENESS.includes(rawCompleteness as IpoResearchCompleteness)
+      ? (rawCompleteness as IpoResearchCompleteness)
+      : 'all';
+
   const [query, setQuery] = useState(searchParams.get('q') || '');
-  const [category, setCategory] = useState<'past' | 'all'>(
-    searchParams.get('category') === 'all' ? 'all' : 'past'
-  );
+  const [category, setCategory] = useState<LibraryCategory>(initialCategory);
+  const [completeness, setCompleteness] = useState<'all' | IpoResearchCompleteness>(initialCompleteness);
   const [segment, setSegment] = useState<'all' | IpoMarketSegment>('all');
   const [year, setYear] = useState(searchParams.get('year') || '');
-  const [sort, setSort] = useState<'date' | 'name' | 'issue_size'>('date');
+  const [sort, setSort] = useState<LibrarySort>(initialSort);
   const [dir, setDir] = useState<'desc' | 'asc'>('desc');
   const [page, setPage] = useState(Math.max(1, Number(searchParams.get('page')) || 1));
   const [pageSize, setPageSize] = useState<25 | 50>(25);
@@ -62,6 +91,7 @@ export function IpoLibraryPage() {
       if (query.trim()) params.set('q', query.trim());
       if (segment !== 'all') params.set('segment', segment);
       if (year) params.set('year', year);
+      if (completeness !== 'all') params.set('completeness', completeness);
 
       const res = await fetch(`/api/ipo/issues?${params.toString()}`);
       if (!res.ok) throw new Error(`Failed to load IPO archive (HTTP ${res.status})`);
@@ -71,7 +101,7 @@ export function IpoLibraryPage() {
     } finally {
       setLoading(false);
     }
-  }, [category, query, segment, year, sort, dir, page, pageSize]);
+  }, [category, completeness, query, segment, year, sort, dir, page, pageSize]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -93,6 +123,7 @@ export function IpoLibraryPage() {
   const resetAll = () => {
     setQuery('');
     setCategory('past');
+    setCompleteness('all');
     setSegment('all');
     setYear('');
     setSort('date');
@@ -106,13 +137,13 @@ export function IpoLibraryPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <div className="font-mono text-[10px] uppercase tracking-wider text-nm-blue">
-            IPO Intelligence Centre · Historical Archive (2015–2026)
+            IPO Intelligence Centre · Research &amp; Historical Archive
           </div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-nm-text-primary">
-            Past IPOs &amp; Historical Library
+            Past IPOs &amp; Research Library
           </h1>
           <p className="max-w-3xl text-xs sm:text-sm text-nm-text-secondary">
-            Year-wise archive of official SEBI Final Offer Documents / Prospectuses and deep case studies. Filter by year, segment, or search across every indexed issuer with server-side pagination.
+            Filter every SEBI-indexed offering by research completeness, year, or segment. Parsed dossiers include restated financials, risk disclosures, proceeds, and official PDF page citations.
           </p>
         </div>
         <button
@@ -159,7 +190,12 @@ export function IpoLibraryPage() {
             </button>
             {data.facets.yearWiseCoverage.map((row) => {
               const active = year === String(row.year);
-              const countShown = category === 'past' ? row.prospectusCount : row.total;
+              const countShown =
+                category === 'enriched'
+                  ? (row.enrichedCount ?? 0)
+                  : category === 'past'
+                    ? row.prospectusCount
+                    : row.total;
               return (
                 <button
                   key={row.year}
@@ -200,14 +236,33 @@ export function IpoLibraryPage() {
           <select
             value={category}
             onChange={(e) => {
-              setCategory(e.target.value as 'past' | 'all');
+              setCategory(e.target.value as LibraryCategory);
               setPage(1);
             }}
             aria-label="Scope"
             className="h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
           >
             <option value="past">Past / Prospectus Only</option>
+            <option value="enriched">Research Enriched Only</option>
             <option value="all">All Stages (incl. DRHP/RHP)</option>
+          </select>
+
+          <select
+            value={completeness}
+            onChange={(e) => {
+              setCompleteness(e.target.value as 'all' | IpoResearchCompleteness);
+              setPage(1);
+            }}
+            aria-label="Research completeness"
+            className="h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+          >
+            <option value="all">All Research Levels</option>
+            <option value="research_complete">Research Complete</option>
+            <option value="financials_verified">Financials Verified</option>
+            <option value="partially_enriched">Partially Enriched</option>
+            <option value="documents_available">Docs Available Only</option>
+            <option value="manual_review_required">Manual Review</option>
+            <option value="source_unavailable">Source Unavailable</option>
           </select>
 
           <select
@@ -227,7 +282,7 @@ export function IpoLibraryPage() {
           <select
             value={`${sort}:${dir}`}
             onChange={(e) => {
-              const [nextSort, nextDir] = e.target.value.split(':') as ['date' | 'name' | 'issue_size', 'desc' | 'asc'];
+              const [nextSort, nextDir] = e.target.value.split(':') as [LibrarySort, 'desc' | 'asc'];
               setSort(nextSort);
               setDir(nextDir);
               setPage(1);
@@ -235,33 +290,35 @@ export function IpoLibraryPage() {
             aria-label="Sort results"
             className="h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
           >
+            <option value="completeness:desc">Most Complete First</option>
             <option value="date:desc">Newest Filing First</option>
             <option value="date:asc">Oldest Filing First</option>
             <option value="name:asc">Company Name (A–Z)</option>
             <option value="name:desc">Company Name (Z–A)</option>
             <option value="issue_size:desc">Largest Issue Size First</option>
           </select>
-
-          <select
-            value={String(pageSize)}
-            onChange={(e) => {
-              setPageSize(Number(e.target.value) === 50 ? 50 : 25);
-              setPage(1);
-            }}
-            aria-label="Rows per page"
-            className="h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
-          >
-            <option value="25">25 per page</option>
-            <option value="50">50 per page</option>
-          </select>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-nm-text-muted">
-          <span>
-            Showing {data?.items.length ?? 0} of {data?.totalMatching.toLocaleString('en-IN') ?? 0} matching records
-            {data ? ` (total archive: ${data.totalRecords.toLocaleString('en-IN')})` : ''}
-          </span>
-          {(query || segment !== 'all' || year || category !== 'past') && (
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Showing {data?.items.length ?? 0} of {data?.totalMatching.toLocaleString('en-IN') ?? 0} matching records
+              {data ? ` (total archive: ${data.totalRecords.toLocaleString('en-IN')})` : ''}
+            </span>
+            <select
+              value={String(pageSize)}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value) === 50 ? 50 : 25);
+                setPage(1);
+              }}
+              aria-label="Rows per page"
+              className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-1.5 py-0.5 text-[11px] text-nm-text-secondary focus:outline-none"
+            >
+              <option value="25">25 / page</option>
+              <option value="50">50 / page</option>
+            </select>
+          </div>
+          {(query || segment !== 'all' || year || category !== 'past' || completeness !== 'all') && (
             <button
               type="button"
               onClick={resetAll}
@@ -313,7 +370,7 @@ export function IpoLibraryPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-nm-border-subtle bg-nm-bg-secondary text-[10px] uppercase tracking-wider text-nm-text-muted">
                 <tr>
-                  <th className="px-3.5 py-2.5 font-medium">Issuer</th>
+                  <th className="px-3.5 py-2.5 font-medium">Issuer &amp; Research Depth</th>
                   <th className="px-3 py-2.5 font-medium">Status / Stage</th>
                   <th className="px-3 py-2.5 font-medium hidden sm:table-cell">Segment</th>
                   <th className="px-3 py-2.5 font-medium">Filing / Listing Date</th>
@@ -333,10 +390,16 @@ export function IpoLibraryPage() {
                         {item.issue.displayName}
                       </Link>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-nm-text-muted">
-                        <span>{item.hasFinancials ? item.industry : `SEBI ${item.filingStage?.toUpperCase() ?? 'Filing'}`}</span>
-                        {item.hasFinancials && (
-                          <span className="rounded border border-nm-green/35 bg-nm-green/10 px-1 py-0 text-[9.5px] font-mono text-nm-green">
-                            Full Dossier
+                        <IpoCompletenessBadge completeness={item.completeness} />
+                        <span>{item.industry}</span>
+                        {item.financialPeriodsCount > 0 && (
+                          <span className="font-mono text-[10px] text-nm-text-secondary">
+                            · {item.financialPeriodsCount} periods
+                          </span>
+                        )}
+                        {item.riskCount > 0 && (
+                          <span className="font-mono text-[10px] text-nm-text-secondary">
+                            · {item.riskCount} risks
                           </span>
                         )}
                       </div>

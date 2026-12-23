@@ -195,6 +195,155 @@ export class GroqAdapter implements TextGenerationProviderAdapter {
       clearTimeout(timer);
     }
   }
+
+  async generateWithTools(req: {
+    systemInstruction: string;
+    messages: Array<Record<string, unknown>>;
+    tools: Array<{
+      type: 'function';
+      function: { name: string; description: string; parameters: Record<string, unknown> };
+    }>;
+    maxOutputTokens: number;
+    timeoutMs: number;
+  }): Promise<{
+    providerId: 'groq';
+    modelUsed: string;
+    text: string;
+    toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+    rawAssistantMessage: Record<string, unknown>;
+    finishReason?: string;
+  }> {
+    const apiKey = this.getApiKey();
+    if (!apiKey) {
+      throw new AiProviderError('groq', 'unavailable', 'Groq provider is not configured.');
+    }
+
+    const model = this.getModel();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), req.timeoutMs);
+
+    const payloadMessages = [
+      { role: 'system', content: req.systemInstruction },
+      ...req.messages,
+    ];
+
+    try {
+      const response = await this.fetchImpl(GROQ_CHAT_COMPLETIONS_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: payloadMessages,
+          tools: req.tools.length > 0 ? req.tools : undefined,
+          tool_choice: req.tools.length > 0 ? 'auto' : undefined,
+          max_tokens: Math.min(2048, Math.max(256, Math.floor(req.maxOutputTokens))),
+          temperature: 0.2,
+          stream: false,
+        }),
+        signal: controller.signal,
+      });
+
+      const retryAfterMs = parseRetryAfterHeader(response.headers.get('retry-after'));
+      const remReq = response.headers.get('x-ratelimit-remaining-requests');
+      const remTok = response.headers.get('x-ratelimit-remaining-tokens');
+      const resetReq = response.headers.get('x-ratelimit-reset-requests');
+      if (remReq !== null || remTok !== null || resetReq !== null) {
+        this.lastRateLimitHeaders = {
+          remainingRequests: remReq,
+          remainingTokens: remTok,
+          resetRequests: resetReq,
+          observedAt: new Date().toISOString(),
+        };
+      }
+
+      if (!response.ok) {
+        let errorSnippet = '';
+        try {
+          errorSnippet = (await response.text()).slice(0, 500);
+        } catch {
+          errorSnippet = '';
+        }
+        const category = classifyGroqHttpFailure(response.status, errorSnippet);
+        throw new AiProviderError(
+          'groq',
+          category,
+          `Groq HTTP ${response.status}`,
+          { statusCode: response.status, retryAfterMs }
+        );
+      }
+
+      const payload = (await response.json()) as {
+        choices?: Array<{
+          message?: {
+            role?: string;
+            content?: unknown;
+            tool_calls?: Array<{
+              id?: string;
+              type?: string;
+              function?: { name?: string; arguments?: string };
+            }>;
+          };
+          finish_reason?: string;
+        }>;
+      };
+
+      const first = payload?.choices?.[0];
+      const msg = first?.message ?? {};
+      const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      const toolCalls = rawCalls
+        .map((tc, idx) => {
+          const name = String(tc?.function?.name ?? '').trim();
+          if (!name) return null;
+          let args: Record<string, unknown> = {};
+          if (typeof tc?.function?.arguments === 'string' && tc.function.arguments.trim()) {
+            try {
+              const parsed = JSON.parse(tc.function.arguments);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                args = parsed as Record<string, unknown>;
+              }
+            } catch {
+              args = {};
+            }
+          }
+          return {
+            id: typeof tc.id === 'string' && tc.id.trim() ? tc.id.trim() : `groq-call-${idx}`,
+            name,
+            args,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const text = typeof msg.content === 'string' ? msg.content.trim() : '';
+      if (!text && toolCalls.length === 0) {
+        throw new AiProviderError('groq', 'malformed_response', 'Groq returned empty text and no tool calls.');
+      }
+
+      return {
+        providerId: 'groq',
+        modelUsed: model,
+        text,
+        toolCalls,
+        rawAssistantMessage: {
+          role: 'assistant',
+          content: text || null,
+          ...(rawCalls.length > 0 ? { tool_calls: rawCalls } : {}),
+        },
+        finishReason: typeof first?.finish_reason === 'string' ? first.finish_reason : undefined,
+      };
+    } catch (err) {
+      if (err instanceof AiProviderError) throw err;
+      if ((err as { name?: string })?.name === 'AbortError') {
+        throw new AiProviderError('groq', 'timeout', `Groq request timed out after ${req.timeoutMs}ms`);
+      }
+      const msg = String((err as Error)?.message ?? 'Groq network error').slice(0, 200);
+      throw new AiProviderError('groq', 'transient_demand', msg);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }
 
 export const defaultGroqAdapter = new GroqAdapter();

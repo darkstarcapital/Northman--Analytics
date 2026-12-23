@@ -4,7 +4,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, Search 
 import type { IpoListSummary, IpoMarketSegment, IpoYearCoverageEntry } from '../../types/ipo';
 import { formatIpoDateIST } from '../../utils/ipoCalculations';
 import { IpoShellNav } from '../../components/ipo/IpoShellNav';
-import { IpoStatusBadge } from '../../components/ipo/IpoStatusBadge';
+import { IpoCompletenessBadge, IpoStatusBadge } from '../../components/ipo/IpoStatusBadge';
 import { cn } from '../../utils/cn';
 
 interface IssuesResponse {
@@ -21,14 +21,14 @@ interface IssuesResponse {
   };
 }
 
-type PipelineFilter = 'all' | 'open' | 'rhp' | 'drhp';
+type PipelineFilter = 'all' | 'upcoming' | 'rhp' | 'drhp' | 'open';
 
 export function IpoCalendarPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialStage = (searchParams.get('stage') as PipelineFilter) || 'all';
 
   const [pipelineTab, setPipelineTab] = useState<PipelineFilter>(
-    ['all', 'open', 'rhp', 'drhp'].includes(initialStage) ? initialStage : 'all'
+    ['all', 'upcoming', 'rhp', 'drhp', 'open'].includes(initialStage) ? initialStage : 'all'
   );
   const [segment, setSegment] = useState<'all' | IpoMarketSegment>('all');
   const [year, setYear] = useState(searchParams.get('year') || '');
@@ -47,18 +47,22 @@ export function IpoCalendarPage() {
       params.set('pageSize', '25');
       if (pipelineTab === 'open') {
         params.set('category', 'open');
-      } else {
+      } else if (pipelineTab === 'upcoming') {
         params.set('category', 'upcoming');
-        if (pipelineTab === 'rhp' || pipelineTab === 'drhp') {
-          params.set('stage', pipelineTab);
-        }
+      } else if (pipelineTab === 'rhp') {
+        params.set('category', 'rhp_filed');
+      } else if (pipelineTab === 'drhp') {
+        params.set('category', 'pipeline');
+        params.set('stage', 'drhp');
+      } else {
+        params.set('category', 'pipeline');
       }
       if (query.trim()) params.set('q', query.trim());
       if (segment !== 'all') params.set('segment', segment);
       if (year) params.set('year', year);
 
       const res = await fetch(`/api/ipo/issues?${params.toString()}`);
-      if (!res.ok) throw new Error(`Failed to load upcoming IPOs (HTTP ${res.status})`);
+      if (!res.ok) throw new Error(`Failed to load IPO pipeline (HTTP ${res.status})`);
       setData((await res.json()) as IssuesResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load open & upcoming IPOs.');
@@ -90,10 +94,10 @@ export function IpoCalendarPage() {
           IPO Intelligence Centre · Current &amp; Filing Pipeline
         </div>
         <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-nm-text-primary">
-          Open &amp; Upcoming IPOs
+          Open, Confirmed Upcoming &amp; Filing Pipeline
         </h1>
         <p className="max-w-3xl text-xs sm:text-sm text-nm-text-secondary">
-          Clear separation between live open issues, Red Herring Prospectus (RHP) filings awaiting bidding dates, and earlier-stage Draft (DRHP) filings. Dates are never guessed.
+          Strict stage separation: DRHP draft filings are never classified as upcoming IPOs, and undated RHP filings remain separate from confirmed upcoming bidding windows. Dates are never guessed.
         </p>
       </header>
 
@@ -144,10 +148,11 @@ export function IpoCalendarPage() {
       <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {([
-            ['all', 'All Upcoming (RHP + DRHP)'],
-            ['rhp', 'RHP Filed (Dates Awaited)'],
+            ['all', 'All Pipeline (RHP + DRHP)'],
+            ['upcoming', 'Confirmed Upcoming'],
+            ['rhp', 'RHP Filed — Dates Awaited'],
             ['drhp', 'DRHP Draft Filed'],
-            ['open', 'Open Now (Local DB)'],
+            ['open', 'Open Now'],
           ] as Array<[PipelineFilter, string]>).map(([val, label]) => (
             <button
               key={val}
@@ -175,7 +180,7 @@ export function IpoCalendarPage() {
                 setQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search upcoming issuer…"
+              placeholder="Search pipeline issuer…"
               className="h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-8 pr-2.5 text-xs text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
             />
           </div>
@@ -241,13 +246,24 @@ export function IpoCalendarPage() {
           <p className="font-semibold text-nm-text-primary">
             {pipelineTab === 'open'
               ? 'No live open IPOs currently flagged in the local SEBI filing index'
-              : 'No pipeline filings match these filters'}
+              : pipelineTab === 'upcoming'
+                ? 'No confirmed upcoming bidding windows in the local database'
+                : 'No pipeline filings match these filters'}
           </p>
-          <p className="text-nm-text-secondary">
-            {pipelineTab === 'open'
-              ? 'Because real-time bid windows require licensed exchange feeds, verify currently open Mainboard & SME IPOs directly on NSE or BSE above.'
+          <p className="text-nm-text-secondary max-w-xl mx-auto">
+            {pipelineTab === 'open' || pipelineTab === 'upcoming'
+              ? 'Only IPOs with verified, announced bidding dates appear here. Undated RHP filings are listed under "RHP Filed — Dates Awaited" and drafts under "DRHP Draft Filed". Check NSE/BSE above for intraday confirmations.'
               : 'Try switching tabs or resetting the year/search filter.'}
           </p>
+          {pipelineTab === 'upcoming' && (
+            <button
+              type="button"
+              onClick={() => selectTab('rhp')}
+              className="mt-2 inline-flex h-8 items-center rounded border border-nm-blue/40 bg-nm-blue/10 px-3 text-xs text-nm-blue cursor-pointer"
+            >
+              View RHP Filed — Dates Awaited
+            </button>
+          )}
         </div>
       )}
 
@@ -258,7 +274,7 @@ export function IpoCalendarPage() {
               <thead className="border-b border-nm-border-subtle bg-nm-bg-secondary text-[10px] uppercase tracking-wider text-nm-text-muted">
                 <tr>
                   <th className="px-3.5 py-2.5 font-medium">Issuer</th>
-                  <th className="px-3 py-2.5 font-medium">Stage</th>
+                  <th className="px-3 py-2.5 font-medium">Stage &amp; Research</th>
                   <th className="px-3 py-2.5 font-medium hidden sm:table-cell">Segment</th>
                   <th className="px-3 py-2.5 font-medium">SEBI Filing Date</th>
                   <th className="px-3 py-2.5 font-medium hidden md:table-cell">Price Band</th>
@@ -275,12 +291,17 @@ export function IpoCalendarPage() {
                       >
                         {item.issue.displayName}
                       </Link>
-                      <div className="text-[11px] text-nm-text-muted sm:hidden">
-                        {item.filingStage ? item.filingStage.toUpperCase() : item.issue.marketSegment.toUpperCase()}
+                      <div className="text-[11px] text-nm-text-muted">
+                        {item.industry}
+                        {item.financialPeriodsCount > 0 ? ` · ${item.financialPeriodsCount} fin. periods` : ''}
+                        {item.riskCount > 0 ? ` · ${item.riskCount} risks` : ''}
                       </div>
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">
-                      <IpoStatusBadge status={item.issue.status} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <IpoStatusBadge status={item.issue.status} />
+                        <IpoCompletenessBadge completeness={item.completeness} />
+                      </div>
                     </td>
                     <td className="px-3 py-3 uppercase font-mono text-[10px] text-nm-text-secondary hidden sm:table-cell">
                       {item.issue.marketSegment}
