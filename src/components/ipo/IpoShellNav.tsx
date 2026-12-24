@@ -52,7 +52,7 @@ export function IpoShellNav({ className }: { className?: string }) {
     <div className={cn('space-y-2.5', className)}>
       <nav
         aria-label="IPO Intelligence navigation"
-        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-nm-border-subtle pb-2.5"
+        className="flex items-center gap-4 sm:gap-1.5 overflow-x-auto no-scrollbar border-b border-nm-border-subtle sm:pb-2.5"
       >
         {PRIMARY_TABS.map((tab) => {
           const Icon = tab.icon;
@@ -64,13 +64,13 @@ export function IpoShellNav({ className }: { className?: string }) {
               key={tab.to}
               to={tab.to}
               className={cn(
-                'shrink-0 inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors',
+                'shrink-0 inline-flex items-center gap-1.5 border-b-2 sm:border-b sm:rounded-md sm:border px-0.5 sm:px-3 min-h-[40px] sm:min-h-0 sm:py-1.5 text-xs font-medium whitespace-nowrap transition-colors',
                 isActive
-                  ? 'border-nm-blue/50 bg-nm-blue/10 text-nm-blue'
-                  : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-border'
+                  ? 'border-nm-blue sm:border-nm-blue/50 sm:bg-nm-blue/10 text-nm-blue'
+                  : 'border-transparent sm:border-nm-border-subtle sm:bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary sm:hover:border-nm-border'
               )}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Icon className="hidden sm:inline h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{tab.label}</span>
             </NavLink>
           );

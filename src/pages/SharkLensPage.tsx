@@ -117,22 +117,16 @@ export function SharkLensPage() {
   return (
     <div className="space-y-5">
       {/* Page Hero Banner */}
-      <header className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 md:p-6 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-              <span className="inline-flex items-center gap-1.5 rounded border border-nm-green/40 bg-nm-green/10 px-2 py-0.5 text-[10px] font-semibold tracking-[0.06em] text-nm-green">
-                <Radar className="h-3.5 w-3.5" />
-                <span>SHARK LENS</span>
-              </span>
-              <span className="text-nm-text-muted">·</span>
-              <span className="text-nm-text-secondary">Public Institutional &amp; Regulatory Disclosures</span>
-            </div>
-            <h1 className="text-xl md:text-2xl font-bold tracking-tight text-nm-text-primary">
-              SHARK LENS
+      <header className="space-y-3 border-b border-nm-border-subtle pb-3 sm:rounded-md sm:border sm:border-nm-border-subtle sm:bg-nm-bg-card sm:p-5 md:p-6 sm:space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="space-y-1">
+            <h1 className="flex items-center gap-2 text-lg md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+              <Radar className="h-4.5 w-4.5 text-nm-green shrink-0" aria-hidden="true" />
+              <span>Shark Lens</span>
             </h1>
             <p className="text-xs sm:text-sm text-nm-text-secondary">
-              Follow Institutional Capital. Understand Market Movements.
+              <span className="sm:hidden">Institutional flows &amp; regulatory disclosures.</span>
+              <span className="hidden sm:inline">Public institutional &amp; regulatory disclosures — follow capital flows and understand market movements.</span>
             </p>
           </div>
 

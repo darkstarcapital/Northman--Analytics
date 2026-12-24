@@ -213,6 +213,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
   const { isNativeAndroid } = usePWAInstall();
 
   const location = useLocation();
+  const isAiRoute = location.pathname === '/ai';
   const [collapsed, setCollapsed] = useState(
     workspace.settings.sidebarCollapsedDefault
   );
@@ -531,11 +532,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
           {!collapsed && (
             <div className="shrink-0 border-t border-nm-border-subtle px-4 py-3">
-              <div className="flex items-center gap-2 border-l-2 border-nm-green/75 pl-2.5">
-                <span className="text-[11px] font-medium tracking-[0.02em] text-nm-text-muted">
-                  Clarity. Intelligence. Execution.
-                </span>
-              </div>
+              <span className="text-[11px] font-medium tracking-[0.02em] text-nm-text-muted">
+                Clarity. Intelligence. Execution.
+              </span>
             </div>
           )}
         </div>
@@ -543,7 +542,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Simplified Mobile Header (< lg) */}
+        {/* Simplified Mobile Header (< lg) — hidden inside focused NorthMan AI workspace */}
+        {!isAiRoute && (
         <header className="lg:hidden sticky top-0 z-30 flex h-[52px] items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-sidebar/95 px-2 sm:px-3 backdrop-blur-md">
           <div className="flex items-center gap-1 min-w-0">
             <button
@@ -607,6 +607,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </header>
+        )}
 
         {/* Mobile Notifications Popover */}
         {notifOpen && (
@@ -881,18 +882,30 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <LiveMarketTicker />
+        {!isAiRoute && <LiveMarketTicker />}
 
-        <main className="flex-1 px-3.5 pt-3.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:px-6 lg:py-6 max-w-[1600px] w-full mx-auto">
-          <div key={location.pathname} className="nm-route-enter">
-            {children}
-          </div>
+        <main
+          className={cn(
+            'flex-1 w-full mx-auto',
+            isAiRoute
+              ? 'p-0 max-w-none lg:px-6 lg:py-4 lg:max-w-[1600px]'
+              : 'px-3.5 pt-3.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:px-6 lg:py-6 max-w-[1600px]'
+          )}
+        >
+          {isAiRoute ? (
+            <React.Fragment key={location.pathname}>{children}</React.Fragment>
+          ) : (
+            <div key={location.pathname} className="nm-route-enter">
+              {children}
+            </div>
+          )}
         </main>
 
-        <DesktopFooter />
+        {!isAiRoute && <DesktopFooter />}
       </div>
 
       {/* Fixed Bottom Navigation Bar (< lg): EXACTLY Home | Markets | Research | News | Learning */}
+      {!isAiRoute && (
       <nav
         aria-label="Mobile navigation"
         data-testid="mobile-bottom-nav"
@@ -991,6 +1004,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           </NavLink>
         </div>
       </nav>
+      )}
 
       {/* Mobile Slide-In Left Sidebar Drawer (< lg) */}
       {drawerOpen && (

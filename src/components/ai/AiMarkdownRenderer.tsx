@@ -154,14 +154,14 @@ export function AiMarkdownRenderer({ content }: Props) {
         i += 1;
       }
       elements.push(
-        <div key={`tbl-${i}`} className="my-4 overflow-x-auto rounded-lg border border-nm-border bg-nm-bg-card">
-          <table className="w-full min-w-[440px] border-collapse text-left text-[13px]">
+        <div key={`tbl-${i}`} className="my-3.5 max-w-full overflow-x-auto rounded-lg border border-nm-border bg-nm-bg-card">
+          <table className="w-full min-w-[360px] sm:min-w-[440px] border-collapse text-left text-[12.5px] sm:text-[13px]">
             <thead>
               <tr className="border-b border-nm-border bg-nm-bg-elevated">
                 {headers.map((h, idx) => (
                   <th
                     key={`th-${idx}`}
-                    className="px-3.5 py-2.5 text-[11.5px] font-semibold tracking-wide text-nm-text-secondary"
+                    className="px-2.5 sm:px-3.5 py-2 sm:py-2.5 text-[11px] sm:text-[11.5px] font-semibold tracking-wide text-nm-text-secondary whitespace-nowrap"
                   >
                     {renderInlineSegments(h)}
                   </th>
@@ -178,9 +178,9 @@ export function AiMarkdownRenderer({ content }: Props) {
                     return (
                       <td
                         key={`td-${rIdx}-${cIdx}`}
-                        className={`px-3.5 py-2.5 align-top leading-relaxed ${
+                        className={`px-2.5 sm:px-3.5 py-2 sm:py-2.5 align-top leading-relaxed ${
                           isNumeric
-                            ? 'font-mono tabular-nums text-nm-text-primary font-medium'
+                            ? 'font-mono tabular-nums text-nm-text-primary font-medium whitespace-nowrap'
                             : 'text-nm-text-secondary'
                         } ${isUnavail ? 'text-nm-amber' : ''}`}
                       >
@@ -204,10 +204,10 @@ export function AiMarkdownRenderer({ content }: Props) {
       const headingText = hMatch[2];
       const cls =
         level === 1
-          ? 'mt-6 mb-2.5 text-[18px] font-semibold tracking-tight text-nm-text-primary border-b border-nm-border-subtle pb-2'
+          ? 'mt-5 mb-2 text-[16.5px] sm:text-[18px] font-semibold tracking-tight text-nm-text-primary border-b border-nm-border-subtle pb-1.5'
           : level === 2
-            ? 'mt-5 mb-2 text-[15.5px] font-semibold tracking-tight text-nm-text-primary'
-            : 'mt-4 mb-1.5 text-[13.5px] font-semibold text-nm-green';
+            ? 'mt-4 mb-1.5 text-[14.5px] sm:text-[15.5px] font-semibold tracking-tight text-nm-text-primary'
+            : 'mt-3.5 mb-1 text-[13px] sm:text-[13.5px] font-semibold text-nm-green';
       elements.push(
         <div key={`h-${i}`} className={cls}>
           {renderInlineSegments(headingText)}
@@ -219,7 +219,7 @@ export function AiMarkdownRenderer({ content }: Props) {
 
     // Horizontal Rule
     if (/^[-*_]{3,}$/.test(trimmed)) {
-      elements.push(<hr key={`hr-${i}`} className="my-5 border-nm-border-subtle" />);
+      elements.push(<hr key={`hr-${i}`} className="my-4 border-nm-border-subtle" />);
       i += 1;
       continue;
     }
@@ -244,12 +244,12 @@ export function AiMarkdownRenderer({ content }: Props) {
         elements.push(
           <div
             key={`bq-${i}`}
-            className="my-3 rounded-xl border border-nm-green/35 bg-nm-green/[0.06] px-4 py-3.5"
+            className="my-2.5 rounded-lg border border-nm-green/35 bg-nm-green/[0.06] px-3.5 py-2.5 sm:px-4 sm:py-3"
           >
-            <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-nm-green">
+            <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-wider text-nm-green">
               {labelText}
             </div>
-            <div className="text-[14.5px] font-medium leading-[1.65] text-nm-text-primary">
+            <div className="text-[14px] sm:text-[14.5px] font-medium leading-[1.6] text-nm-text-primary">
               {renderInlineSegments(verdictBody)}
             </div>
           </div>
@@ -258,7 +258,7 @@ export function AiMarkdownRenderer({ content }: Props) {
         elements.push(
           <blockquote
             key={`bq-${i}`}
-            className="my-3.5 rounded-lg border border-nm-border bg-nm-bg-elevated px-4 py-3 text-[14px] leading-relaxed text-nm-text-secondary"
+            className="my-3 rounded-lg border border-nm-border bg-nm-bg-elevated px-3.5 py-2.5 text-[13.5px] sm:text-[14px] leading-relaxed text-nm-text-secondary"
           >
             {renderInlineSegments(joined)}
           </blockquote>

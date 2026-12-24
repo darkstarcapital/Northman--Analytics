@@ -134,16 +134,17 @@ export function IpoOverviewPage() {
   return (
     <div className="space-y-5">
       {/* Header + Search */}
-      <header className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1">
-          <div className="font-mono text-[10px] uppercase tracking-wider text-nm-blue">
-            Markets &amp; Discovery · India Mainboard &amp; SME
+      <header className="flex flex-col gap-2.5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-0.5 sm:space-y-1">
+          <div className="hidden sm:block text-[11px] font-medium text-nm-blue">
+            India Mainboard &amp; SME
           </div>
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-nm-text-primary">
+          <h1 className="text-lg sm:text-2xl font-semibold tracking-tight text-nm-text-primary">
             IPO Intelligence Centre
           </h1>
           <p className="max-w-2xl text-xs sm:text-sm text-nm-text-secondary">
-            Official SEBI-indexed Indian IPO research library separating confirmed upcoming issues, RHP filings awaiting dates, DRHP draft pipeline, and parsed multi-year research dossiers — zero grey-market noise.
+            <span className="sm:hidden">SEBI-indexed upcoming issues, filings &amp; research dossiers.</span>
+            <span className="hidden sm:inline">Official SEBI-indexed Indian IPO research library separating confirmed upcoming issues, RHP filings awaiting dates, DRHP draft pipeline, and parsed multi-year research dossiers — zero grey-market noise.</span>
           </p>
         </div>
 

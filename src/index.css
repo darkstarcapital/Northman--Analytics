@@ -178,49 +178,41 @@
   animation-play-state: paused;
 }
 
-/* Unified ~2.25s NorthMan institutional startup keyframes (compositor-friendly) */
+/* Crisp ~1.08s NorthMan brand opening sequence (compositor-only, immediate logo visibility) */
 @keyframes nm-startup-glow {
   0% {
-    opacity: 0;
-    transform: scale(0.72);
+    opacity: 0.45;
+    transform: scale(0.9);
   }
-  38% {
-    opacity: 0.95;
+  50% {
+    opacity: 0.9;
     transform: scale(1);
   }
   100% {
-    opacity: 0.72;
-    transform: scale(1.06);
+    opacity: 0.6;
+    transform: scale(1.04);
   }
 }
 
 @keyframes nm-startup-ring {
   0% {
-    opacity: 0;
-    transform: scale(0.84);
-  }
-  35% {
-    opacity: 0.55;
-    transform: scale(1);
+    opacity: 0.4;
+    transform: scale(0.92);
   }
   100% {
     opacity: 0;
-    transform: scale(1.26);
+    transform: scale(1.22);
   }
 }
 
 @keyframes nm-startup-mark {
   0% {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0) scale(0.9);
-  }
-  55% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: scale(0.94);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: scale(1);
   }
 }
 
@@ -229,11 +221,11 @@
     transform: translate3d(-135%, 0, 0) skewX(-18deg);
     opacity: 0;
   }
-  20% {
-    opacity: 0.85;
+  25% {
+    opacity: 0.7;
   }
-  80% {
-    opacity: 0.75;
+  75% {
+    opacity: 0.55;
   }
   100% {
     transform: translate3d(165%, 0, 0) skewX(-18deg);
@@ -244,7 +236,7 @@
 @keyframes nm-startup-rule {
   0% {
     opacity: 0;
-    transform: scaleX(0);
+    transform: scaleX(0.2);
   }
   100% {
     opacity: 1;
@@ -255,7 +247,7 @@
 @keyframes nm-startup-word {
   0% {
     opacity: 0;
-    transform: translate3d(0, 10px, 0);
+    transform: translate3d(0, 6px, 0);
   }
   100% {
     opacity: 1;
@@ -270,7 +262,7 @@
   }
   to {
     opacity: 0;
-    transform: scale(1.018);
+    transform: scale(1.015);
   }
 }
 
@@ -303,55 +295,112 @@
   }
 }
 
+@keyframes nm-msg-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nm-workspace-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nm-menu-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nm-working-dot {
+  0%, 80%, 100% {
+    opacity: 0.28;
+    transform: scale(0.82);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .nm-startup-glow {
-  animation: nm-startup-glow 1750ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: nm-startup-glow 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .nm-startup-ring {
-  animation: nm-startup-ring 1600ms cubic-bezier(0.16, 1, 0.3, 1) 180ms forwards;
+  animation: nm-startup-ring 860ms cubic-bezier(0.16, 1, 0.3, 1) 60ms forwards;
 }
 
 .nm-startup-mark {
-  animation: nm-startup-mark 980ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+  animation: nm-startup-mark 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .nm-startup-sheen {
-  animation: nm-startup-sheen 1100ms cubic-bezier(0.22, 1, 0.36, 1) 580ms forwards;
+  animation: nm-startup-sheen 680ms cubic-bezier(0.22, 1, 0.36, 1) 180ms forwards;
 }
 
 .nm-startup-rule {
   transform-origin: center;
-  animation: nm-startup-rule 640ms cubic-bezier(0.16, 1, 0.3, 1) 660ms both;
+  animation: nm-startup-rule 420ms cubic-bezier(0.16, 1, 0.3, 1) 200ms both;
 }
 
 .nm-startup-wordmark {
   opacity: 0;
-  animation: nm-startup-word 680ms cubic-bezier(0.16, 1, 0.3, 1) 520ms forwards;
+  animation: nm-startup-word 420ms cubic-bezier(0.16, 1, 0.3, 1) 140ms forwards;
 }
 
 .nm-startup-tagline {
   opacity: 0;
-  animation: nm-startup-word 620ms cubic-bezier(0.16, 1, 0.3, 1) 760ms forwards;
+  animation: nm-startup-word 380ms cubic-bezier(0.16, 1, 0.3, 1) 280ms forwards;
 }
 
 .nm-startup-exit {
-  animation: nm-startup-exit 420ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: nm-startup-exit 280ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 .nm-drawer-in {
-  animation: nm-drawer-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: nm-drawer-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .nm-backdrop-in {
-  animation: nm-backdrop-in 200ms ease-out both;
+  animation: nm-backdrop-in 180ms ease-out both;
 }
 
 .nm-route-enter {
   animation: nm-route-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.nm-workspace-enter {
+  animation: nm-workspace-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
 .nm-msg-enter {
-  animation: nm-route-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nm-msg-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.nm-menu-in {
+  transform-origin: top right;
+  animation: nm-menu-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.nm-working-dot {
+  animation: nm-working-dot 1.2s ease-in-out infinite;
 }
 
 .nm-legal-document {
@@ -405,7 +454,10 @@
   .nm-drawer-in,
   .nm-backdrop-in,
   .nm-route-enter,
-  .nm-msg-enter {
+  .nm-workspace-enter,
+  .nm-msg-enter,
+  .nm-menu-in,
+  .nm-working-dot {
     animation: none !important;
   }
 }
@@ -419,7 +471,8 @@ html[data-reduced-motion="true"] *::after {
   transition-duration: 0.01ms !important;
 }
 
-html[data-reduced-motion="true"] .nm-ticker-track {
+html[data-reduced-motion="true"] .nm-ticker-track,
+html[data-reduced-motion="true"] .nm-working-dot {
   animation: none !important;
 }
 

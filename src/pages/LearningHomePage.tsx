@@ -92,17 +92,19 @@ export const LearningHomePage: React.FC = () => {
   return (
     <div className="space-y-5 pb-8">
       {/* Compact Institutional Header */}
-      <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-4 lg:flex-row lg:items-end lg:justify-between">
+      <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-3 sm:pb-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.16em] text-nm-green">
-            <BookOpen className="h-3.5 w-3.5" />
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-nm-green">
+            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Learning Academy</span>
           </div>
-          <h1 className="mt-1 text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
-            Financial Concepts &amp; Glossary
+          <h1 className="sm:mt-1 text-lg md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+            <span className="sm:hidden">Learning Academy</span>
+            <span className="hidden sm:inline">Financial Concepts &amp; Glossary</span>
           </h1>
           <p className="mt-0.5 text-xs text-nm-text-secondary">
-            Plain-English guides and short visual explainers for ratios, valuation, fixed income, and terminal tools.
+            <span className="sm:hidden">Guides &amp; glossary for ratios, valuation &amp; markets.</span>
+            <span className="hidden sm:inline">Plain-English guides and short visual explainers for ratios, valuation, fixed income, and terminal tools.</span>
           </p>
         </div>
 

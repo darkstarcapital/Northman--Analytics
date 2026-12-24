@@ -77,15 +77,23 @@ export function MarketsPage() {
   return (
     <div className="space-y-4 md:space-y-6">
       {/* Header Region Bar */}
-      <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-4 md:pb-5 sm:flex-row sm:items-end sm:justify-between">
+      <section className="flex flex-col gap-2.5 border-b border-nm-border-subtle pb-3 md:pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+          <h1 className="text-lg md:text-2xl font-semibold tracking-tight text-nm-text-primary">
             {region === 'global' ? 'International Markets' : 'Indian Markets'}
           </h1>
-          <p className="mt-1 text-xs md:text-sm text-nm-text-secondary">
-            {region === 'global'
-              ? 'US, European, Asian & international equities with dual-currency native & indicative INR pricing.'
-              : 'Complete NSE & BSE ordinary equity universe, Indian index explorer, market breadth, and company fundamentals.'}
+          <p className="mt-0.5 text-xs md:text-sm text-nm-text-secondary">
+            {region === 'global' ? (
+              <>
+                <span className="sm:hidden">US, European &amp; Asian equities in native &amp; INR.</span>
+                <span className="hidden sm:inline">US, European, Asian &amp; international equities with dual-currency native &amp; indicative INR pricing.</span>
+              </>
+            ) : (
+              <>
+                <span className="sm:hidden">NSE &amp; BSE equities, indices &amp; market breadth.</span>
+                <span className="hidden sm:inline">Complete NSE &amp; BSE ordinary equity universe, Indian index explorer, market breadth, and company fundamentals.</span>
+              </>
+            )}
           </p>
         </div>
 

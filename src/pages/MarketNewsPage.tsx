@@ -47,13 +47,14 @@ export function MarketNewsPage() {
 
   return (
     <div className="space-y-4 md:space-y-6">
-      <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-4 md:pb-5 md:flex-row md:items-end md:justify-between">
+      <section className="flex flex-col gap-2.5 border-b border-nm-border-subtle pb-3 md:pb-5 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+          <h1 className="text-lg md:text-2xl font-semibold tracking-tight text-nm-text-primary">
             Market News
           </h1>
-          <p className="mt-1 text-xs md:text-sm text-nm-text-secondary">
-            Curated financial intelligence across Indian equities, macro policy, defence, banking, and global markets.
+          <p className="mt-0.5 text-xs md:text-sm text-nm-text-secondary">
+            <span className="sm:hidden">Equities, macro policy &amp; global markets.</span>
+            <span className="hidden sm:inline">Curated financial intelligence across Indian equities, macro policy, defence, banking, and global markets.</span>
           </p>
         </div>
 

@@ -110,23 +110,23 @@ export function RiskRayPage() {
   return (
     <div className="space-y-4 md:space-y-6">
       {/* Header */}
-      <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-4 md:pb-5 lg:flex-row lg:items-end lg:justify-between">
+      <section className="flex flex-col gap-2.5 border-b border-nm-border-subtle pb-3 md:pb-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <div className="flex items-center gap-2 text-xs text-nm-amber">
-            <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="font-semibold uppercase tracking-[0.06em]">
-              RiskRay · Multi-Asset Risk Intelligence Framework
-            </span>
+          <div className="hidden sm:flex items-center gap-1.5 text-xs font-medium text-nm-amber">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>RiskRay</span>
           </div>
-          <h1 className="mt-1.5 text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
-            Multi-Asset Investment Risk Architecture
+          <h1 className="sm:mt-1 text-lg md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+            <span className="sm:hidden">RiskRay</span>
+            <span className="hidden sm:inline">Multi-Asset Investment Risk Architecture</span>
           </h1>
-          <p className="mt-1 max-w-3xl text-xs md:text-sm text-nm-text-secondary">
-            Dedicated asset-class risk taxonomies across Equities, Mutual Funds, ETFs, Corporate Bonds, and Sovereign G-Secs/T-Bills — never forcing equity volatility formulas onto debt instruments.
+          <p className="mt-0.5 max-w-3xl text-xs md:text-sm text-nm-text-secondary">
+            <span className="sm:hidden">5 asset-class risk models — Equities, Mutual Funds, ETFs, Bonds &amp; G-Secs.</span>
+            <span className="hidden sm:inline">Dedicated asset-class risk taxonomies across Equities, Mutual Funds, ETFs, Corporate Bonds, and Sovereign G-Secs/T-Bills — never forcing equity volatility formulas onto debt instruments.</span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <LearnTermButton term="RiskRay" label="Explain RiskRay" compact={false} />
           <AskNorthManAiButton
             context={{
@@ -140,7 +140,7 @@ export function RiskRayPage() {
                   : `Explain NorthMan's RiskRay ${assetTab.replace('_', ' ')} risk model, coverage, and blind spots.`,
             }}
           />
-          <div className="rounded-md border border-nm-amber/35 bg-nm-amber/10 px-3.5 py-2 text-xs text-nm-amber shrink-0">
+          <div className="hidden sm:block rounded-md border border-nm-amber/35 bg-nm-amber/10 px-3.5 py-2 text-xs text-nm-amber shrink-0">
             <div className="font-semibold">5 Asset-Class Models Active</div>
             <div className="text-[11px] text-nm-text-secondary">
               Transparent factor coverage · Zero fabricated scores

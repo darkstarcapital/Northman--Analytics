@@ -77,20 +77,16 @@ export function TerminalOverviewPage() {
       {/* ================= MOBILE TERMINAL OVERVIEW (< md) ================= */}
       <div className="md:hidden space-y-4">
         {/* A. Compact Market Overview Header */}
-        <section className="flex items-end justify-between gap-2.5 border-b border-nm-border-subtle pb-3">
-          <div className="min-w-0">
-            <h1 className="text-[17px] font-semibold tracking-tight text-nm-text-primary">
-              Terminal Overview
-            </h1>
-            <p className="mt-0.5 text-[11.5px] text-nm-text-secondary truncate">
-              Clarity. Intelligence. Execution.
-            </p>
-          </div>
-          <div className="text-right shrink-0">
-            <div className="text-[10.5px] text-nm-text-muted whitespace-nowrap">{todayDisplay}</div>
-            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-nm-text-secondary whitespace-nowrap">
+        <section className="flex items-baseline justify-between gap-2.5 border-b border-nm-border-subtle pb-2.5">
+          <h1 className="text-[17px] font-semibold tracking-tight text-nm-text-primary truncate">
+            Overview
+          </h1>
+          <div className="flex items-center gap-1.5 text-[10.5px] text-nm-text-muted shrink-0 whitespace-nowrap">
+            <span>{todayDisplay}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums text-nm-text-secondary">
               {formatTimestampIST(lastUpdated)}
-            </div>
+            </span>
           </div>
         </section>
 

@@ -1,24 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity,
   AlertTriangle,
+  ArrowLeft,
+  ArrowUp,
   ArrowUpRight,
   Briefcase,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ExternalLink,
   History,
   Layers,
-  Loader2,
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
   Search,
-  Send,
   Square,
   Trash2,
   X,
@@ -39,6 +37,18 @@ import { isSafeHttpUrl } from '../utils/northmanAiMath';
 import { cn } from '../utils/cn';
 
 const GUEST_ID_STORAGE_KEY = 'northman_ai_guest_session_v1';
+
+const MODE_OPTIONS: Array<{
+  id: AiDepthMode;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  { id: 'auto', label: 'Auto', shortLabel: 'Auto', description: 'Matches depth to your question' },
+  { id: 'quick', label: 'Quick', shortLabel: 'Quick', description: 'Concise factual answers' },
+  { id: 'standard', label: 'Standard', shortLabel: 'Standard', description: 'Balanced research summary' },
+  { id: 'deep', label: 'Deep Research', shortLabel: 'Deep', description: 'Detailed multi-factor analysis' },
+];
 
 function getOrCreateGuestSessionId(): string {
   try {
@@ -77,16 +87,8 @@ const WELCOME_EXAMPLES: ExamplePrompt[] = [
     prompt: 'Compare HDFCBANK and ICICIBANK on valuation, growth and profitability.',
   },
   {
-    category: 'Ratio Guide',
-    prompt: 'Explain ROCE versus ROE and calculate P/E for price 500 EPS 25.',
-  },
-  {
-    category: 'Macro & Rates',
-    prompt: 'Show RBI repo rate, USD/INR and US Treasury yield curve.',
-  },
-  {
-    category: 'Index Overview',
-    prompt: 'Explain how free-float market-cap weighted indices work.',
+    category: 'IPO Research',
+    prompt: 'Summarize Bajaj Housing Finance pre-IPO revenue, PAT and key risks.',
   },
 ];
 
@@ -156,9 +158,26 @@ function formatThreadTimestamp(iso: string): string {
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
+function deriveWorkingStatusText(stages: AiProgressStage[]): string {
+  if (stages.some((s) => s.id === 'reconnecting' && s.status === 'running')) {
+    return 'Reconnecting…';
+  }
+  const running = [...stages].reverse().find((s) => s.status === 'running');
+  if (running?.label) {
+    return running.label.endsWith('…') || running.label.endsWith('...')
+      ? running.label
+      : `${running.label}…`;
+  }
+  if (stages.length > 0) {
+    return 'Verifying data…';
+  }
+  return 'Thinking…';
+}
+
 export function NorthManAiPage() {
   const { user, getIdToken } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const routeState = (location.state ?? {}) as {
     aiContext?: AiPageContext;
     autoPrompt?: string;
@@ -169,10 +188,12 @@ export function NorthManAiPage() {
   useEffect(() => {
     setGuestSessionId(getOrCreateGuestSessionId());
   }, []);
+
   const [conversations, setConversations] = useState<AiConversationSummary[]>([]);
   const [historyFilter, setHistoryFilter] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -202,10 +223,63 @@ export function NorthManAiPage() {
   const [openMethodology, setOpenMethodology] = useState<Record<string, boolean>>({});
   const [aiStatus, setAiStatus] = useState<AiPublicStatusResponse | null>(null);
 
+  // Track mobile visualViewport height so soft keyboard never hides composer or latest message
+  const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
+  const [mobileViewportTop, setMobileViewportTop] = useState<number>(0);
+
   const abortRef = useRef<AbortController | null>(null);
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const autoTriggeredKeyRef = useRef<string | null>(null);
+  // Only animate messages created live during this view — never replay on history load or scroll
+  const animateIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      if (window.innerWidth >= 1024) {
+        setMobileViewportHeight(null);
+        setMobileViewportTop(0);
+        return;
+      }
+      setMobileViewportHeight(Math.round(vv.height));
+      setMobileViewportTop(Math.round(vv.offsetTop));
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, []);
+
+  // Close mode menu on outside click or Escape
+  useEffect(() => {
+    if (!modeMenuOpen && !mobileDrawerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (modeMenuOpen && modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModeMenuOpen(false);
+        setMobileDrawerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [modeMenuOpen, mobileDrawerOpen]);
 
   const buildAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = {
@@ -277,15 +351,31 @@ export function NorthManAiPage() {
   }, [routeState.aiContext, routeState.autoPrompt]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, liveDraftText, liveStages.length]);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+  }, [messages.length, liveDraftText, isStreaming, mobileViewportHeight]);
 
+  // Single-line auto-growing composer (max 4 lines ~104px, no internal scrollbar when empty)
   useEffect(() => {
     const el = composerRef.current;
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+    if (!queryInput) {
+      el.style.height = '24px';
+      el.style.overflowY = 'hidden';
+      return;
+    }
+    el.style.height = '24px';
+    const next = Math.min(el.scrollHeight, 104);
+    el.style.height = `${next}px`;
+    el.style.overflowY = el.scrollHeight > 104 ? 'auto' : 'hidden';
   }, [queryInput]);
+
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate('/');
+    }
+  };
 
   const handleSelectConversation = async (id: string) => {
     try {
@@ -294,6 +384,8 @@ export function NorthManAiPage() {
       if (!res.ok) return;
       const json = (await res.json()) as { conversation?: { id: string; messages: AiChatMessage[] } };
       if (json.conversation) {
+        // Clear animation set so loaded history renders instantaneously with no replay
+        animateIdsRef.current.clear();
         setActiveConvId(json.conversation.id);
         setMessages(json.conversation.messages);
         setStreamError(null);
@@ -318,6 +410,7 @@ export function NorthManAiPage() {
   const handleClearHistory = async () => {
     const headers = await buildAuthHeaders();
     await fetch('/api/ai/conversations', { method: 'DELETE', headers });
+    animateIdsRef.current.clear();
     setActiveConvId(null);
     setMessages([]);
     setConversations([]);
@@ -328,12 +421,14 @@ export function NorthManAiPage() {
     if (isStreaming) {
       abortRef.current?.abort();
     }
+    animateIdsRef.current.clear();
     setActiveConvId(null);
     setMessages([]);
     setLiveStages([]);
     setLiveDraftText('');
     setStreamError(null);
     setMobileDrawerOpen(false);
+    setModeMenuOpen(false);
     setConfirmClearAll(false);
     composerRef.current?.focus();
   };
@@ -358,15 +453,22 @@ export function NorthManAiPage() {
       setLiveDraftText('');
       setIsStreaming(true);
 
+      const userMsgId = `temp-user-${Date.now()}`;
+      animateIdsRef.current.add(userMsgId);
       const optimisticUser: AiChatMessage = {
-        id: `temp-user-${Date.now()}`,
+        id: userMsgId,
         role: 'user',
         content: prompt,
         createdAt: new Date().toISOString(),
       };
       setMessages((prev) => {
         if (forceFreshConversation) return [optimisticUser];
-        if (isRetryAttempt && prev.length > 0 && prev[prev.length - 1].role === 'user' && prev[prev.length - 1].content === prompt) {
+        if (
+          isRetryAttempt &&
+          prev.length > 0 &&
+          prev[prev.length - 1].role === 'user' &&
+          prev[prev.length - 1].content === prompt
+        ) {
           return prev;
         }
         return [...prev, optimisticUser];
@@ -377,18 +479,16 @@ export function NorthManAiPage() {
 
       const sanitizeClientError = (raw?: string): string => {
         if (!raw) {
-          return 'NorthMan AI is temporarily unavailable due to high demand. Your message is safe. Please try again.';
+          return 'Unable to reach NorthMan AI right now. Your message is saved — please retry.';
         }
         const trimmed = raw.trim();
         if (
           trimmed.startsWith('{') ||
-          trimmed.includes('upstream') ||
-          trimmed.includes('503') ||
-          trimmed.includes('UNAVAILABLE') ||
-          trimmed.includes('RESOURCE_EXHAUSTED') ||
-          trimmed.includes('Failed to fetch')
+          /\b(503|502|504|429|upstream|UNAVAILABLE|RESOURCE_EXHAUSTED|Failed to fetch|groq|gemini)\b/i.test(
+            trimmed
+          )
         ) {
-          return 'NorthMan AI is temporarily unavailable due to high demand. Your message is safe. Please try again.';
+          return 'NorthMan AI is temporarily busy. Your message is saved — please retry.';
         }
         return trimmed;
       };
@@ -415,7 +515,7 @@ export function NorthManAiPage() {
 
         const reader = res.body?.getReader();
         if (!reader) {
-          throw new Error('NorthMan AI stream connection interrupted. Your message is safe. Please try again.');
+          throw new Error('Connection interrupted. Your message is saved — please retry.');
         }
 
         const decoder = new TextDecoder();
@@ -459,6 +559,7 @@ export function NorthManAiPage() {
               } else if (ev.type === 'delta' && ev.text) {
                 setLiveDraftText((prev) => prev + ev.text);
               } else if (ev.type === 'message' && ev.message) {
+                animateIdsRef.current.add(ev.message.id);
                 setMessages((prev) => [...prev, ev.message!]);
                 setLiveDraftText('');
                 setLiveStages([]);
@@ -512,6 +613,7 @@ export function NorthManAiPage() {
       autoTriggeredKeyRef.current = navKey;
       const fresh = Boolean(routeState.freshThread);
       if (fresh) {
+        animateIdsRef.current.clear();
         setActiveConvId(null);
         setPageContext(routeState.aiContext ?? null);
       }
@@ -562,7 +664,11 @@ export function NorthManAiPage() {
     );
   }, [conversations, historyFilter]);
 
+  const activeModeMeta = MODE_OPTIONS.find((m) => m.id === depthMode) ?? MODE_OPTIONS[0];
   const showWelcome = messages.length === 0 && !isStreaming;
+  const remainingToday = aiStatus?.limits?.remainingToday;
+  const nearDailyLimit = typeof remainingToday === 'number' && remainingToday <= 5;
+  const workingStatus = deriveWorkingStatusText(liveStages);
 
   const renderSidebarContent = () => (
     <>
@@ -570,26 +676,29 @@ export function NorthManAiPage() {
         <button
           type="button"
           onClick={handleNewChat}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-nm-border bg-nm-bg-elevated px-3 py-2 text-xs font-medium text-nm-text-primary hover:bg-nm-bg-hover transition-colors cursor-pointer"
+          className="flex w-full min-h-[40px] items-center justify-center gap-2 rounded-lg border border-nm-border bg-nm-bg-elevated px-3 text-xs font-medium text-nm-text-primary hover:bg-nm-bg-hover transition-colors cursor-pointer"
         >
           <MessageSquarePlus className="h-3.5 w-3.5 text-nm-green" aria-hidden="true" />
           <span>New Chat</span>
         </button>
 
         <div className="relative">
-          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-nm-text-muted" aria-hidden="true" />
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-nm-text-muted"
+            aria-hidden="true"
+          />
           <input
             type="text"
             value={historyFilter}
             onChange={(e) => setHistoryFilter(e.target.value)}
-            placeholder="Search conversations..."
+            placeholder="Search history"
             aria-label="Search conversations"
-            className="w-full rounded-lg border border-nm-border-subtle bg-nm-bg-primary pl-8 pr-2.5 py-1.5 text-xs text-nm-text-primary placeholder-nm-text-muted focus:border-nm-blue/50 focus:outline-hidden"
+            className="w-full h-9 rounded-lg border border-nm-border-subtle bg-nm-bg-primary pl-8 pr-2.5 text-xs text-nm-text-primary placeholder-nm-text-muted focus:border-nm-blue/50 focus:outline-hidden"
           />
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-0.5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2.5 space-y-0.5">
         {filteredConversations.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-nm-text-muted">
             {conversations.length === 0 ? 'No saved conversations yet.' : 'No matching threads.'}
@@ -607,7 +716,7 @@ export function NorthManAiPage() {
                   if (e.key === 'Enter' || e.key === ' ') void handleSelectConversation(c.id);
                 }}
                 className={cn(
-                  'group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer',
+                  'group flex min-h-[44px] items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer',
                   active
                     ? 'bg-nm-bg-elevated text-nm-text-primary'
                     : 'text-nm-text-secondary hover:bg-nm-bg-hover hover:text-nm-text-primary'
@@ -624,7 +733,7 @@ export function NorthManAiPage() {
                   onClick={(e) => void handleDeleteConversation(c.id, e)}
                   title="Delete conversation"
                   aria-label="Delete conversation"
-                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-1 text-nm-text-muted hover:text-nm-red transition-opacity cursor-pointer"
+                  className="opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 inline-flex h-8 w-8 items-center justify-center rounded text-nm-text-muted hover:text-nm-red transition-opacity cursor-pointer shrink-0"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -646,7 +755,7 @@ export function NorthManAiPage() {
               >
                 Confirm
               </button>
-              <span>·</span>
+              <span aria-hidden="true">·</span>
               <button
                 type="button"
                 onClick={() => setConfirmClearAll(false)}
@@ -668,8 +777,24 @@ export function NorthManAiPage() {
     </>
   );
 
+  // Mobile uses full visualViewport height so soft keyboard never overlaps the composer or latest message
+  const mobileHeightStyle =
+    mobileViewportHeight !== null
+      ? ({
+          height: `${mobileViewportHeight}px`,
+          top: `${mobileViewportTop}px`,
+        } as React.CSSProperties)
+      : undefined;
+
   return (
-    <div className="relative flex h-[calc(100dvh-154px-env(safe-area-inset-bottom))] min-h-[400px] lg:h-[calc(100dvh-124px)] rounded-lg border border-nm-border-subtle bg-nm-bg-card overflow-hidden">
+    <div
+      style={mobileHeightStyle}
+      data-testid="northman-ai-workspace"
+      className={cn(
+        'fixed inset-x-0 top-0 bottom-0 flex overflow-hidden bg-nm-bg-primary',
+        'lg:static lg:h-[calc(100dvh-116px)] lg:rounded-lg lg:border lg:border-nm-border-subtle lg:bg-nm-bg-card'
+      )}
+    >
       {/* Desktop Collapsible Thread Sidebar */}
       {sidebarOpen && (
         <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-nm-border-subtle bg-nm-bg-sidebar">
@@ -677,25 +802,29 @@ export function NorthManAiPage() {
         </aside>
       )}
 
-      {/* Mobile Slide-Over Thread Drawer */}
+      {/* Mobile Slide-Over History Drawer */}
       {mobileDrawerOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-40 flex bg-black/60 backdrop-blur-xs"
+          className="nm-backdrop-in lg:hidden fixed inset-0 z-50 flex bg-black/55 backdrop-blur-[2px]"
           onClick={() => setMobileDrawerOpen(false)}
         >
           <aside
-            className="flex h-full w-72 max-w-[82vw] flex-col border-r border-nm-border bg-nm-bg-sidebar"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Conversation history"
+            data-testid="ai-history-drawer"
+            className="nm-drawer-in flex h-full w-[82vw] max-w-[300px] flex-col border-r border-nm-border bg-nm-bg-sidebar shadow-2xl pb-safe"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-nm-border-subtle px-3.5 py-3">
-              <span className="text-xs font-semibold text-nm-text-primary">Conversations</span>
+            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-nm-border-subtle px-3.5">
+              <span className="text-[13px] font-semibold text-nm-text-primary">History</span>
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(false)}
-                aria-label="Close conversation history"
-                className="rounded p-1 text-nm-text-secondary hover:text-nm-text-primary"
+                aria-label="Close history"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-4.5 w-4.5" aria-hidden="true" />
               </button>
             </div>
             {renderSidebarContent()}
@@ -703,17 +832,29 @@ export function NorthManAiPage() {
         </div>
       )}
 
-      {/* Main Serene AI Research Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col bg-nm-bg-card">
-        {/* Minimal Editorial Top Header */}
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-secondary/80 px-3.5 sm:px-6 py-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Main Conversation Column */}
+      <div className="nm-workspace-enter flex flex-1 min-w-0 flex-col bg-nm-bg-primary lg:bg-nm-bg-card">
+        {/* Single Compact Header (52px mobile / 48px desktop) */}
+        <header className="flex h-[52px] lg:h-12 shrink-0 items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-sidebar/95 lg:bg-nm-bg-secondary/60 px-1.5 sm:px-3 lg:px-4 backdrop-blur-md">
+          <div className="flex items-center gap-0.5 lg:gap-2 min-w-0">
+            {/* Mobile Back Button */}
+            <button
+              type="button"
+              onClick={handleBack}
+              aria-label="Back to terminal"
+              data-testid="ai-back-btn"
+              className="lg:hidden inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-nm-text-primary hover:bg-nm-bg-hover active:bg-nm-bg-elevated transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            </button>
+
+            {/* Desktop Sidebar Toggle */}
             <button
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
-              title={sidebarOpen ? 'Collapse sidebar' : 'Show conversations'}
-              aria-label={sidebarOpen ? 'Collapse sidebar' : 'Show conversations'}
-              className="hidden lg:inline-flex items-center justify-center rounded-md p-1.5 text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary transition-colors cursor-pointer"
+              title={sidebarOpen ? 'Hide history' : 'Show history'}
+              aria-label={sidebarOpen ? 'Hide history' : 'Show history'}
+              className="hidden lg:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary transition-colors cursor-pointer"
             >
               {sidebarOpen ? (
                 <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
@@ -722,119 +863,190 @@ export function NorthManAiPage() {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setMobileDrawerOpen(true)}
-              aria-label="Open conversations"
-              className="lg:hidden inline-flex items-center gap-1.5 rounded-md border border-nm-border bg-nm-bg-elevated px-2 py-1 text-xs text-nm-text-secondary shrink-0"
-            >
-              <History className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>History</span>
-            </button>
-
-            <div className="flex items-baseline gap-2 min-w-0">
-              <span className="text-[14px] font-semibold tracking-tight text-nm-text-primary whitespace-nowrap">
-                NorthMan AI
-              </span>
-              <span className="hidden md:inline text-xs text-nm-text-muted truncate">
-                Financial Research Assistant
-              </span>
-            </div>
+            <h1 className="text-[15px] lg:text-[14px] font-semibold tracking-tight text-nm-text-primary whitespace-nowrap truncate">
+              NorthMan AI
+            </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div
-              role="group"
-              aria-label="Research depth mode"
-              className="inline-flex rounded-lg border border-nm-border bg-nm-bg-primary p-0.5 text-[11px] sm:text-[11.5px]"
-            >
-              {(
-                [
-                  ['auto', 'Auto', 'Auto'],
-                  ['quick', 'Quick', 'Quick'],
-                  ['standard', 'Std', 'Standard'],
-                  ['deep', 'Deep', 'Deep Research'],
-                ] as const
-              ).map(([mode, shortLbl, fullLbl]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setDepthMode(mode)}
+          <div className="flex items-center gap-1 lg:gap-2 shrink-0">
+            {/* Single Compact Mode Selector Dropdown */}
+            <div ref={modeMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setModeMenuOpen((o) => !o)}
+                aria-haspopup="menu"
+                aria-expanded={modeMenuOpen}
+                aria-label={`Research mode: ${activeModeMeta.label}`}
+                data-testid="ai-mode-selector-btn"
+                className="inline-flex h-9 lg:h-8 items-center gap-1.5 rounded-lg border border-nm-border-subtle bg-nm-bg-elevated lg:bg-nm-bg-primary px-2.5 text-[12px] font-medium text-nm-text-primary hover:border-nm-border transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>{activeModeMeta.shortLabel}</span>
+                <ChevronDown
                   className={cn(
-                    'rounded-md px-2 sm:px-2.5 py-1 font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    depthMode === mode
-                      ? 'bg-nm-bg-card text-nm-text-primary shadow-xs border border-nm-border-subtle'
-                      : 'text-nm-text-secondary hover:text-nm-text-primary'
+                    'h-3.5 w-3.5 text-nm-text-muted transition-transform duration-150',
+                    modeMenuOpen && 'rotate-180'
                   )}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {modeMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Select research mode"
+                  data-testid="ai-mode-menu"
+                  className="nm-menu-in absolute right-0 mt-1.5 w-60 rounded-xl border border-nm-border bg-nm-bg-card p-1.5 shadow-xl z-40"
                 >
-                  <span className="sm:hidden">{shortLbl}</span>
-                  <span className="hidden sm:inline">{fullLbl}</span>
-                </button>
-              ))}
+                  <div className="px-2.5 py-1.5 text-[11px] font-medium text-nm-text-muted">
+                    Response depth
+                  </div>
+                  {MODE_OPTIONS.map((opt) => {
+                    const selected = depthMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          setDepthMode(opt.id);
+                          setModeMenuOpen(false);
+                        }}
+                        className={cn(
+                          'flex w-full min-h-[40px] items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer',
+                          selected
+                            ? 'bg-nm-green/[0.09] text-nm-green'
+                            : 'text-nm-text-primary hover:bg-nm-bg-elevated'
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-medium leading-tight">{opt.label}</div>
+                          <div className="text-[11px] text-nm-text-muted leading-tight mt-0.5">
+                            {opt.description}
+                          </div>
+                        </div>
+                        {selected && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+
+                  <div className="my-1 border-t border-nm-border-subtle" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setModeMenuOpen(false);
+                      setPortfolioOpen((v) => !v);
+                    }}
+                    className="flex w-full min-h-[38px] items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12px] text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Briefcase className="h-3.5 w-3.5 text-nm-text-muted" aria-hidden="true" />
+                      <span>
+                        {attachedPortfolio.length > 0
+                          ? `Portfolio (${attachedPortfolio.length})`
+                          : 'Attach portfolio'}
+                      </span>
+                    </span>
+                  </button>
+
+                  {aiStatus && (
+                    <div className="mt-1 border-t border-nm-border-subtle px-2.5 pt-2 pb-1 text-[11px] text-nm-text-muted tabular-nums">
+                      Daily allowance:{' '}
+                      <span className="text-nm-text-secondary font-medium">
+                        {Math.max(0, aiStatus.limits.dailyLimit - aiStatus.limits.remainingToday)}/
+                        {aiStatus.limits.dailyLimit}
+                      </span>{' '}
+                      used
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
+            {/* Desktop New Chat action */}
             {messages.length > 0 && (
               <button
                 type="button"
                 onClick={handleNewChat}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-nm-border bg-nm-bg-primary px-2.5 py-1 text-[11.5px] text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary transition-colors cursor-pointer"
+                className="hidden lg:inline-flex h-8 items-center gap-1.5 rounded-lg border border-nm-border-subtle bg-nm-bg-primary px-2.5 text-[12px] text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary transition-colors cursor-pointer whitespace-nowrap"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5 text-nm-green" aria-hidden="true" />
                 <span>New Chat</span>
               </button>
             )}
+
+            {/* Mobile History Button */}
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Open conversation history"
+              data-testid="ai-history-btn"
+              className="lg:hidden inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-nm-text-primary hover:bg-nm-bg-hover active:bg-nm-bg-elevated transition-colors cursor-pointer"
+            >
+              <History className="h-5 w-5" aria-hidden="true" />
+            </button>
           </div>
         </header>
 
-        {/* Subtle Active Instrument Context Bar */}
+        {/* Active Instrument Context Bar */}
         {pageContext && (
-          <div className="flex items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-elevated px-4 sm:px-6 py-2 text-xs">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-elevated/70 px-4 py-1.5 text-[12px]">
             <div className="flex items-center gap-2 text-nm-text-secondary min-w-0">
               <Layers className="h-3.5 w-3.5 text-nm-blue shrink-0" aria-hidden="true" />
               <span className="truncate">
-                Context: <strong className="font-medium text-nm-text-primary">{pageContext.label ?? pageContext.symbolOrId ?? pageContext.sourcePage}</strong>
+                Context:{' '}
+                <strong className="font-medium text-nm-text-primary">
+                  {pageContext.label ?? pageContext.symbolOrId ?? pageContext.sourcePage}
+                </strong>
               </span>
             </div>
             <button
               type="button"
               onClick={() => setPageContext(null)}
-              className="inline-flex items-center gap-1 text-[11px] text-nm-text-secondary hover:text-nm-text-primary shrink-0 cursor-pointer"
+              aria-label="Clear context"
+              className="inline-flex h-7 items-center gap-1 text-[11.5px] text-nm-text-muted hover:text-nm-text-primary shrink-0 cursor-pointer"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Clear</span>
             </button>
           </div>
         )}
 
-        {/* Main Scrollable Thread / Welcome Space */}
-        <div className="flex-1 overflow-y-auto">
+        {/* Primary Conversation Scroll Area */}
+        <div
+          ref={scrollAreaRef}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
+        >
           {showWelcome ? (
-            <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-4 sm:px-6 py-8 sm:py-12">
-              <div className="text-center space-y-3">
-                <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-nm-text-primary text-balance">
-                  What would you like to understand today?
-                </h1>
-                <p className="mx-auto max-w-xl text-sm sm:text-[15px] leading-relaxed text-nm-text-secondary">
-                  Research companies, investigate market movements and explore investment opportunities with NorthMan AI.
+            <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center px-4 sm:px-6 py-6 sm:py-10">
+              <div className="text-center space-y-2">
+                <h2 className="text-[21px] sm:text-[26px] font-semibold tracking-tight text-nm-text-primary text-balance">
+                  What would you like to research?
+                </h2>
+                <p className="mx-auto max-w-md text-[13.5px] sm:text-[14.5px] leading-relaxed text-nm-text-secondary">
+                  Ask about Indian or global stocks, ratios, indices, news, and SEBI-indexed IPOs.
                 </p>
               </div>
 
-              <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {WELCOME_EXAMPLES.map((item) => (
                   <button
                     key={item.category}
                     type="button"
                     onClick={() => void sendQuery(item.prompt)}
-                    className="group rounded-lg border border-nm-border-subtle bg-nm-bg-secondary p-3.5 text-left hover:border-nm-green/50 hover:bg-nm-bg-hover transition-colors cursor-pointer"
+                    className="group min-h-[44px] rounded-xl border border-nm-border-subtle bg-nm-bg-card lg:bg-nm-bg-secondary p-3.5 text-left hover:border-nm-green/50 hover:bg-nm-bg-hover transition-colors cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-nm-green">{item.category}</span>
+                      <span className="text-[11.5px] font-semibold text-nm-green">
+                        {item.category}
+                      </span>
                       <ArrowUpRight
-                        className="h-3.5 w-3.5 text-nm-text-muted opacity-0 group-hover:opacity-100 group-hover:text-nm-text-primary transition-opacity"
+                        className="h-3.5 w-3.5 text-nm-text-muted opacity-60 group-hover:opacity-100 group-hover:text-nm-text-primary transition-opacity shrink-0"
                         aria-hidden="true"
                       />
                     </div>
-                    <p className="mt-1.5 text-[12.5px] leading-snug text-nm-text-secondary group-hover:text-nm-text-primary">
+                    <p className="mt-1 text-[13px] leading-snug text-nm-text-secondary group-hover:text-nm-text-primary">
                       {item.prompt}
                     </p>
                   </button>
@@ -842,12 +1054,17 @@ export function NorthManAiPage() {
               </div>
             </div>
           ) : (
-            <div className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+            <div className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-4 sm:py-6 space-y-6">
               {messages.map((msg, idx) => {
+                const shouldAnimate = animateIdsRef.current.has(msg.id);
+
                 if (msg.role === 'user') {
                   return (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[88%] sm:max-w-[78%] rounded-2xl border border-nm-border bg-nm-bg-elevated px-4 py-3 text-[14.5px] leading-relaxed text-nm-text-primary">
+                    <div
+                      key={msg.id}
+                      className={cn('flex justify-end', shouldAnimate && 'nm-msg-enter')}
+                    >
+                      <div className="max-w-[88%] sm:max-w-[78%] rounded-2xl bg-nm-bg-elevated border border-nm-border-subtle px-4 py-2.5 text-[14.5px] leading-relaxed text-nm-text-primary">
                         {msg.content}
                       </div>
                     </div>
@@ -860,57 +1077,55 @@ export function NorthManAiPage() {
                   (msg.toolTraces && msg.toolTraces.length > 0) ||
                   (msg.specialists && msg.specialists.length > 0);
 
+                const metaParts: string[] = [];
+                metaParts.push(msg.isDataAssist ? 'Data Service' : 'NorthMan AI');
+                if (msg.mode && !msg.isDataAssist) {
+                  metaParts.push(msg.mode.charAt(0).toUpperCase() + msg.mode.slice(1));
+                }
+                if (msg.confidenceLevel) {
+                  metaParts.push(msg.confidenceLevel);
+                }
+                if (msg.cached) {
+                  metaParts.push('Cached');
+                }
+
                 return (
-                  <article key={msg.id} className="space-y-4 nm-msg-enter">
-                    {/* Quiet Inline Analyst Meta */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 text-[11.5px] text-nm-text-muted">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-nm-text-secondary">
-                          {msg.isDataAssist ? 'NorthMan Data Assist · Deterministic' : 'NorthMan AI'}
-                        </span>
-                        {!msg.isDataAssist && msg.providerStatus === 'fallback_provider' && (
-                          <span className="rounded border border-nm-blue/30 bg-nm-blue/10 px-1.5 py-0.5 text-[10px] font-medium text-nm-blue">
-                            Backup Provider
-                          </span>
-                        )}
-                        {msg.cached && (
-                          <span className="rounded border border-nm-border-subtle bg-nm-bg-elevated px-1.5 py-0.5 text-[10px] text-nm-text-muted">
-                            Cached
-                          </span>
-                        )}
-                        {msg.mode && !msg.isDataAssist && (
-                          <span className="rounded border border-nm-border-subtle bg-nm-bg-elevated px-1.5 py-0.5 font-mono text-[10px] uppercase text-nm-text-secondary">
-                            {msg.mode}
-                          </span>
-                        )}
-                        {msg.confidenceLevel && (
-                          <span
-                            className={cn(
-                              'rounded px-1.5 py-0.5 text-[10.5px] font-medium',
-                              msg.confidenceLevel === 'High confidence'
-                                ? 'bg-nm-green/10 text-nm-green'
-                                : msg.confidenceLevel === 'Moderate confidence'
-                                  ? 'bg-nm-blue/10 text-nm-blue'
-                                  : 'bg-nm-amber/15 text-nm-amber'
+                  <article
+                    key={msg.id}
+                    className={cn('space-y-3', shouldAnimate && 'nm-msg-enter')}
+                  >
+                    {/* Unboxed inline metadata row (zero pills) */}
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-nm-text-muted">
+                      <div className="min-w-0 truncate">
+                        {metaParts.map((part, i) => (
+                          <React.Fragment key={`${msg.id}-meta-${i}`}>
+                            {i > 0 && (
+                              <span className="mx-1.5 opacity-60" aria-hidden="true">
+                                ·
+                              </span>
                             )}
-                          >
-                            {msg.confidenceLevel}
-                          </span>
-                        )}
+                            <span className={i === 0 ? 'font-semibold text-nm-text-secondary' : ''}>
+                              {part}
+                            </span>
+                          </React.Fragment>
+                        ))}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg)}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-nm-text-muted hover:text-nm-text-primary transition-colors cursor-pointer"
+                          aria-label="Copy response"
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded px-2 text-[11.5px] text-nm-text-muted hover:text-nm-text-primary transition-colors cursor-pointer"
                         >
                           {copiedId === msg.id ? (
                             <>
-                              <Check className="h-3 w-3 text-nm-green" /> Copied
+                              <Check className="h-3.5 w-3.5 text-nm-green" aria-hidden="true" />
+                              <span>Copied</span>
                             </>
                           ) : (
                             <>
-                              <CopyIcon className="h-3 w-3" /> Copy
+                              <CopyIcon className="h-3.5 w-3.5" />
+                              <span className="hidden sm:inline">Copy</span>
                             </>
                           )}
                         </button>
@@ -918,17 +1133,17 @@ export function NorthManAiPage() {
                           type="button"
                           onClick={() => handleRegenerate(idx)}
                           disabled={isStreaming}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-nm-text-muted hover:text-nm-text-primary disabled:opacity-40 transition-colors cursor-pointer"
+                          aria-label="Regenerate response"
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded px-2 text-[11.5px] text-nm-text-muted hover:text-nm-text-primary disabled:opacity-40 transition-colors cursor-pointer"
                         >
-                          <RefreshCw className="h-3 w-3" /> Regenerate
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span className="hidden sm:inline">Regenerate</span>
                         </button>
                       </div>
                     </div>
 
-                    {/* Borderless Editorial Research Response */}
                     <AiMarkdownRenderer content={msg.content} />
 
-                    {/* Supporting Charts */}
                     {msg.charts && msg.charts.length > 0 && (
                       <div className="space-y-3 pt-1">
                         {msg.charts.map((chart) => (
@@ -937,33 +1152,28 @@ export function NorthManAiPage() {
                       </div>
                     )}
 
-                    {/* Follow-up Exploration */}
                     {msg.followUpQuestions && msg.followUpQuestions.length > 0 && (
-                      <div className="pt-2 space-y-2">
-                        <div className="text-[11.5px] font-medium text-nm-text-muted">Follow-up research</div>
-                        <div className="flex flex-wrap gap-2">
-                          {msg.followUpQuestions.map((q) => (
-                            <button
-                              key={q}
-                              type="button"
-                              onClick={() => void sendQuery(q)}
-                              disabled={isStreaming}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-nm-border bg-nm-bg-elevated px-3 py-1.5 text-left text-[12.5px] text-nm-text-secondary hover:border-nm-blue/50 hover:text-nm-text-primary disabled:opacity-40 transition-colors cursor-pointer"
-                            >
-                              <span>{q}</span>
-                              <ArrowUpRight className="h-3 w-3 text-nm-text-muted shrink-0" aria-hidden="true" />
-                            </button>
-                          ))}
-                        </div>
+                      <div className="pt-1 flex flex-wrap gap-2">
+                        {msg.followUpQuestions.map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => void sendQuery(q)}
+                            disabled={isStreaming}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-nm-border-subtle bg-nm-bg-card lg:bg-nm-bg-elevated px-3 py-1.5 text-left text-[12.5px] text-nm-text-secondary hover:border-nm-blue/50 hover:text-nm-text-primary disabled:opacity-40 transition-colors cursor-pointer"
+                          >
+                            <span>{q}</span>
+                            <ArrowUpRight className="h-3 w-3 text-nm-text-muted shrink-0" aria-hidden="true" />
+                          </button>
+                        ))}
                       </div>
                     )}
 
-                    {/* Minimal Data Timestamp + Expandable Data & Methodology */}
                     {(msg.dataUpdatedLabel || hasMethodology) && (
-                      <div className="border-t border-nm-border-subtle pt-2.5 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-nm-text-muted">
-                          <span>
-                            {msg.dataUpdatedLabel ? `Data updated: ${msg.dataUpdatedLabel}` : ''}
+                      <div className="border-t border-nm-border-subtle pt-2 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11.5px] text-nm-text-muted">
+                          <span className="truncate">
+                            {msg.dataUpdatedLabel ? `Updated ${msg.dataUpdatedLabel}` : ''}
                           </span>
                           {hasMethodology && (
                             <button
@@ -971,9 +1181,9 @@ export function NorthManAiPage() {
                               onClick={() =>
                                 setOpenMethodology((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
                               }
-                              className="inline-flex items-center gap-1 text-nm-text-secondary hover:text-nm-text-primary transition-colors cursor-pointer"
+                              className="inline-flex min-h-[32px] items-center gap-1 text-nm-text-secondary hover:text-nm-text-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
                             >
-                              <span>Data &amp; Methodology</span>
+                              <span>Sources &amp; details</span>
                               {methodologyOpen ? (
                                 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                               ) : (
@@ -984,52 +1194,42 @@ export function NorthManAiPage() {
                         </div>
 
                         {methodologyOpen && hasMethodology && (
-                          <div className="rounded-lg border border-nm-border bg-nm-bg-elevated p-3.5 text-xs space-y-3">
+                          <div className="rounded-lg border border-nm-border-subtle bg-nm-bg-card lg:bg-nm-bg-elevated p-3 text-xs space-y-2.5 nm-msg-enter">
                             {msg.specialists && msg.specialists.length > 0 && (
                               <div className="text-[11.5px] text-nm-text-secondary">
-                                <span className="text-nm-text-muted">Analytical Lenses: </span>
+                                <span className="text-nm-text-muted">Modules: </span>
                                 {msg.specialists.join(' · ')}
                               </div>
                             )}
 
                             {msg.citations && msg.citations.length > 0 && (
                               <div className="space-y-1.5">
-                                <div className="text-[11px] font-medium text-nm-text-secondary">
-                                  Primary Data Sources &amp; Observation Dates
-                                </div>
-                                <div className="space-y-1">
-                                  {msg.citations.map((cit) => (
-                                    <div
-                                      key={cit.id}
-                                      className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-nm-text-secondary"
-                                    >
-                                      <span className="min-w-0 truncate">
-                                        <span className="text-nm-text-primary font-medium">{cit.sourceName}</span>
-                                        <span className="text-nm-text-muted"> — {cit.title}</span>
+                                {msg.citations.map((cit) => (
+                                  <div
+                                    key={cit.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-nm-text-secondary"
+                                  >
+                                    <span className="min-w-0 truncate">
+                                      <span className="text-nm-text-primary font-medium">
+                                        {cit.sourceName}
                                       </span>
-                                      <span className="flex items-center gap-2 shrink-0 font-mono text-[10.5px] text-nm-text-muted">
-                                        {cit.observationDate && <span>{cit.observationDate}</span>}
-                                        {cit.url && isSafeHttpUrl(cit.url) && (
-                                          <a
-                                            href={cit.url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="inline-flex items-center gap-0.5 text-nm-blue hover:underline"
-                                          >
-                                            Filing <ExternalLink className="h-3 w-3" />
-                                          </a>
-                                        )}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-
-                            {msg.toolTraces && msg.toolTraces.length > 0 && (
-                              <div className="border-t border-nm-border-subtle pt-2 text-[11px] text-nm-text-muted">
-                                Verified {msg.toolTraces.length} engine retrieval{msg.toolTraces.length > 1 ? 's' : ''} (
-                                {msg.toolTraces.map((t) => `${t.latencyMs}ms`).join(', ')})
+                                      <span className="text-nm-text-muted"> — {cit.title}</span>
+                                    </span>
+                                    <span className="flex items-center gap-2 shrink-0 font-mono text-[10.5px] text-nm-text-muted tabular-nums">
+                                      {cit.observationDate && <span>{cit.observationDate}</span>}
+                                      {cit.url && isSafeHttpUrl(cit.url) && (
+                                        <a
+                                          href={cit.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-0.5 text-nm-blue hover:underline"
+                                        >
+                                          Source <ExternalLink className="h-3 w-3" />
+                                        </a>
+                                      )}
+                                    </span>
+                                  </div>
+                                ))}
                               </div>
                             )}
                           </div>
@@ -1040,56 +1240,33 @@ export function NorthManAiPage() {
                 );
               })}
 
-              {/* Calm Real-Time Progress Indicator */}
+              {/* Compact Animated Working Indicator */}
               {isStreaming && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-xs text-nm-text-secondary">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-nm-green" aria-hidden="true" />
-                      <span>
-                        {liveStages.some((s) => s.id === 'reconnecting' && s.status === 'running')
-                          ? "NorthMan AI is temporarily experiencing high demand. We're attempting to reconnect. Your question has been preserved."
-                          : liveStages.length > 0
-                            ? 'Gathering and verifying financial evidence...'
-                            : 'Formulating response...'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => abortRef.current?.abort()}
-                      className="inline-flex items-center gap-1 rounded-md border border-nm-red/40 bg-nm-red/10 px-2 py-1 text-[11px] text-nm-red hover:bg-nm-red/20 cursor-pointer"
-                    >
-                      <Square className="h-2.5 w-2.5 fill-current" /> Stop
-                    </button>
+                <div className="space-y-3 nm-msg-enter" aria-live="polite">
+                  <div className="flex items-center gap-2.5 text-[13px] text-nm-text-secondary">
+                    <span className="inline-flex items-center gap-1" aria-hidden="true">
+                      <span className="nm-working-dot h-1.5 w-1.5 rounded-full bg-nm-green" />
+                      <span
+                        className="nm-working-dot h-1.5 w-1.5 rounded-full bg-nm-green"
+                        style={{ animationDelay: '160ms' }}
+                      />
+                      <span
+                        className="nm-working-dot h-1.5 w-1.5 rounded-full bg-nm-green"
+                        style={{ animationDelay: '320ms' }}
+                      />
+                    </span>
+                    <span>{workingStatus}</span>
                   </div>
-
-                  {liveStages.length > 0 && (
-                    <div className="space-y-1.5 pl-1">
-                      {liveStages.map((s) => (
-                        <div key={s.id} className="flex items-center gap-2 text-xs text-nm-text-secondary">
-                          {s.status === 'running' ? (
-                            <Activity className="h-3.5 w-3.5 animate-pulse text-nm-blue shrink-0" />
-                          ) : s.status === 'failed' ? (
-                            <AlertTriangle className="h-3.5 w-3.5 text-nm-red shrink-0" />
-                          ) : (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-nm-green shrink-0" />
-                          )}
-                          <span className="text-nm-text-primary">{s.label}</span>
-                          {s.detail && <span className="text-[11px] text-nm-text-muted">({s.detail})</span>}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
                   {liveDraftText && <AiMarkdownRenderer content={liveDraftText} />}
                 </div>
               )}
 
+              {/* Concise Actionable Error */}
               {streamError && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-nm-red/35 bg-nm-red/10 p-3.5 text-xs text-nm-red">
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <AlertTriangle className="h-4 w-4 text-nm-red shrink-0 mt-0.5" aria-hidden="true" />
-                    <span className="leading-relaxed text-nm-text-primary">{streamError}</span>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-nm-red/35 bg-nm-red/[0.07] px-3.5 py-2.5 text-[13px] nm-msg-enter">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <AlertTriangle className="h-4 w-4 text-nm-red shrink-0" aria-hidden="true" />
+                    <span className="text-nm-text-primary leading-snug">{streamError}</span>
                   </div>
                   {lastFailedRequest && (
                     <button
@@ -1103,7 +1280,7 @@ export function NorthManAiPage() {
                           true
                         )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-nm-border bg-nm-bg-card px-3 py-1.5 text-xs font-medium text-nm-text-primary hover:border-nm-green hover:text-nm-green transition-colors shrink-0 cursor-pointer"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-nm-border bg-nm-bg-card px-3 text-xs font-medium text-nm-text-primary hover:border-nm-green hover:text-nm-green transition-colors shrink-0 cursor-pointer"
                     >
                       <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Retry</span>
@@ -1112,35 +1289,34 @@ export function NorthManAiPage() {
                 </div>
               )}
 
-              <div ref={messagesEndRef} />
+              <div ref={messagesEndRef} className="h-1" />
             </div>
           )}
         </div>
 
-        {/* Collapsible Portfolio Stress-Test Attachment Panel */}
+        {/* Collapsible Research Portfolio Panel (opened from Mode menu) */}
         {portfolioOpen && (
-          <div className="mx-auto w-full max-w-3xl px-4 sm:px-6 pb-2">
-            <div className="rounded-xl border border-nm-border bg-nm-bg-elevated p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-medium text-nm-text-primary">
-                  <Briefcase className="h-3.5 w-3.5 text-nm-amber" aria-hidden="true" />
-                  <span>Research Portfolio Context (Isolated from Paper Trading)</span>
-                </div>
+          <div className="shrink-0 mx-auto w-full max-w-3xl px-3 sm:px-6 pb-2 nm-msg-enter">
+            <div className="rounded-xl border border-nm-border bg-nm-bg-card lg:bg-nm-bg-elevated p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-nm-text-primary">
+                  Research Portfolio Context
+                </span>
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={() => setPortfolioText(formatPortfolioLines(SAMPLE_PORTFOLIO_HOLDINGS))}
-                    className="text-[11px] text-nm-blue hover:underline cursor-pointer"
+                    className="text-[11.5px] text-nm-blue hover:underline cursor-pointer"
                   >
-                    Load Sample Mix
+                    Sample mix
                   </button>
                   <button
                     type="button"
                     onClick={() => setPortfolioOpen(false)}
-                    aria-label="Close portfolio drawer"
-                    className="text-nm-text-muted hover:text-nm-text-primary cursor-pointer"
+                    aria-label="Close portfolio panel"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded text-nm-text-muted hover:text-nm-text-primary cursor-pointer"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -1151,9 +1327,9 @@ export function NorthManAiPage() {
                 placeholder="RELIANCE, 25"
                 className="w-full rounded-lg border border-nm-border bg-nm-bg-primary p-2.5 font-mono text-xs text-nm-text-primary focus:border-nm-blue focus:outline-hidden"
               />
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="text-nm-text-muted">
-                  {parsePortfolioText(portfolioText).length} valid holdings parsed (TICKER, WEIGHT%)
+                  {parsePortfolioText(portfolioText).length} holdings parsed
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -1171,7 +1347,7 @@ export function NorthManAiPage() {
                     onClick={() => void handleApplyPortfolio(true)}
                     className="rounded-md bg-nm-green px-3 py-1 font-semibold text-white dark:text-[#04140E] hover:opacity-90 cursor-pointer"
                   >
-                    Attach Portfolio
+                    Attach
                   </button>
                 </div>
               </div>
@@ -1179,94 +1355,80 @@ export function NorthManAiPage() {
           </div>
         )}
 
-        {/* Floating Editorial Bottom Composer */}
-        <footer className="mx-auto w-full max-w-3xl px-4 sm:px-6 pb-3.5 pt-2 space-y-2">
-          {attachedPortfolio.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-nm-text-secondary">
-              <Briefcase className="h-3 w-3 text-nm-amber" aria-hidden="true" />
-              <span>
-                Attached portfolio ({attachedPortfolio.length} holdings:{' '}
-                {attachedPortfolio.slice(0, 4).map((h) => h.identifier).join(', ')}
-                {attachedPortfolio.length > 4 ? '...' : ''})
-              </span>
-              <button
-                type="button"
-                onClick={() => setAttachedPortfolio([])}
-                className="text-nm-text-muted hover:text-nm-red cursor-pointer"
-              >
-                Clear
-              </button>
-            </div>
-          )}
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendQuery();
-            }}
-            className="flex items-end gap-2 rounded-2xl border border-nm-border bg-nm-bg-elevated px-3.5 py-2.5 shadow-sm focus-within:border-nm-blue/60 transition-colors"
-          >
-            <button
-              type="button"
-              onClick={() => setPortfolioOpen((v) => !v)}
-              title="Attach research portfolio"
-              aria-label="Attach research portfolio"
-              className={cn(
-                'rounded-lg p-2 transition-colors cursor-pointer shrink-0',
-                attachedPortfolio.length > 0 || portfolioOpen
-                  ? 'bg-nm-amber/15 text-nm-amber'
-                  : 'text-nm-text-muted hover:bg-nm-bg-hover hover:text-nm-text-primary'
-              )}
-            >
-              <Briefcase className="h-4 w-4" aria-hidden="true" />
-            </button>
-
-            <textarea
-              ref={composerRef}
-              value={queryInput}
-              onChange={(e) => setQueryInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendQuery();
-                }
-              }}
-              placeholder={
-                pageContext?.symbolOrId
-                  ? `Ask NorthMan AI about ${pageContext.label ?? pageContext.symbolOrId}...`
-                  : 'Ask NorthMan AI anything about markets, companies or investments...'
-              }
-              rows={1}
-              className="flex-1 max-h-36 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-nm-text-primary placeholder-nm-text-muted focus:outline-hidden"
-            />
-
-            <button
-              type="submit"
-              disabled={!queryInput.trim() || isStreaming}
-              aria-label="Send message"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-nm-green text-white dark:text-[#04140E] hover:opacity-90 disabled:bg-nm-bg-card disabled:text-nm-text-muted disabled:border disabled:border-nm-border disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
-            >
-              {isStreaming ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Send className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-          </form>
-
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[10.5px] text-nm-text-muted">
-            <span>Informational research only — not investment advice.</span>
-            {aiStatus && (
-              <span className="font-mono text-[10px] text-nm-text-secondary">
-                {aiStatus.activeProvider === 'data_assist'
-                  ? 'Data Assist Active'
-                  : aiStatus.status === 'fallback_provider'
-                    ? 'Backup Provider Active'
-                    : 'AI Ready'}
-                {' · '}
-                Daily allowance: {Math.max(0, aiStatus.limits.dailyLimit - aiStatus.limits.remainingToday)}/{aiStatus.limits.dailyLimit} used
-              </span>
+        {/* Compact Single-Line Message Composer */}
+        <footer className="shrink-0 w-full border-t border-nm-border-subtle/70 lg:border-t-0 bg-nm-bg-primary lg:bg-transparent px-3 sm:px-6 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] lg:pb-3">
+          <div className="mx-auto w-full max-w-3xl space-y-1.5">
+            {attachedPortfolio.length > 0 && (
+              <div className="flex items-center justify-between gap-2 px-1 text-[11.5px] text-nm-text-secondary">
+                <span className="truncate">
+                  Portfolio attached · {attachedPortfolio.length} holdings
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAttachedPortfolio([])}
+                  className="text-nm-text-muted hover:text-nm-red shrink-0 cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
             )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendQuery();
+              }}
+              className="flex min-h-[48px] items-end gap-2 rounded-2xl border border-nm-border bg-nm-bg-card lg:bg-nm-bg-elevated pl-4 pr-1.5 py-1.5 focus-within:border-nm-green/60 transition-colors"
+            >
+              <textarea
+                ref={composerRef}
+                value={queryInput}
+                onChange={(e) => setQueryInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendQuery();
+                  }
+                }}
+                placeholder="Ask NorthMan AI"
+                rows={1}
+                aria-label="Ask NorthMan AI"
+                data-testid="ai-composer-input"
+                style={{ height: '24px', overflowY: 'hidden' }}
+                className="flex-1 min-w-0 max-h-[104px] self-center resize-none bg-transparent py-0 text-[15px] leading-[24px] text-nm-text-primary placeholder-nm-text-muted focus:outline-hidden"
+              />
+
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                  aria-label="Stop response"
+                  data-testid="ai-stop-btn"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-nm-text-primary text-nm-bg-primary hover:opacity-85 transition-opacity cursor-pointer"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!queryInput.trim()}
+                  aria-label="Send message"
+                  data-testid="ai-send-btn"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-nm-green text-white dark:text-[#04140E] hover:opacity-90 disabled:bg-nm-bg-elevated disabled:text-nm-text-muted disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  <ArrowUp className="h-4 w-4 stroke-[2.25]" aria-hidden="true" />
+                </button>
+              )}
+            </form>
+
+            <div className="flex items-center justify-center gap-2 text-center text-[10.5px] leading-tight text-nm-text-muted">
+              <span>Informational research only — not investment advice.</span>
+              {nearDailyLimit && (
+                <span className="text-nm-amber tabular-nums">
+                  · {remainingToday} left today
+                </span>
+              )}
+            </div>
           </div>
         </footer>
       </div>

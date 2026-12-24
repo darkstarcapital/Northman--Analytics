@@ -286,26 +286,27 @@ export function CompanyResearchPage() {
   return (
     <div className="space-y-4 md:space-y-5">
       {/* Header + Unified India & Global Search */}
-      <section className="space-y-3 border-b border-nm-border-subtle pb-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <section className="space-y-2.5 border-b border-nm-border-subtle pb-3 md:pb-4">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-end lg:justify-between">
           <div>
             {selectedSymbol && (
               <button
                 type="button"
                 onClick={clearSelection}
                 data-testid="company-back-to-discovery"
-                className="inline-flex items-center gap-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary mb-1.5 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary mb-1 cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>All Companies</span>
               </button>
             )}
-            <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
+            <h1 className="text-lg md:text-2xl font-semibold tracking-tight text-nm-text-primary">
               Company Research
             </h1>
             {!selectedSymbol && (
               <p className="mt-0.5 text-xs text-nm-text-secondary">
-                Search NSE/BSE and global listed equities by ticker, company name, ISIN, or CIK.
+                <span className="sm:hidden">NSE/BSE &amp; global equities by ticker or ISIN.</span>
+                <span className="hidden sm:inline">Search NSE/BSE and global listed equities by ticker, company name, ISIN, or CIK.</span>
               </p>
             )}
           </div>
@@ -393,7 +394,7 @@ export function CompanyResearchPage() {
         {/* Market Scope + Exchange + Industry Filters */}
         <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
           <div
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+            className="flex items-center gap-4 md:gap-1.5 overflow-x-auto no-scrollbar border-b border-nm-border-subtle md:border-b-0"
             role="tablist"
             aria-label="Company research market filter"
           >
@@ -409,16 +410,16 @@ export function CompanyResearchPage() {
                   setIndustryFilter('All');
                 }}
                 className={cn(
-                  'shrink-0 inline-flex items-center gap-1.5 rounded-md border px-3 min-h-[38px] md:min-h-0 md:py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors',
+                  'shrink-0 inline-flex items-center gap-1.5 border-b-2 md:border-b md:rounded-md md:border px-0.5 md:px-3 min-h-[38px] md:min-h-0 md:py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors',
                   marketFilter === mf.id
-                    ? 'border-nm-green/45 bg-nm-bg-elevated text-nm-text-primary'
-                    : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+                    ? 'border-nm-green md:border-nm-green/45 md:bg-nm-bg-elevated text-nm-green md:text-nm-text-primary'
+                    : 'border-transparent md:border-nm-border-subtle md:bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
                 )}
               >
                 {mf.id === 'india' ? (
-                  <TrendingUp className="h-3.5 w-3.5 text-nm-green" aria-hidden="true" />
+                  <TrendingUp className="hidden md:inline h-3.5 w-3.5 text-nm-green" aria-hidden="true" />
                 ) : (
-                  <Globe className="h-3.5 w-3.5 text-nm-blue" aria-hidden="true" />
+                  <Globe className="hidden md:inline h-3.5 w-3.5 text-nm-blue" aria-hidden="true" />
                 )}
                 <span>{mf.label}</span>
               </button>
