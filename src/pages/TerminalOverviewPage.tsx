@@ -18,7 +18,10 @@ import { Sparkline } from '../components/ui/Sparkline';
 import { EmptyStatePanel, SkeletonBlock, UnavailableStatePanel } from '../components/ui/StateViews';
 import { SectorHeatmap } from '../components/ui/SectorHeatmap';
 import { AutoScrollingNews } from '../components/ui/AutoScrollingNews';
-import { OverviewAiEntryCard } from '../components/ai/OverviewAiEntryCard';
+import { QuickAccessLauncher } from '../components/ui/QuickAccessLauncher';
+
+const HOMEPAGE_EXCLUDED_TICKER_IDS = new Set(['banknifty', 'niftyit']);
+const HOMEPAGE_EXCLUDED_TICKER_SYMBOLS = new Set(['BANK NIFTY', 'NIFTY BANK', 'NIFTY IT']);
 
 export function TerminalOverviewPage() {
   const {
@@ -72,59 +75,78 @@ export function TerminalOverviewPage() {
     }).format(d);
   }, [lastUpdated, referenceNowMs]);
 
+  const homepageTickers = useMemo(
+    () =>
+      tickers.filter((t) => {
+        const cleanId = (t.id ?? '').trim().toLowerCase();
+        const cleanSym = (t.symbol ?? '').trim().toUpperCase();
+        return (
+          !HOMEPAGE_EXCLUDED_TICKER_IDS.has(cleanId) &&
+          !HOMEPAGE_EXCLUDED_TICKER_SYMBOLS.has(cleanSym)
+        );
+      }),
+    [tickers]
+  );
+
   return (
     <>
       {/* ================= MOBILE TERMINAL OVERVIEW (< md) ================= */}
-      <div className="md:hidden space-y-4">
-        {/* A. Compact Market Overview Header */}
-        <section className="flex items-baseline justify-between gap-2.5 border-b border-nm-border-subtle pb-2.5">
-          <h1 className="text-[17px] font-semibold tracking-tight text-nm-text-primary truncate">
-            Overview
-          </h1>
-          <div className="flex items-center gap-1.5 text-[10.5px] text-nm-text-muted shrink-0 whitespace-nowrap">
-            <span>{todayDisplay}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums text-nm-text-secondary">
-              {formatTimestampIST(lastUpdated)}
-            </span>
-          </div>
-        </section>
+      <div className="md:hidden space-y-3.5">
+        {/* A. Quick-Access Feature Launcher (8 NorthMan products, 4x2 grid) */}
+        <QuickAccessLauncher />
 
-        {/* B. Compact 2-Column Benchmark Dashboard (no forced swipe) */}
-        <section aria-label="Benchmark market tickers">
-          <div className="grid grid-cols-2 gap-2">
-            {tickers.map((t) => {
-              const isPos = t.changePercent >= 0;
+        {/* B. Compact Major Market Snapshot (6 indices: Nifty 50, Sensex, S&P 500, Nasdaq, FTSE 100, Nikkei 225) */}
+        <section aria-label="Major market indices" className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 px-0.5 text-[10.5px] text-nm-text-muted">
+            <span className="font-medium text-nm-text-secondary">Markets</span>
+            <div className="flex items-center gap-1.5 min-w-0 truncate">
+              <FeedStatusLabel status={feedStatus} compact className="text-[10.5px]" />
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums truncate">
+                {formatTimestampIST(lastUpdated)}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 min-[380px]:gap-2" data-testid="homepage-index-grid-mobile">
+            {homepageTickers.map((t) => {
+              const isPos = t.changePercent > 0;
+              const isNeg = t.changePercent < 0;
+              const changeTone = isPos
+                ? 'text-nm-green'
+                : isNeg
+                  ? 'text-nm-red'
+                  : 'text-nm-text-secondary';
+              const absLabel = formatSignedNumber(t.changeAbs, 2, numFmt);
               return (
                 <Link
                   key={t.id}
                   to={resolveBenchmarkIndexRoute(t.id, t.symbol, t.region)}
-                  className="min-w-0 min-h-[44px] rounded-lg border border-nm-border-subtle bg-nm-bg-card px-2.5 py-2 active:bg-nm-bg-elevated hover:border-nm-green/40 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                  data-testid={`homepage-index-${t.id}`}
+                  className="nm-interactive min-w-0 min-h-[48px] rounded-lg border border-nm-border-subtle bg-nm-bg-card px-2.5 py-1.5"
                 >
-                  <div className="flex items-center justify-between gap-1.5 text-[10px] text-nm-text-muted">
+                  <div className="flex items-center justify-between gap-1 text-[10px] leading-tight text-nm-text-muted">
                     <span className="font-semibold text-nm-text-secondary truncate">{t.symbol}</span>
                     <span className="shrink-0">{t.region}</span>
                   </div>
-                  <div className="mt-1 flex items-baseline justify-between gap-1.5 font-mono tabular-nums">
-                    <span className="text-[13px] font-semibold text-nm-text-primary truncate">
+                  <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums leading-tight">
+                    <span className="text-[12.5px] font-semibold text-nm-text-primary truncate">
                       {formatNum(t.value)}
                     </span>
-                    <span
-                      className={`text-[10.5px] font-medium shrink-0 ${
-                        isPos ? 'text-nm-green' : 'text-nm-red'
-                      }`}
-                    >
+                    <span className={`text-[10px] font-medium shrink-0 ${changeTone}`}>
                       {formatSignedPercent(t.changePercent)}
                     </span>
                   </div>
+                  {Number.isFinite(t.changeAbs) && (
+                    <div className={`mt-0.5 hidden min-[400px]:block font-mono text-[9.5px] tabular-nums leading-none ${changeTone} opacity-85`}>
+                      {absLabel}
+                    </div>
+                  )}
                 </Link>
               );
             })}
           </div>
         </section>
-
-        {/* NorthMan AI Entry Point */}
-        <OverviewAiEntryCard compact />
 
         {/* C. NorthMan Indices Compact Comparative Rows */}
         <section aria-labelledby="mobile-indices-heading" className="space-y-1.5">
@@ -153,7 +175,7 @@ export function TerminalOverviewPage() {
                 <Link
                   key={idx.id}
                   to={`/index/${idx.id}`}
-                  className="group block px-3 py-2.5 space-y-1.5 active:bg-nm-bg-elevated hover:bg-nm-bg-elevated/50 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                  className="group nm-interactive-subtle block px-3 py-2.5 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
@@ -243,7 +265,7 @@ export function TerminalOverviewPage() {
               <Link
                 key={idx.id}
                 to={`/index/${idx.id}`}
-                className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-2 min-[360px]:p-2.5 active:bg-nm-bg-elevated"
+                className="nm-interactive rounded border border-nm-border-subtle bg-nm-bg-secondary p-2 min-[360px]:p-2.5"
               >
                 <div className="text-[10.5px] font-medium text-nm-text-secondary truncate">
                   {idx.shortName.replace(' Index', '')}
@@ -277,7 +299,7 @@ export function TerminalOverviewPage() {
                 <Link
                   key={`${g.indexId}-${g.symbol}`}
                   to={`/research?symbol=${encodeURIComponent(g.symbol)}`}
-                  className="flex min-h-[52px] items-center justify-between gap-3 py-2 active:bg-nm-bg-elevated/70"
+                  className="nm-interactive-subtle flex min-h-[52px] items-center justify-between gap-3 py-2 px-1 rounded"
                 >
                   <div className="min-w-0">
                     <div className="font-mono text-[13px] font-semibold text-nm-text-primary">
@@ -310,7 +332,7 @@ export function TerminalOverviewPage() {
                 <Link
                   key={`${l.indexId}-${l.symbol}`}
                   to={`/research?symbol=${encodeURIComponent(l.symbol)}`}
-                  className="flex min-h-[52px] items-center justify-between gap-3 py-2 active:bg-nm-bg-elevated/70"
+                  className="nm-interactive-subtle flex min-h-[52px] items-center justify-between gap-3 py-2 px-1 rounded"
                 >
                   <div className="min-w-0">
                     <div className="font-mono text-[13px] font-semibold text-nm-text-primary">
@@ -408,67 +430,70 @@ export function TerminalOverviewPage() {
         </section>
       </div>
 
-      {/* ================= DESKTOP TERMINAL OVERVIEW (>= md, preserved) ================= */}
-      <div className="hidden md:block space-y-6">
-        {/* A. Market Overview Header */}
-        <section className="flex flex-col gap-3 border-b border-nm-border-subtle pb-5 md:flex-row md:items-end md:justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-nm-text-primary text-balance">
-              Terminal Overview
-            </h1>
-            <p className="mt-1 text-sm text-nm-text-secondary">
-              Your financial markets, research and intelligence — in one place.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-nm-text-muted">
-            <span className="whitespace-nowrap">{todayDisplay}</span>
-            <span aria-hidden="true">·</span>
-            <FeedStatusLabel status={feedStatus} />
-            <span className="hidden sm:inline" aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums whitespace-nowrap">
-              Updated {formatTimestampIST(lastUpdated)}
-            </span>
-          </div>
-        </section>
+      {/* ================= DESKTOP TERMINAL OVERVIEW (>= md) ================= */}
+      <div className="hidden md:block space-y-5">
+        {/* A. Quick-Access Feature Launcher */}
+        <QuickAccessLauncher />
 
-        {/* B. Market Ticker Strip */}
-        <section aria-label="Benchmark market tickers">
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8">
-            {tickers.map((t) => {
-              const isPos = t.changePercent >= 0;
+        {/* B. Compact Major Market Snapshot (6 major indices + subtle IST status metadata) */}
+        <section aria-label="Major market indices" className="space-y-2">
+          <div className="flex items-center justify-between gap-3 text-xs text-nm-text-muted">
+            <h1 className="text-xs font-semibold uppercase tracking-[0.08em] text-nm-text-secondary">
+              Market Snapshot
+            </h1>
+            <div className="flex items-center gap-2 whitespace-nowrap">
+              <span>{todayDisplay}</span>
+              <span aria-hidden="true">·</span>
+              <FeedStatusLabel status={feedStatus} />
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                Updated {formatTimestampIST(lastUpdated)}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 lg:grid-cols-6" data-testid="homepage-index-grid-desktop">
+            {homepageTickers.map((t) => {
+              const isPos = t.changePercent > 0;
+              const isNeg = t.changePercent < 0;
+              const changeTone = isPos
+                ? 'text-nm-green'
+                : isNeg
+                  ? 'text-nm-red'
+                  : 'text-nm-text-secondary';
               return (
                 <Link
                   key={t.id}
                   to={resolveBenchmarkIndexRoute(t.id, t.symbol, t.region)}
-                  className="group block rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2.5 transition-colors hover:border-nm-green/45 hover:bg-nm-bg-hover/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                  className="group nm-interactive block rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2"
                 >
-                  <div className="flex items-center justify-between gap-1 text-[11px] text-nm-text-muted">
+                  <div className="flex items-center justify-between gap-1 text-[10.5px] text-nm-text-muted">
                     <span className="font-medium text-nm-text-secondary group-hover:text-nm-text-primary transition-colors truncate">
                       {t.symbol}
                     </span>
-                    <span className="flex items-center gap-1 shrink-0">
+                    <span className="flex items-center gap-0.5 shrink-0">
                       <span>{t.region}</span>
                       <ArrowUpRight className="h-3 w-3 opacity-0 group-hover:opacity-100 text-nm-green transition-opacity" aria-hidden="true" />
                     </span>
                   </div>
-                  <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-nm-text-primary">
-                    {formatNum(t.value)}
+                  <div className="mt-1 flex items-baseline justify-between gap-1.5 font-mono tabular-nums">
+                    <span className="text-[13.5px] font-semibold text-nm-text-primary truncate">
+                      {formatNum(t.value)}
+                    </span>
+                    <span className={`text-[11px] font-medium shrink-0 ${changeTone}`}>
+                      {formatSignedPercent(t.changePercent)}
+                    </span>
                   </div>
-                  <div
-                    className={`mt-0.5 font-mono text-[11px] tabular-nums ${
-                      isPos ? 'text-nm-green' : 'text-nm-red'
-                    }`}
-                  >
-                    {formatSignedPercent(t.changePercent)}
-                  </div>
+                  {Number.isFinite(t.changeAbs) && (
+                    <div className={`mt-0.5 font-mono text-[10px] tabular-nums ${changeTone} opacity-80`}>
+                      {formatSignedNumber(t.changeAbs, 2, numFmt)}
+                    </div>
+                  )}
                 </Link>
               );
             })}
           </div>
         </section>
-
-        {/* NorthMan AI Entry Point */}
-        <OverviewAiEntryCard />
 
         {/* C. NORTHMAN INDICES */}
         <section aria-labelledby="northman-indices-heading" className="space-y-3">
@@ -499,7 +524,7 @@ export function TerminalOverviewPage() {
                 <Link
                   key={idx.id}
                   to={`/index/${idx.id}`}
-                  className="group flex flex-col justify-between rounded-md border border-nm-border-subtle bg-nm-bg-card p-5 transition-colors hover:border-nm-border hover:bg-nm-bg-hover/70"
+                  className="group nm-interactive flex flex-col justify-between rounded-md border border-nm-border-subtle bg-nm-bg-card p-5"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-3">
@@ -603,7 +628,7 @@ export function TerminalOverviewPage() {
                   <Link
                     key={idx.id}
                     to={`/index/${idx.id}`}
-                    className="group block rounded border border-nm-border-subtle bg-nm-bg-secondary px-3 py-2.5 transition-colors hover:border-nm-green/45 hover:bg-nm-bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
+                    className="group nm-interactive block rounded border border-nm-border-subtle bg-nm-bg-secondary px-3 py-2.5"
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-xs font-medium text-nm-text-primary group-hover:text-nm-green transition-colors truncate">
@@ -637,7 +662,7 @@ export function TerminalOverviewPage() {
                     <Link
                       key={`${g.indexId}-${g.symbol}`}
                       to={`/research?symbol=${encodeURIComponent(g.symbol)}`}
-                      className="flex items-center justify-between py-2 text-xs hover:bg-nm-bg-hover/60 px-1.5 rounded transition-colors"
+                      className="nm-interactive-subtle flex items-center justify-between py-2 text-xs px-1.5 rounded"
                     >
                       <div className="min-w-0">
                         <div className="font-semibold text-nm-text-primary">{g.symbol}</div>
@@ -659,7 +684,7 @@ export function TerminalOverviewPage() {
                     <Link
                       key={`${l.indexId}-${l.symbol}`}
                       to={`/research?symbol=${encodeURIComponent(l.symbol)}`}
-                      className="flex items-center justify-between py-2 text-xs hover:bg-nm-bg-hover/60 px-1.5 rounded transition-colors"
+                      className="nm-interactive-subtle flex items-center justify-between py-2 text-xs px-1.5 rounded"
                     >
                       <div className="min-w-0">
                         <div className="font-semibold text-nm-text-primary">{l.symbol}</div>
@@ -768,7 +793,7 @@ export function TerminalOverviewPage() {
                   <Link
                     key={`${stock.indexId}-${stock.symbol}`}
                     to={`/research?symbol=${encodeURIComponent(stock.symbol)}`}
-                    className="flex items-center justify-between gap-3 rounded border border-nm-border-subtle bg-nm-bg-secondary p-3 hover:border-nm-border transition-colors"
+                    className="nm-interactive flex items-center justify-between gap-3 rounded border border-nm-border-subtle bg-nm-bg-secondary p-3"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-nm-text-primary">{stock.symbol}</div>

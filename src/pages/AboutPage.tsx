@@ -118,7 +118,7 @@ export function AboutPage() {
             <Link
               key={card.title}
               to={card.to}
-              className="group rounded-xl border border-nm-border bg-nm-bg-card p-4 hover:border-nm-green/50 transition-colors flex flex-col justify-between gap-3"
+              className="group nm-interactive rounded-xl border border-nm-border bg-nm-bg-card p-4 flex flex-col justify-between gap-3"
             >
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
@@ -145,25 +145,30 @@ export function AboutPage() {
         aria-labelledby="founder-heading"
         className="rounded-xl border border-nm-border bg-nm-bg-card p-5 sm:p-6 space-y-3"
       >
-        <div className="border-b border-nm-border-subtle pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-nm-border-subtle pb-3">
           <h2
             id="founder-heading"
             className="text-base sm:text-lg font-semibold text-nm-text-primary"
           >
             Founder &amp; Developer
           </h2>
+          <Link
+            to="/founder"
+            className="nm-interactive-subtle inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-nm-green hover:underline"
+          >
+            <span>View Founder Profile</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
         </div>
         <div className="space-y-1.5">
           <div className="text-lg sm:text-xl font-semibold tracking-tight text-nm-text-primary">
-            Manas Shukla
+            {facts.founder.name}
           </div>
           <div className="text-xs sm:text-sm font-medium text-nm-green">
-            Founder &amp; Developer, NorthMan Analytics.
+            {facts.founder.statement}
           </div>
           <p className="max-w-2xl pt-1 text-xs sm:text-[13px] leading-relaxed text-nm-text-secondary">
-            Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market
-            research, multi-asset intelligence, and clear financial education into a unified web
-            terminal.
+            {facts.founder.summary}
           </p>
         </div>
       </section>
@@ -294,7 +299,7 @@ export function AboutPage() {
           </p>
           <a
             href={`mailto:${facts.officialEmail}`}
-            className="inline-flex items-center gap-2 rounded-lg border border-nm-border bg-nm-bg-elevated px-3.5 py-2 text-xs font-mono text-nm-green hover:border-nm-green transition-colors"
+            className="nm-interactive inline-flex items-center gap-2 rounded-lg border border-nm-border bg-nm-bg-elevated px-3.5 py-2 text-xs font-mono text-nm-green"
           >
             <Mail className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{facts.officialEmail}</span>

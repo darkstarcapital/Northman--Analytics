@@ -10,7 +10,9 @@ export const NORTHMAN_ORGANIZATION_FACTS = {
   founder: {
     name: 'Manas Shukla',
     role: 'Founder & Developer',
-    entityFragment: '/about#manas-shukla',
+    profilePath: '/founder',
+    entityFragment: '/founder#person',
+    statement: 'Manas Shukla is the Founder & Developer of NorthMan Analytics.',
     summary:
       'Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market research, multi-asset intelligence, and clear financial education into a unified web terminal.',
   },

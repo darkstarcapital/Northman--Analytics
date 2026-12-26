@@ -14,6 +14,7 @@ const FOOTER_COLUMNS: {
     title: 'NorthMan & Trust',
     links: [
       { label: 'About NorthMan', to: '/about' },
+      { label: 'Founder — Manas Shukla', to: '/founder' },
       { label: 'Methodology', to: '/methodology' },
       { label: 'Editorial Standards', to: '/editorial-standards' },
       { label: 'Risk Disclosure', to: '/risk-disclosure' },
@@ -106,14 +107,14 @@ export function DesktopFooter() {
                       {item.external ? (
                         <a
                           href={item.to}
-                          className="inline-block text-xs text-nm-text-secondary hover:text-nm-green transition-colors"
+                          className="nm-interactive-subtle inline-block rounded px-0.5 text-xs text-nm-text-secondary hover:text-nm-green"
                         >
                           {item.label}
                         </a>
                       ) : (
                         <Link
                           to={item.to}
-                          className="inline-block text-xs text-nm-text-secondary hover:text-nm-green transition-colors"
+                          className="nm-interactive-subtle inline-block rounded px-0.5 text-xs text-nm-text-secondary hover:text-nm-green"
                         >
                           {item.label}
                         </Link>

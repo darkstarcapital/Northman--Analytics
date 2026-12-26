@@ -20,6 +20,7 @@ import { PaperAuthGate } from './components/paper/PaperAuthGate';
 import { TerminalShell } from './components/layout/TerminalShell';
 import { TerminalOverviewPage } from './pages/TerminalOverviewPage';
 import { AboutPage } from './pages/AboutPage';
+import { FounderPage } from './pages/FounderPage';
 import { BrandIntroOverlay } from './components/ui/BrandIntroOverlay';
 import {
   AiDisclosurePage,
@@ -144,6 +145,7 @@ export default function App() {
                         {/* 100% Public / Guest-Accessible Financial Research Platform */}
                         <Route path="/" element={<TerminalOverviewPage />} />
                         <Route path="/about" element={<AboutPage />} />
+                        <Route path="/founder" element={<FounderPage />} />
                   <Route path="/markets" element={<MarketsPage />} />
                   <Route path="/markets/industries/:slug" element={<IndustryDetailPage />} />
                   <Route path="/markets/indices/:slug" element={<IndianIndexDetailPage />} />

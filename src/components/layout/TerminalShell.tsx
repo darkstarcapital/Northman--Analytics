@@ -35,6 +35,7 @@ import {
   Smartphone,
   Sparkles,
   TrendingUp,
+  User,
   X,
 } from 'lucide-react';
 import { useTerminalData } from '../../hooks/useTerminalData';
@@ -120,6 +121,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Company & Preferences',
     items: [
       { label: 'About NorthMan', to: '/about', icon: <Info className="h-[17px] w-[17px]" /> },
+      { label: 'Founder', to: '/founder', icon: <User className="h-[17px] w-[17px]" /> },
       { label: 'Methodology', to: '/methodology', icon: <BookOpen className="h-[17px] w-[17px]" /> },
       { label: 'Editorial Standards', to: '/editorial-standards', icon: <FileText className="h-[17px] w-[17px]" /> },
       { label: 'Legal Center', to: '/legal', icon: <Scale className="h-[17px] w-[17px]" /> },
@@ -139,6 +141,7 @@ const DRAWER_LEGAL_LINKS: { label: string; to: string }[] = [
 const ROUTE_BREADCRUMBS: Record<string, string[]> = {
   '/': ['Overview', 'Terminal Overview'],
   '/about': ['Company', 'About NorthMan'],
+  '/founder': ['Company', 'Founder'],
   '/contact': ['Company', 'Contact'],
   '/legal': ['Legal', 'Legal Center'],
   '/privacy': ['Legal', 'Privacy Policy'],
@@ -436,7 +439,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                     onClick={onItemClick}
                     title={isCompactCollapsed ? item.label : undefined}
                     className={cn(
-                      'relative flex items-center justify-between gap-2.5 rounded-md px-2.5 py-[7px] lg:py-[6px] text-[13px] font-medium transition-colors whitespace-nowrap min-h-[40px] lg:min-h-0',
+                      'nm-interactive-subtle relative flex items-center justify-between gap-2.5 rounded-md px-2.5 py-[7px] lg:py-[6px] text-[13px] font-medium whitespace-nowrap min-h-[40px] lg:min-h-0',
                       active
                         ? 'bg-nm-green/[0.08] text-nm-green'
                         : 'text-nm-text-secondary hover:bg-nm-bg-hover/70 hover:text-nm-text-primary',
@@ -508,7 +511,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setCollapsed(true)}
                 aria-label="Collapse sidebar"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-nm-text-muted hover:bg-nm-bg-hover hover:text-nm-text-primary transition-colors cursor-pointer"
+                className="nm-interactive-subtle inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-nm-text-muted hover:bg-nm-bg-hover hover:text-nm-text-primary cursor-pointer"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -521,7 +524,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setCollapsed(false)}
                 aria-label="Expand sidebar"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-nm-text-muted hover:bg-nm-bg-hover hover:text-nm-text-primary transition-colors cursor-pointer"
+                className="nm-interactive-subtle inline-flex h-7 w-7 items-center justify-center rounded-md text-nm-text-muted hover:bg-nm-bg-hover hover:text-nm-text-primary cursor-pointer"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -544,8 +547,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Simplified Mobile Header (< lg) — hidden inside focused NorthMan AI workspace */}
         {!isAiRoute && (
-        <header className="lg:hidden sticky top-0 z-30 flex h-[52px] items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-sidebar/95 px-2 sm:px-3 backdrop-blur-md">
-          <div className="flex items-center gap-1 min-w-0">
+        <header className="lg:hidden sticky top-0 z-30 flex h-[48px] items-center justify-between gap-1 border-b border-nm-border-subtle bg-nm-bg-sidebar/95 px-1.5 sm:px-2.5 backdrop-blur-md">
+          <div className="flex items-center gap-0.5 min-w-0">
             <button
               ref={menuButtonRef}
               type="button"
@@ -557,9 +560,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               aria-expanded={drawerOpen}
               aria-controls="mobile-navigation-drawer"
               data-testid="mobile-menu-btn"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-nm-text-primary hover:bg-nm-bg-hover active:bg-nm-bg-elevated transition-colors cursor-pointer"
+              className="nm-interactive-subtle inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-nm-text-primary hover:bg-nm-bg-hover cursor-pointer"
             >
-              <Menu className="h-[20px] w-[20px]" aria-hidden="true" />
+              <Menu className="h-[19px] w-[19px]" aria-hidden="true" />
             </button>
 
             <Link
@@ -575,10 +578,22 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             </Link>
           </div>
 
-          <div className="flex items-center shrink-0">
-            <div className="hidden min-[380px]:flex items-center mr-1">
-              <FeedStatusLabel status={feedStatus} compact className="text-[11px]" />
-            </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Link
+              to="/ai"
+              onClick={() => {
+                setNotifOpen(false);
+                setDrawerOpen(false);
+              }}
+              aria-label="Open NorthMan AI"
+              data-testid="mobile-header-ai-btn"
+              className="nm-interactive-subtle inline-flex h-10 min-w-[40px] items-center justify-center gap-1 rounded-md px-2 text-nm-green hover:bg-nm-green/10"
+            >
+              <Sparkles className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+              <span className="hidden min-[400px]:inline text-[11px] font-semibold tracking-tight whitespace-nowrap">
+                AI
+              </span>
+            </Link>
 
             <button
               type="button"
@@ -588,7 +603,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 setCommandPaletteOpen(true);
               }}
               aria-label="Search terminal"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary active:bg-nm-bg-hover transition-colors cursor-pointer"
+              data-testid="mobile-header-search-btn"
+              className="nm-interactive-subtle inline-flex h-10 w-10 items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
             >
               <Search className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>
@@ -601,7 +617,8 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               }}
               aria-label="Notifications"
               aria-expanded={notifOpen}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary active:bg-nm-bg-hover transition-colors cursor-pointer"
+              data-testid="mobile-header-notif-btn"
+              className="nm-interactive-subtle inline-flex h-10 w-10 items-center justify-center rounded-md text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
             >
               <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>
@@ -691,13 +708,28 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          {/* Right: Global Search + Get App + Feed Status + Refresh + Notifications + Profile */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          {/* Right: NorthMan AI + Global Search + Get App + Feed Status + Refresh + Notifications + Profile */}
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to="/ai"
+              aria-label="Open NorthMan AI"
+              data-testid="desktop-header-ai-btn"
+              className={cn(
+                'nm-interactive inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap',
+                isAiRoute
+                  ? 'border-nm-green/50 bg-nm-green/12 text-nm-green'
+                  : 'border-nm-green/30 bg-nm-green/[0.06] text-nm-green hover:bg-nm-green/[0.12]'
+              )}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>AI</span>
+            </Link>
+
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               aria-label="Open global search and command palette"
-              className="inline-flex h-8 items-center gap-2.5 rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 text-xs text-nm-text-secondary hover:border-nm-border hover:text-nm-text-primary transition-colors cursor-pointer"
+              className="nm-interactive inline-flex h-8 items-center gap-2.5 rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 text-xs text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
             >
               <Search className="h-3.5 w-3.5 text-nm-text-muted" aria-hidden="true" />
               <span className="whitespace-nowrap">Search stocks, indices, news...</span>
@@ -712,7 +744,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 onClick={() => setInstallModalOpen(true)}
                 aria-label="Download or install NorthMan Android App"
                 data-testid="desktop-get-app-btn"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-nm-green/35 bg-nm-green/[0.08] px-2.5 text-xs font-medium text-nm-green hover:bg-nm-green/[0.14] transition-colors cursor-pointer whitespace-nowrap"
+                className="nm-interactive inline-flex h-8 items-center gap-1.5 rounded-md border border-nm-green/35 bg-nm-green/[0.08] px-2.5 text-xs font-medium text-nm-green hover:bg-nm-green/[0.14] cursor-pointer whitespace-nowrap"
               >
                 <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Get App</span>
@@ -732,7 +764,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
               onClick={() => void handleRefreshAll()}
               aria-label="Refresh market and news feeds"
               title="Refresh market and news feeds"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-border transition-colors cursor-pointer"
+              className="nm-interactive inline-flex h-8 w-8 items-center justify-center rounded-md border border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
             >
               <RefreshCw className={cn('h-3.5 w-3.5', indicesLoading && 'animate-spin')} />
             </button>
@@ -747,7 +779,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 }}
                 aria-label="Terminal notifications"
                 aria-expanded={notifOpen}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-border transition-colors cursor-pointer"
+                className="nm-interactive inline-flex h-8 w-8 items-center justify-center rounded-md border border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
               >
                 <Bell className="h-3.5 w-3.5" />
               </button>
@@ -796,7 +828,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 }}
                 aria-label="Workspace profile menu"
                 aria-expanded={profileOpen}
-                className="inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-md border border-nm-border-subtle bg-nm-bg-elevated text-xs font-semibold text-nm-text-primary hover:border-nm-green/60 transition-colors cursor-pointer"
+                className="nm-interactive inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-md border border-nm-border-subtle bg-nm-bg-elevated text-xs font-semibold text-nm-text-primary cursor-pointer"
               >
                 {user?.photoURL ? (
                   <img
@@ -889,7 +921,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             'flex-1 w-full mx-auto',
             isAiRoute
               ? 'p-0 max-w-none lg:px-6 lg:py-4 lg:max-w-[1600px]'
-              : 'px-3.5 pt-3.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:px-6 lg:py-6 max-w-[1600px]'
+              : 'px-3 pt-2.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:px-6 lg:py-5 max-w-[1600px]'
           )}
         >
           {isAiRoute ? (
@@ -916,7 +948,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             to="/"
             onClick={() => setDrawerOpen(false)}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
               isBottomHomeActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >
@@ -934,7 +966,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             to="/markets"
             onClick={() => setDrawerOpen(false)}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
               isBottomMarketsActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >
@@ -952,7 +984,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             to="/research"
             onClick={() => setDrawerOpen(false)}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
               isBottomResearchActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >
@@ -970,7 +1002,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             to="/news"
             onClick={() => setDrawerOpen(false)}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
               isBottomNewsActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >
@@ -989,7 +1021,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             onClick={() => setDrawerOpen(false)}
             data-testid="mobile-nav-learning-link"
             className={cn(
-              'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
               isBottomLearningActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >

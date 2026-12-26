@@ -6,6 +6,7 @@
 - **Tagline:** Clarity. Intelligence. Execution.
 - **Founder:** Manas Shukla
 - **Founder Role:** Founder & Developer
+- **Statement:** Manas Shukla is the Founder & Developer of NorthMan Analytics.
 - **Founder Summary:** Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market research, multi-asset intelligence, and clear financial education into a unified web terminal.
 - **Commencement Date:** 10 December 2025
 - **MSME Udyam Registration Number:** UDYAM-MH-17-0267029 (registered 9 December 2026)
@@ -15,7 +16,8 @@
 
 ## Entity Identifiers (JSON-LD)
 - Organization `@id`: `https://northmananalytics.in/#organization`
-- Founder Person `@id`: `https://northmananalytics.in/about#manas-shukla`
+- Founder Person `@id`: `https://northmananalytics.in/founder#person`
+- Founder Page: `https://northmananalytics.in/founder`
 - About Page: `https://northmananalytics.in/about`
 
 ## Regulatory & Informational Boundary

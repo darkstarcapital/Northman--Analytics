@@ -10,14 +10,14 @@ import {
 } from './seo.ts';
 
 test('getCanonicalSiteOrigin rejects localhost and *.run.app preview origins', () => {
-  assert.equal(getCanonicalSiteOrigin('http://localhost:3000'), 'https://northmananalytics.com');
+  assert.equal(getCanonicalSiteOrigin('http://localhost:3000'), 'https://northmananalytics.in');
   assert.equal(
     getCanonicalSiteOrigin('https://ais-dev-abc123.asia-southeast1.run.app'),
-    'https://northmananalytics.com'
+    'https://northmananalytics.in'
   );
   assert.equal(
-    getCanonicalSiteOrigin('https://northmananalytics.com/'),
-    'https://northmananalytics.com'
+    getCanonicalSiteOrigin('https://northmananalytics.in/'),
+    'https://northmananalytics.in'
   );
   assert.equal(
     getCanonicalSiteOrigin('https://www.northmananalytics.in/'),
@@ -39,6 +39,7 @@ test('isNoIndexPath marks private workspaces and Paper Trading routes as noindex
 test('isKnownAppRouteShape distinguishes real routes from unknown Soft 404 paths', () => {
   assert.equal(isKnownAppRouteShape('/'), true);
   assert.equal(isKnownAppRouteShape('/about'), true);
+  assert.equal(isKnownAppRouteShape('/founder'), true);
   assert.equal(isKnownAppRouteShape('/learning/price-to-book-ratio'), true);
   assert.equal(isKnownAppRouteShape('/news/rbi-holds-repo-rate--rss-1042'), true);
   assert.equal(isKnownAppRouteShape('/index/defense'), true);
@@ -61,6 +62,26 @@ test('buildRouteSeoMetadata emits Learning VideoObject, NewsArticle, and noindex
   };
   assert.equal(org?.identifier?.value, 'UDYAM-MH-17-0267029');
   assert.equal(org?.email, 'northmananalytics@gmail.com');
+
+  const founderSeo = buildRouteSeoMetadata('/founder', 'https://northmananalytics.in');
+  assert.equal(founderSeo.robots, 'index, follow');
+  assert.equal(founderSeo.canonicalUrl, 'https://northmananalytics.in/founder');
+  assert.ok(founderSeo.description.includes('Manas Shukla is the Founder & Developer of NorthMan Analytics.'));
+  const founderOrg = founderSeo.jsonLd.find((d) => d['@type'] === 'Organization') as {
+    founder?: { '@id'?: string };
+    founders?: unknown;
+  };
+  assert.equal(founderOrg?.founder?.['@id'], 'https://northmananalytics.in/founder#person');
+  assert.equal(founderOrg?.founders, undefined);
+  const founderPerson = founderSeo.jsonLd.find((d) => d['@type'] === 'Person') as {
+    '@id'?: string;
+    name?: string;
+    url?: string;
+  };
+  assert.equal(founderPerson?.['@id'], 'https://northmananalytics.in/founder#person');
+  assert.equal(founderPerson?.name, 'Manas Shukla');
+  assert.equal(founderPerson?.url, 'https://northmananalytics.in/founder');
+  assert.ok(founderSeo.jsonLd.some((d) => d['@type'] === 'ProfilePage'));
 
   const learningSeo = buildRouteSeoMetadata(
     '/learning/price-to-book-ratio',

@@ -81,37 +81,28 @@
     </script>
     <style>
       [data-seo-ssr="true"] {
-        position: absolute !important;
-        width: 1px !important;
-        height: 1px !important;
-        padding: 0 !important;
-        margin: -1px !important;
-        overflow: hidden !important;
-        clip: rect(0, 0, 0, 0) !important;
-        white-space: nowrap !important;
-        border: 0 !important;
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 24px;
+        font-family: "Plus Jakarta Sans", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        line-height: 1.6;
+        background: #050505;
+        color: #e8ecef;
+      }
+      html:not(.dark) [data-seo-ssr="true"] {
+        background: #F6F8FB;
+        color: #0F172A;
+      }
+      [data-seo-ssr="true"] a {
+        color: #00d084;
+      }
+      html:not(.dark) [data-seo-ssr="true"] a {
+        color: #059669;
       }
     </style>
-    <noscript>
-      <style>
-        [data-seo-ssr="true"] {
-          position: static !important;
-          width: auto !important;
-          height: auto !important;
-          padding: 24px !important;
-          margin: 0 auto !important;
-          overflow: visible !important;
-          clip: auto !important;
-          white-space: normal !important;
-          max-width: 1040px !important;
-          background: #050505 !important;
-          color: #e8ecef !important;
-        }
-      </style>
-    </noscript>
 
-    <!-- Structured data -->
-    <script type="application/ld+json">
+    <!-- Structured data (replaced per route by SSR; single consistent source of truth) -->
+    <script id="northman-jsonld" type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [
@@ -119,41 +110,47 @@
             "@type": "Organization",
             "@id": "https://northmananalytics.in/#organization",
             "name": "NorthMan Analytics",
-            "alternateName": ["Northman Analytics", "NorthMan"],
-            "legalName": "NorthMan Analytics",
-            "url": "https://northmananalytics.in/",
+            "url": "https://northmananalytics.in",
             "logo": "https://northmananalytics.in/pwa-512x512.png",
-            "description": "NorthMan Analytics is an Indian financial intelligence platform providing proprietary NorthMan Indices, market news, NorthMan AI research, learning academy, paper trading simulator, and RiskRay multi-factor investment risk engine.",
+            "email": "northmananalytics@gmail.com",
             "foundingDate": "2025-12-10",
-            "founders": [
-              { "@type": "Person", "name": "Manas Shukla" },
-              { "@type": "Person", "name": "Rahul" }
-            ],
+            "slogan": "Clarity. Intelligence. Execution.",
+            "description": "NorthMan Analytics is an Indian financial intelligence platform providing proprietary NorthMan Indices, market news, NorthMan AI research, learning academy, paper trading simulator, and RiskRay multi-factor investment risk engine.",
+            "founder": {
+              "@id": "https://northmananalytics.in/founder#person"
+            },
             "address": {
               "@type": "PostalAddress",
-              "streetAddress": "J/003, Yashwant Gaurav Apple No 2, Nalasopara West",
-              "addressLocality": "Palghar",
+              "addressLocality": "Nalasopara West",
               "addressRegion": "Maharashtra",
               "postalCode": "401203",
               "addressCountry": "IN"
             },
             "identifier": {
               "@type": "PropertyValue",
-              "propertyID": "Udyam Registration Number",
+              "name": "MSME Udyam Registration Number",
               "value": "UDYAM-MH-17-0267029"
             },
-            "contactPoint": {
-              "@type": "ContactPoint",
-              "email": "northmananalytics@gmail.com",
-              "contactType": "customer support",
-              "areaServed": "IN",
-              "availableLanguage": ["English", "Hindi"]
-            },
-            "sameAs": [
-              "https://www.linkedin.com/company/northman-analytics",
-              "https://x.com/northmananalytics",
-              "https://www.crunchbase.com/organization/northman-analytics"
+            "contactPoint": [
+              {
+                "@type": "ContactPoint",
+                "contactType": "editorial & general inquiries",
+                "email": "northmananalytics@gmail.com",
+                "availableLanguage": ["English"]
+              }
             ]
+          },
+          {
+            "@type": "Person",
+            "@id": "https://northmananalytics.in/founder#person",
+            "name": "Manas Shukla",
+            "jobTitle": "Founder & Developer",
+            "description": "Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market research, multi-asset intelligence, and clear financial education into a unified web terminal.",
+            "url": "https://northmananalytics.in/founder",
+            "mainEntityOfPage": "https://northmananalytics.in/founder",
+            "worksFor": {
+              "@id": "https://northmananalytics.in/#organization"
+            }
           },
           {
             "@type": "WebSite",
@@ -162,16 +159,6 @@
             "name": "NorthMan Analytics",
             "publisher": { "@id": "https://northmananalytics.in/#organization" },
             "inLanguage": "en-IN"
-          },
-          {
-            "@type": "SoftwareApplication",
-            "@id": "https://northmananalytics.in/#software",
-            "name": "NorthMan Analytics Terminal",
-            "applicationCategory": "FinanceApplication",
-            "operatingSystem": "Web",
-            "url": "https://northmananalytics.in/",
-            "description": "Institutional-grade financial intelligence terminal with NorthMan Indices, live market news, learning academy, paper trading simulator, NorthMan AI, and RiskRay risk engine.",
-            "publisher": { "@id": "https://northmananalytics.in/#organization" }
           }
         ]
       }
@@ -184,7 +171,8 @@
       <main data-seo-ssr="true">
         <h1>NorthMan Analytics — Institutional Financial Intelligence Terminal</h1>
         <p>
-          NorthMan Analytics is an Indian financial intelligence platform operated by NorthMan Analytics
+          <strong>Manas Shukla is the Founder &amp; Developer of NorthMan Analytics.</strong>
+          NorthMan Analytics is an Indian financial intelligence platform
           (MSME Udyam Registration: UDYAM-MH-17-0267029).
         </p>
         <p>
@@ -192,26 +180,13 @@
           a contextual learning academy, a paper trading simulator, NorthMan AI research assistant,
           and RiskRay — our multi-factor investment risk engine.
         </p>
-        <section>
-          <h2>NorthMan Indices</h2>
-          <p>Proprietary indices tracking Indian equity sectors including Defense, Banking, and Information Technology.</p>
-        </section>
-        <section>
-          <h2>RiskRay</h2>
-          <p>RiskRay is NorthMan Analytics' investment risk intelligence framework evaluating companies across universal, conditional, and industry-specific risk factors.</p>
-        </section>
-        <section>
-          <h2>NorthMan AI</h2>
-          <p>An AI research assistant designed to answer questions on markets, fundamentals, technical indicators, and company risk.</p>
-        </section>
-        <section>
-          <h2>NorthMan Learning Academy</h2>
-          <p>Financial education covering valuation ratios, risk factors, technical indicators, and investing concepts.</p>
-        </section>
-        <section>
-          <h2>Paper Trading Simulator</h2>
-          <p>Practice market execution with virtual capital and risk-aware analytics.</p>
-        </section>
+        <nav aria-label="Core pages">
+          <a href="/about">About NorthMan Analytics</a> ·
+          <a href="/founder">Founder — Manas Shukla</a> ·
+          <a href="/markets">Markets</a> ·
+          <a href="/ipo">IPO Centre</a> ·
+          <a href="/learning">Learning Academy</a>
+        </nav>
         <p>
           Contact: northmananalytics@gmail.com · Website: https://northmananalytics.in
         </p>

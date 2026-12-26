@@ -39,6 +39,7 @@ test('buildDynamicSitemapXml includes public pages & all learning lessons withou
   const xml = await buildDynamicSitemapXml(ORIGIN);
   assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/<\/loc>/);
   assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/about<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/founder<\/loc>/);
   assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/learning\/price-to-book-ratio<\/loc>/);
   assert.match(xml, /<loc>https:\/\/www\.northmananalytics\.in\/riskray<\/loc>/);
   assert.doesNotMatch(xml, /\/paper\//);
@@ -157,19 +158,33 @@ test('resolvePublicOriginForServer respects forwarded custom domain and aligns a
   }
 });
 
-test('About SSR HTML and JSON-LD accurately identify Manas Shukla as Founder & Developer on northmananalytics.in', async () => {
-  const mockTemplate = '<!doctype html><html><head><title>x</title></head><body><div id="root"></div></body></html>';
-  const rendered = await renderSsrPageHtml(
+test('About and Founder SSR HTML and JSON-LD accurately identify Manas Shukla with zero duplicate tags or clipping', async () => {
+  const mockTemplate = `<!doctype html><html><head><title>x</title><meta property="og:url" content="https://northmananalytics.in/" /><meta property="og:site_name" content="NorthMan Analytics" /><script id="northman-jsonld" type="application/ld+json">{"@type":"Organization","founders":[{"name":"Rahul"}]}</script></head><body><div id="root"></div></body></html>`;
+  const renderedAbout = await renderSsrPageHtml(
     mockTemplate,
     '/about',
     'https://northmananalytics.in'
   );
-  assert.equal(rendered.httpStatus, 200);
-  assert.ok(rendered.html.includes('Manas Shukla'));
-  assert.ok(rendered.html.includes('Founder &amp; Developer') || rendered.html.includes('Founder & Developer'));
-  assert.ok(rendered.html.includes('https://northmananalytics.in/#organization'));
-  assert.ok(rendered.html.includes('https://northmananalytics.in/about#manas-shukla'));
-  assert.ok(rendered.html.includes('"@type":"Person"') || rendered.html.includes('"@type": "Person"'));
+  assert.equal(renderedAbout.httpStatus, 200);
+  assert.ok(renderedAbout.html.includes('Manas Shukla'));
+  assert.ok(renderedAbout.html.includes('Manas Shukla is the Founder &amp; Developer of NorthMan Analytics.'));
+  assert.ok(renderedAbout.html.includes('https://northmananalytics.in/#organization'));
+  assert.ok(renderedAbout.html.includes('https://northmananalytics.in/founder#person'));
+  assert.ok(!renderedAbout.html.includes('Rahul'));
+  assert.ok(!renderedAbout.html.includes('clip:rect(0,0,0,0)'));
+  assert.equal((renderedAbout.html.match(/property="og:url"/g) || []).length, 1);
+  assert.equal((renderedAbout.html.match(/id="northman-jsonld"/g) || []).length, 1);
+
+  const renderedFounder = await renderSsrPageHtml(
+    mockTemplate,
+    '/founder',
+    'https://northmananalytics.in'
+  );
+  assert.equal(renderedFounder.httpStatus, 200);
+  assert.ok(renderedFounder.html.includes('Manas Shukla is the Founder &amp; Developer of NorthMan Analytics.'));
+  assert.ok(renderedFounder.html.includes('https://northmananalytics.in/founder#person'));
+  assert.ok(renderedFounder.html.includes('"@type":"ProfilePage"') || renderedFounder.html.includes('"@type": "ProfilePage"'));
+  assert.ok(renderedFounder.html.includes('<link rel="canonical" href="https://northmananalytics.in/founder" />'));
 
   const robots = buildRobotsTxt('https://northmananalytics.in');
   assert.ok(robots.includes('User-agent: OAI-SearchBot\nAllow: /'));

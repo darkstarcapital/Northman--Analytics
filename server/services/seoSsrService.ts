@@ -205,6 +205,7 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
   // Core Public Platform Routes
   add('/', 'hourly', '1.0');
   add('/about', 'monthly', '0.9');
+  add('/founder', 'monthly', '0.9');
   add('/markets', 'hourly', '0.9');
   add('/news', 'hourly', '0.8');
   add('/ipo', 'daily', '0.85');
@@ -349,6 +350,7 @@ function renderNavHeaderHtml(): string {
       <a href="/news" style="color:#e8ecef">Market News</a>
       <a href="/learning" style="color:#e8ecef">Learning Academy</a>
       <a href="/about" style="color:#e8ecef">About</a>
+      <a href="/founder" style="color:#e8ecef">Founder</a>
     </nav>
   </header>`;
 }
@@ -357,6 +359,7 @@ function renderFooterLinksHtml(): string {
   return `<footer style="border-top:1px solid #22262b;margin-top:32px;padding-top:16px;font-size:13px;color:#9da5ae">
     <nav aria-label="NorthMan Footer Navigation" style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px">
       <a href="/about" style="color:#9da5ae">About NorthMan</a>
+      <a href="/founder" style="color:#9da5ae">Founder — Manas Shukla</a>
       <a href="/methodology" style="color:#9da5ae">Methodology</a>
       <a href="/editorial-standards" style="color:#9da5ae">Editorial Standards</a>
       <a href="/risk-disclosure" style="color:#9da5ae">Risk Disclosure</a>
@@ -369,7 +372,7 @@ function renderFooterLinksHtml(): string {
 }
 
 function wrapSsrMain(bodyInner: string): string {
-  return `<div data-seo-ssr="true" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;background:#050505;color:#e8ecef;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.6">
+  return `<div data-seo-ssr="true">
   <main style="max-width:1040px;margin:0 auto;padding:24px">
     ${renderNavHeaderHtml()}
     ${bodyInner}
@@ -400,11 +403,11 @@ function renderAboutHtml(): string {
   return wrapSsrMain(`
     <h1>About ${escapeHtml(facts.enterpriseName)}</h1>
     <p><strong>${escapeHtml(facts.tagline)}</strong> Multi-asset financial research, proprietary sector indices, institutional disclosure verification, RiskRay diagnostics, and video-first financial literacy.</p>
-    <section id="manas-shukla" style="margin:20px 0">
+    <section id="founder" style="margin:20px 0">
       <h2>Founder &amp; Developer</h2>
-      <p><strong>${escapeHtml(facts.founder.name)}</strong> — ${escapeHtml(facts.founder.role)}, ${escapeHtml(facts.enterpriseName)}.</p>
+      <p><strong>${escapeHtml(facts.founder.statement)}</strong></p>
       <p>${escapeHtml(facts.founder.summary)}</p>
-      <p>Official website: <a href="${escapeHtml(facts.websiteUrl)}" style="color:#00d084">${escapeHtml(facts.websiteUrl)}</a></p>
+      <p>Founder profile: <a href="/founder" style="color:#00d084">${escapeHtml(facts.websiteUrl)}/founder</a> · Official website: <a href="${escapeHtml(facts.websiteUrl)}" style="color:#00d084">${escapeHtml(facts.websiteUrl)}</a></p>
     </section>
     <section style="margin:20px 0">
       <h2>Verified MSME Udyam Registration</h2>
@@ -433,6 +436,33 @@ function renderAboutHtml(): string {
         <li><a href="/shark-lens" style="color:#00d084">Shark Lens Institutional Intelligence</a>: India FII/DII flows, exchange bulk/block deals, AMFI disclosures, and SEC Form 13F institutional holdings.</li>
         <li><a href="/riskray" style="color:#00d084">RiskRay Diagnostics</a>: Structured multi-factor risk intelligence across equities, funds, ETFs, and fixed-income instruments.</li>
         <li><a href="/learning" style="color:#00d084">Learning Academy</a>: ${LEARNING_COVERAGE_MANIFEST.completedLessonsCount} structured financial lessons covering formulas, analogies, worked calculations, and risk interpretation.</li>
+      </ul>
+    </section>
+    <section style="margin:20px 0">
+      <h2>Regulatory &amp; Informational Boundary</h2>
+      <p>${escapeHtml(facts.regulatoryBoundaryNote)}</p>
+    </section>
+  `);
+}
+
+function renderFounderHtml(): string {
+  const facts = NORTHMAN_ORGANIZATION_FACTS;
+  return wrapSsrMain(`
+    <h1>${escapeHtml(facts.founder.name)}</h1>
+    <p><strong>${escapeHtml(facts.founder.statement)}</strong></p>
+    <p>${escapeHtml(facts.founder.summary)}</p>
+    <section style="margin:20px 0">
+      <h2>Verified Facts</h2>
+      <ul>
+        <li><strong>Founder:</strong> ${escapeHtml(facts.founder.name)}</li>
+        <li><strong>Role:</strong> ${escapeHtml(facts.founder.role)}</li>
+        <li><strong>Company / Platform:</strong> ${escapeHtml(facts.enterpriseName)}</li>
+        <li><strong>Official Website:</strong> <a href="${escapeHtml(facts.websiteUrl)}" style="color:#00d084">${escapeHtml(facts.websiteUrl)}</a></li>
+        <li><strong>About Page:</strong> <a href="/about" style="color:#00d084">${escapeHtml(facts.websiteUrl)}/about</a></li>
+        <li><strong>Commencement Date:</strong> ${escapeHtml(facts.commencementDate)}</li>
+        <li><strong>MSME Udyam Registration Number:</strong> ${escapeHtml(facts.udyamRegistrationNumber)}</li>
+        <li><strong>Registered Location:</strong> ${escapeHtml(facts.registeredLocation.displayLine)}</li>
+        <li><strong>Official Email:</strong> <a href="mailto:${escapeHtml(facts.officialEmail)}" style="color:#00d084">${escapeHtml(facts.officialEmail)}</a></li>
       </ul>
     </section>
     <section style="margin:20px 0">
@@ -1733,6 +1763,8 @@ export async function buildSsrPagePayload(
       return { httpStatus: 200, meta, bodyHtml: await renderHomeOverviewHtml() };
     case '/about':
       return { httpStatus: 200, meta, bodyHtml: renderAboutHtml() };
+    case '/founder':
+      return { httpStatus: 200, meta, bodyHtml: renderFounderHtml() };
     case '/contact':
     case '/methodology':
     case '/editorial-standards':
@@ -1834,8 +1866,13 @@ export function injectSsrPayloadIntoHtmlTemplate(
       /<meta\s+property="og:description"[^>]*>/i,
       `<meta property="og:description" content="${safeDesc}" />`
     )
-    .replace(/<meta\s+name="robots"[^>]*>/i, '')
-    .replace(/<link\s+rel="canonical"[^>]*>/i, '');
+    .replace(/<meta\s+name="robots"[^>]*>/gi, '')
+    .replace(/<link\s+rel="canonical"[^>]*>/gi, '')
+    .replace(/<meta\s+property="og:url"[^>]*>/gi, '')
+    .replace(/<meta\s+property="og:site_name"[^>]*>/gi, '')
+    .replace(/<meta\s+name="twitter:title"[^>]*>/gi, '')
+    .replace(/<meta\s+name="twitter:description"[^>]*>/gi, '')
+    .replace(/<script\s+id="northman-jsonld"[^>]*>[\s\S]*?<\/script>/gi, '');
 
   const extraHeadTags = [
     `<meta name="robots" content="${safeRobots}" />`,
@@ -1900,11 +1937,13 @@ export function injectSeoIntoHtmlTemplate(
     ? renderPrivateWorkspacePlaceholderHtml(meta)
     : cleanPath === '/about'
       ? renderAboutHtml()
-      : cleanPath === '/learning'
-        ? renderLearningHubHtml()
-        : cleanPath === '/riskray'
-          ? renderRiskRayHtml()
-          : wrapSsrMain(`<h1>${escapeHtml(meta.title)}</h1><p>${escapeHtml(meta.description)}</p>`);
+      : cleanPath === '/founder'
+        ? renderFounderHtml()
+        : cleanPath === '/learning'
+          ? renderLearningHubHtml()
+          : cleanPath === '/riskray'
+            ? renderRiskRayHtml()
+            : wrapSsrMain(`<h1>${escapeHtml(meta.title)}</h1><p>${escapeHtml(meta.description)}</p>`);
 
   return injectSsrPayloadIntoHtmlTemplate(htmlTemplate, {
     httpStatus: 200,

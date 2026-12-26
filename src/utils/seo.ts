@@ -128,6 +128,7 @@ export function buildNotFoundSeoMetadata(configuredOrigin?: string): RouteSeoMet
 }
 
 export function buildFounderPersonJsonLd(origin: string): Record<string, unknown> {
+  const founderUrl = `${origin}${NORTHMAN_ORGANIZATION_FACTS.founder.profilePath}`;
   return {
     '@context': 'https://schema.org',
     '@type': 'Person',
@@ -135,7 +136,8 @@ export function buildFounderPersonJsonLd(origin: string): Record<string, unknown
     name: NORTHMAN_ORGANIZATION_FACTS.founder.name,
     jobTitle: NORTHMAN_ORGANIZATION_FACTS.founder.role,
     description: NORTHMAN_ORGANIZATION_FACTS.founder.summary,
-    url: `${origin}/about`,
+    url: founderUrl,
+    mainEntityOfPage: founderUrl,
     worksFor: {
       '@id': `${origin}/#organization`,
     },
@@ -226,10 +228,17 @@ const STATIC_ROUTE_SEO: Record<string, StaticSeoEntry> = {
     crumb: 'Terminal Overview',
   },
   '/about': {
-    title: 'About NorthMan Analytics — Mission, Architecture & MSME Udyam Registration',
+    title: 'About NorthMan Analytics — Founder, Mission & MSME Udyam Registration',
     description:
-      'Learn about NorthMan Analytics: our mission, multi-asset financial intelligence capabilities, transparent data-integrity standards, and verified MSME Udyam registration.',
+      'Manas Shukla is the Founder & Developer of NorthMan Analytics. Learn about our mission, multi-asset financial intelligence capabilities, transparent data standards, and verified MSME Udyam registration.',
     crumb: 'About NorthMan Analytics',
+  },
+  '/founder': {
+    title: 'Manas Shukla — Founder & Developer of NorthMan Analytics',
+    description:
+      'Manas Shukla is the Founder & Developer of NorthMan Analytics. Verified facts about the founder, official website, MSME Udyam registration, and platform overview.',
+    crumb: 'Founder',
+    parentCrumb: { name: 'About NorthMan Analytics', path: '/about' },
   },
   '/markets': {
     title: 'Indian & Global Market Monitor — Equities, Indices & Sector Heatmaps | NorthMan Analytics',
@@ -497,31 +506,43 @@ export function buildRouteSeoMetadata(
     const pageType =
       canonicalPath === '/about'
         ? 'AboutPage'
-        : canonicalPath === '/contact'
-          ? 'ContactPage'
-          : canonicalPath === '/learning' ||
-              canonicalPath === '/markets' ||
-              canonicalPath === '/indices' ||
-              canonicalPath === '/asset-intelligence'
-            ? 'CollectionPage'
-            : 'WebPage';
+        : canonicalPath === '/founder'
+          ? 'ProfilePage'
+          : canonicalPath === '/contact'
+            ? 'ContactPage'
+            : canonicalPath === '/learning' ||
+                canonicalPath === '/markets' ||
+                canonicalPath === '/indices' ||
+                canonicalPath === '/asset-intelligence'
+              ? 'CollectionPage'
+              : 'WebPage';
+
+    const pageEntity: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': pageType,
+      name: title,
+      description,
+      url: canonicalUrl,
+      isPartOf: { '@type': 'WebSite', name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName, url: origin },
+      ...(canonicalPath === '/founder'
+        ? { mainEntity: { '@id': `${origin}${NORTHMAN_ORGANIZATION_FACTS.founder.entityFragment}` } }
+        : canonicalPath === '/about'
+          ? { about: { '@id': `${origin}/#organization` } }
+          : {}),
+    };
 
     const jsonLd: Array<Record<string, unknown>> = noindex
       ? []
       : [
           orgJsonLd,
-          ...(canonicalPath === '/' || canonicalPath === '/about' || canonicalPath === '/contact'
+          ...(canonicalPath === '/' ||
+          canonicalPath === '/about' ||
+          canonicalPath === '/founder' ||
+          canonicalPath === '/contact'
             ? [buildFounderPersonJsonLd(origin)]
             : []),
           ...(canonicalPath === '/' ? [websiteJsonLd] : []),
-          {
-            '@context': 'https://schema.org',
-            '@type': pageType,
-            name: title,
-            description,
-            url: canonicalUrl,
-            isPartOf: { '@type': 'WebSite', name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName, url: origin },
-          },
+          pageEntity,
           buildBreadcrumbJsonLd(origin, breadcrumbs),
         ];
 

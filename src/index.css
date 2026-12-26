@@ -24,6 +24,26 @@
   --nm-scrollbar-track: #EEF2F7;
   --nm-scrollbar-thumb: #CBD5E1;
   --nm-scrollbar-thumb-hover: #94A3B8;
+
+  /* Global interactive glow tokens (Light Mode — restrained, crisp) */
+  --nm-glow-emerald-border: rgba(5, 150, 105, 0.42);
+  --nm-glow-emerald-shadow: 0 0 0 1px rgba(5, 150, 105, 0.14), 0 6px 18px -10px rgba(5, 150, 105, 0.34);
+  --nm-glow-emerald-shadow-strong: 0 0 0 1px rgba(5, 150, 105, 0.28), 0 10px 26px -10px rgba(5, 150, 105, 0.46);
+  --nm-glow-emerald-tint: rgba(5, 150, 105, 0.045);
+
+  --nm-glow-blue-border: rgba(37, 99, 235, 0.4);
+  --nm-glow-blue-shadow: 0 0 0 1px rgba(37, 99, 235, 0.14), 0 6px 18px -10px rgba(37, 99, 235, 0.3);
+  --nm-glow-blue-shadow-strong: 0 0 0 1px rgba(37, 99, 235, 0.26), 0 10px 24px -10px rgba(37, 99, 235, 0.42);
+  --nm-glow-blue-tint: rgba(37, 99, 235, 0.045);
+
+  --nm-glow-amber-border: rgba(217, 119, 6, 0.44);
+  --nm-glow-amber-shadow: 0 0 0 1px rgba(217, 119, 6, 0.15), 0 6px 18px -10px rgba(217, 119, 6, 0.32);
+  --nm-glow-amber-shadow-strong: 0 0 0 1px rgba(217, 119, 6, 0.28), 0 10px 24px -10px rgba(217, 119, 6, 0.42);
+  --nm-glow-amber-tint: rgba(217, 119, 6, 0.05);
+
+  --nm-glow-focus-ring: 0 0 0 2px rgba(5, 150, 105, 0.26), 0 0 14px -2px rgba(5, 150, 105, 0.28);
+  --nm-glow-focus-ring-blue: 0 0 0 2px rgba(37, 99, 235, 0.24), 0 0 14px -2px rgba(37, 99, 235, 0.26);
+  --nm-glow-focus-ring-amber: 0 0 0 2px rgba(217, 119, 6, 0.26), 0 0 14px -2px rgba(217, 119, 6, 0.28);
 }
 
 .dark {
@@ -49,6 +69,26 @@
   --nm-scrollbar-track: #050505;
   --nm-scrollbar-thumb: #23262B;
   --nm-scrollbar-thumb-hover: #353940;
+
+  /* Global interactive glow tokens (Dark Mode — luminous institutional emerald) */
+  --nm-glow-emerald-border: rgba(0, 208, 132, 0.44);
+  --nm-glow-emerald-shadow: 0 0 0 1px rgba(0, 208, 132, 0.14), 0 8px 24px -10px rgba(0, 208, 132, 0.34);
+  --nm-glow-emerald-shadow-strong: 0 0 0 1px rgba(0, 208, 132, 0.34), 0 12px 32px -10px rgba(0, 208, 132, 0.48);
+  --nm-glow-emerald-tint: rgba(0, 208, 132, 0.06);
+
+  --nm-glow-blue-border: rgba(59, 130, 246, 0.46);
+  --nm-glow-blue-shadow: 0 0 0 1px rgba(59, 130, 246, 0.15), 0 8px 24px -10px rgba(59, 130, 246, 0.34);
+  --nm-glow-blue-shadow-strong: 0 0 0 1px rgba(59, 130, 246, 0.32), 0 12px 30px -10px rgba(59, 130, 246, 0.46);
+  --nm-glow-blue-tint: rgba(59, 130, 246, 0.06);
+
+  --nm-glow-amber-border: rgba(234, 179, 72, 0.46);
+  --nm-glow-amber-shadow: 0 0 0 1px rgba(234, 179, 72, 0.15), 0 8px 24px -10px rgba(234, 179, 72, 0.3);
+  --nm-glow-amber-shadow-strong: 0 0 0 1px rgba(234, 179, 72, 0.32), 0 12px 28px -10px rgba(234, 179, 72, 0.42);
+  --nm-glow-amber-tint: rgba(234, 179, 72, 0.065);
+
+  --nm-glow-focus-ring: 0 0 0 2px rgba(0, 208, 132, 0.3), 0 0 16px -2px rgba(0, 208, 132, 0.32);
+  --nm-glow-focus-ring-blue: 0 0 0 2px rgba(59, 130, 246, 0.32), 0 0 16px -2px rgba(59, 130, 246, 0.32);
+  --nm-glow-focus-ring-amber: 0 0 0 2px rgba(234, 179, 72, 0.32), 0 0 16px -2px rgba(234, 179, 72, 0.3);
 }
 
 @theme {
@@ -119,6 +159,124 @@
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* =========================================================================
+   Global Glowing Interaction System (Desktop, Mobile Web, PWA & Android)
+   - Hover strictly gated behind (hover: hover) and (pointer: fine)
+   - Zero JS animation loops; compositor-friendly transitions only
+   - Disabled states never illuminate
+   ========================================================================= */
+.nm-interactive,
+.nm-interactive-featured,
+.nm-interactive-blue,
+.nm-interactive-amber,
+.nm-interactive-subtle {
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nm-interactive:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--nm-glow-emerald-border);
+    box-shadow: var(--nm-glow-emerald-shadow);
+    background-image: linear-gradient(180deg, var(--nm-glow-emerald-tint), transparent);
+  }
+
+  .nm-interactive-featured:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--nm-green);
+    box-shadow: var(--nm-glow-emerald-shadow-strong);
+  }
+
+  .nm-interactive-blue:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--nm-glow-blue-border);
+    box-shadow: var(--nm-glow-blue-shadow);
+    background-image: linear-gradient(180deg, var(--nm-glow-blue-tint), transparent);
+  }
+
+  .nm-interactive-amber:not(:disabled):not([aria-disabled="true"]):hover {
+    border-color: var(--nm-glow-amber-border);
+    box-shadow: var(--nm-glow-amber-shadow);
+    background-image: linear-gradient(180deg, var(--nm-glow-amber-tint), transparent);
+  }
+
+  .nm-interactive-subtle:not(:disabled):not([aria-disabled="true"]):hover {
+    box-shadow: 0 0 12px -4px var(--nm-glow-emerald-border);
+  }
+}
+
+.nm-interactive:not(:disabled):not([aria-disabled="true"]):focus-visible,
+.nm-interactive-featured:not(:disabled):not([aria-disabled="true"]):focus-visible,
+.nm-interactive-subtle:not(:disabled):not([aria-disabled="true"]):focus-visible {
+  outline: none;
+  border-color: var(--nm-green);
+  box-shadow: var(--nm-glow-focus-ring);
+}
+
+.nm-interactive-blue:not(:disabled):not([aria-disabled="true"]):focus-visible {
+  outline: none;
+  border-color: var(--nm-blue);
+  box-shadow: var(--nm-glow-focus-ring-blue);
+}
+
+.nm-interactive-amber:not(:disabled):not([aria-disabled="true"]):focus-visible {
+  outline: none;
+  border-color: var(--nm-amber);
+  box-shadow: var(--nm-glow-focus-ring-amber);
+}
+
+.nm-interactive:not(:disabled):not([aria-disabled="true"]):active {
+  transition-duration: 90ms;
+  border-color: var(--nm-green);
+  box-shadow: var(--nm-glow-emerald-shadow-strong);
+  transform: scale(0.985);
+}
+
+.nm-interactive-featured:not(:disabled):not([aria-disabled="true"]):active {
+  transition-duration: 90ms;
+  border-color: var(--nm-green);
+  box-shadow: var(--nm-glow-emerald-shadow-strong);
+  transform: scale(0.988);
+}
+
+.nm-interactive-blue:not(:disabled):not([aria-disabled="true"]):active {
+  transition-duration: 90ms;
+  border-color: var(--nm-blue);
+  box-shadow: var(--nm-glow-blue-shadow-strong);
+  transform: scale(0.985);
+}
+
+.nm-interactive-amber:not(:disabled):not([aria-disabled="true"]):active {
+  transition-duration: 90ms;
+  border-color: var(--nm-amber);
+  box-shadow: var(--nm-glow-amber-shadow-strong);
+  transform: scale(0.985);
+}
+
+.nm-interactive-subtle:not(:disabled):not([aria-disabled="true"]):active {
+  transition-duration: 90ms;
+  box-shadow: 0 0 14px -3px var(--nm-glow-emerald-border);
+  transform: scale(0.985);
+}
+
+.nm-interactive:disabled,
+.nm-interactive[aria-disabled="true"],
+.nm-interactive-featured:disabled,
+.nm-interactive-featured[aria-disabled="true"],
+.nm-interactive-blue:disabled,
+.nm-interactive-blue[aria-disabled="true"],
+.nm-interactive-amber:disabled,
+.nm-interactive-amber[aria-disabled="true"],
+.nm-interactive-subtle:disabled,
+.nm-interactive-subtle[aria-disabled="true"] {
+  box-shadow: none !important;
+  transform: none !important;
+  background-image: none !important;
 }
 
 /* Seamless optical blending for the actual NorthMan logo mark (no white box) */
@@ -399,6 +557,21 @@
   animation: nm-menu-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes nm-sheet-in {
+  from {
+    opacity: 0.6;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.nm-sheet-in {
+  animation: nm-sheet-in 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
 .nm-working-dot {
   animation: nm-working-dot 1.2s ease-in-out infinite;
 }
@@ -457,8 +630,17 @@
   .nm-workspace-enter,
   .nm-msg-enter,
   .nm-menu-in,
+  .nm-sheet-in,
   .nm-working-dot {
     animation: none !important;
+  }
+
+  .nm-interactive:active,
+  .nm-interactive-featured:active,
+  .nm-interactive-blue:active,
+  .nm-interactive-amber:active,
+  .nm-interactive-subtle:active {
+    transform: none !important;
   }
 }
 
@@ -469,6 +651,14 @@ html[data-reduced-motion="true"] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+}
+
+html[data-reduced-motion="true"] .nm-interactive:active,
+html[data-reduced-motion="true"] .nm-interactive-featured:active,
+html[data-reduced-motion="true"] .nm-interactive-blue:active,
+html[data-reduced-motion="true"] .nm-interactive-amber:active,
+html[data-reduced-motion="true"] .nm-interactive-subtle:active {
+  transform: none !important;
 }
 
 html[data-reduced-motion="true"] .nm-ticker-track,

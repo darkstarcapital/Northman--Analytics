@@ -5,7 +5,9 @@
 - **Company:** NorthMan Analytics
 - **Founder:** Manas Shukla
 - **Role:** Founder & Developer
+- **Statement:** Manas Shukla is the Founder & Developer of NorthMan Analytics.
 - **Website:** https://northmananalytics.in
+- **Founder Profile:** https://northmananalytics.in/founder
 - **Official Email:** northmananalytics@gmail.com
 - **Location:** Nalasopara West, Palghar, Maharashtra, India — PIN 401203
 - **MSME Udyam Registration:** UDYAM-MH-17-0267029 (Micro Enterprise, Services)
@@ -15,7 +17,8 @@
 - [Full Machine-Readable Profile](https://northmananalytics.in/llms-full.txt): Complete factual description of NorthMan Analytics, its founder Manas Shukla, platform modules, data integrity standards, and public pages.
 
 ## Key Public Pages
-- [About NorthMan Analytics & Founder](https://northmananalytics.in/about): Official company profile, Founder & Developer Manas Shukla, MSME Udyam registration, and regulatory boundary.
+- [Founder — Manas Shukla](https://northmananalytics.in/founder): Manas Shukla is the Founder & Developer of NorthMan Analytics. Verified facts and official links.
+- [About NorthMan Analytics](https://northmananalytics.in/about): Official company profile, Founder & Developer Manas Shukla, MSME Udyam registration, and regulatory boundary.
 - [IPO Intelligence Centre](https://northmananalytics.in/ipo): Official SEBI-indexed Indian IPO research archive (Mainboard & SME, DRHP/RHP/Prospectus filings, zero GMP/Kostak data).
 - [Open & Upcoming IPOs](https://northmananalytics.in/ipo/upcoming): Active pipeline separating RHP and DRHP filings from confirmed bidding dates.
 - [Past IPOs Archive](https://northmananalytics.in/ipo/library): Year-wise searchable historical Indian IPO archive.
