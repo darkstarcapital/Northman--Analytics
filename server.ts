@@ -65,6 +65,9 @@ import {
   refreshIpoPublicFeeds,
 } from './server/services/ipoService.ts';
 import { isAllowedOrigin } from './server/utils/originPolicy.ts';
+import economiaRoutes from './server/routes/economiaRoutes.ts';
+import { ensureEconomiaRuntimeMigration } from './server/services/economia/economiaMigration.ts';
+import { closeEconomiaDb } from './server/services/economia/economiaStore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1075,6 +1078,9 @@ app.post('/api/ipo/sources/refresh', async (_req, res) => {
   }
 });
 
+// ---- NORTHMAN ECONOMIA (Global Economic Observatory — Public Reads + Admin Ops) ----
+app.use('/api/economia', economiaRoutes);
+
 // ---- NORTHMAN AI (Guest Accessible + Optional Google Auth Per-User Persistence) ----
 async function resolveAiCallerIdentity(req: Request): Promise<{
   ok: boolean;
@@ -1741,7 +1747,13 @@ function isHtmlDocumentRequest(req: Request): boolean {
   ) {
     return false;
   }
-  if (path.extname(p)) return false;
+  if (
+    !p.startsWith('/economia/indicators/') &&
+    !p.startsWith('/economia/countries/') &&
+    path.extname(p)
+  ) {
+    return false;
+  }
   const accept = req.headers.accept ?? '';
   return accept.includes('text/html') || accept === '' || accept.includes('*/*');
 }
@@ -1854,6 +1866,16 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NorthMan Analytics terminal server listening on http://0.0.0.0:${PORT}`);
+    // Run safe one-time Economia SQLite backup migration at runtime (after volume mount; never during build)
+    void ensureEconomiaRuntimeMigration()
+      .then((res) => {
+        if (res.status === 'migrated' || res.status === 'source_missing' || res.status === 'insufficient_space' || res.status === 'failed') {
+          console.log(`[Economia Migration] status=${res.status}: ${res.message}`);
+        }
+      })
+      .catch((err) => {
+        console.error('[Economia Migration] Unexpected error:', (err as Error).message);
+      });
     // Non-blocking initialization of Indian, Global & US Paper Trading security masters
     void securityMaster.ensureInitialized();
     void globalEquityService.ensureInitialized();
@@ -1863,6 +1885,13 @@ async function startServer() {
     void debtSecuritiesService.ensureInitialized();
     paperTradingService.initListeners();
   });
+
+  const handleShutdown = () => {
+    closeEconomiaDb();
+    httpServer.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', handleShutdown);
+  process.once('SIGINT', handleShutdown);
 }
 
 startServer();

@@ -40,6 +40,11 @@ import { mutualFundService } from './mutualFundService.ts';
 import { fetchLiveRssNews } from './newsService.ts';
 import { securityMaster } from './securityMaster.ts';
 import { sharkLensService } from './sharkLensService.ts';
+import {
+  ensureEconomiaInitialized,
+  getCountryDetail as getEconomiaCountryDetail,
+} from './economia/economiaService.ts';
+import { getIndicatorById as getEconomiaIndicatorById } from './economia/economiaStore.ts';
 
 export interface SsrPagePayload {
   httpStatus: number;
@@ -240,6 +245,13 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
   add('/legal/cookies', 'yearly', '0.4');
   add('/legal/market-data', 'yearly', '0.4');
   add('/legal/privacy-rights', 'yearly', '0.4');
+  add('/economia', 'daily', '0.9');
+  add('/economia/countries', 'daily', '0.85');
+  add('/economia/indicators', 'daily', '0.85');
+  add('/economia/compare', 'weekly', '0.8');
+  add('/economia/rankings', 'daily', '0.8');
+  add('/economia/developments', 'daily', '0.75');
+  add('/economia/sources', 'weekly', '0.75');
 
   // All Learning Academy Lessons
   for (const concept of COMPLETED_LEARNING_CONCEPTS) {
@@ -1725,6 +1737,113 @@ async function resolveDynamicSsrPayload(
     };
   }
 
+  // /economia/countries/:slug
+  if (cleanPath.startsWith('/economia/countries/')) {
+    let slug = '';
+    try {
+      slug = decodeURIComponent(cleanPath.slice('/economia/countries/'.length)).trim();
+    } catch {
+      return {
+        httpStatus: 404,
+        meta: buildNotFoundSeoMetadata(origin),
+        bodyHtml: renderNotFoundSsrHtml(cleanPath),
+      };
+    }
+    if (!slug || !/^[a-z0-9-]+$/i.test(slug)) {
+      return {
+        httpStatus: 404,
+        meta: buildNotFoundSeoMetadata(origin),
+        bodyHtml: renderNotFoundSsrHtml(cleanPath),
+      };
+    }
+    let detail: ReturnType<typeof getEconomiaCountryDetail> = null;
+    try {
+      detail = getEconomiaCountryDetail(slug);
+    } catch {
+      detail = null;
+    }
+    if (!detail) {
+      return {
+        httpStatus: 404,
+        meta: buildNotFoundSeoMetadata(origin),
+        bodyHtml: renderNotFoundSsrHtml(cleanPath),
+      };
+    }
+    const ent = detail.entity;
+    const metricsHtml = detail.headlineMetrics
+      .filter((m) => m.value !== null)
+      .slice(0, 10)
+      .map((m) => ({
+        label: m.label,
+        value: `${fmtNum(m.value, Math.abs(m.value ?? 0) >= 1000 ? 0 : 2)} ${m.unit || ''}`.trim(),
+        sub: m.period ? `${m.period} · ${m.providerName}` : m.providerName,
+      }));
+    const meta = buildRouteSeoMetadata(cleanPath, origin, {
+      title: `${ent.name} Economic Profile — GDP, Inflation & Labour | NorthMan Economia`,
+      description: `Explore ${ent.name} (${ent.iso3 ?? ent.entityType}) macroeconomic statistics across ${detail.coverage.seriesCount} time series and ${detail.coverage.observationsCount} official observations on NorthMan Economia.`,
+    });
+    return {
+      httpStatus: 200,
+      meta,
+      bodyHtml: wrapSsrMain(`
+        <nav aria-label="Breadcrumb"><a href="/economia" style="color:#00d084">NorthMan Economia</a> &rsaquo; <a href="/economia/countries" style="color:#00d084">Countries</a> &rsaquo; ${escapeHtml(ent.name)}</nav>
+        <h1>${escapeHtml(ent.name)} — Economic Profile</h1>
+        <p>${escapeHtml(ent.region || ent.entityType)} · ${escapeHtml(ent.incomeLevel || 'Classification unavailable')} · ${detail.coverage.seriesCount} series · ${detail.coverage.observationsCount} official observations</p>
+        ${metricsHtml.length > 0 ? renderIndexSummaryTable('Headline Economic Indicators', metricsHtml) : ''}
+      `),
+    };
+  }
+
+  // /economia/indicators/:id
+  if (cleanPath.startsWith('/economia/indicators/')) {
+    let indicatorId = '';
+    try {
+      indicatorId = decodeURIComponent(cleanPath.slice('/economia/indicators/'.length)).trim();
+    } catch {
+      return {
+        httpStatus: 404,
+        meta: buildNotFoundSeoMetadata(origin),
+        bodyHtml: renderNotFoundSsrHtml(cleanPath),
+      };
+    }
+    if (!indicatorId) {
+      return {
+        httpStatus: 404,
+        meta: buildNotFoundSeoMetadata(origin),
+        bodyHtml: renderNotFoundSsrHtml(cleanPath),
+      };
+    }
+    let indicator: ReturnType<typeof getEconomiaIndicatorById> = null;
+    try {
+      ensureEconomiaInitialized();
+      indicator = getEconomiaIndicatorById(indicatorId);
+    } catch {
+      indicator = null;
+    }
+    if (!indicator) {
+      return {
+        httpStatus: 404,
+        meta: buildNotFoundSeoMetadata(origin),
+        bodyHtml: renderNotFoundSsrHtml(cleanPath),
+      };
+    }
+    const providerLabel = indicator.providerName ?? indicator.providerId;
+    const meta = buildRouteSeoMetadata(cleanPath, origin, {
+      title: `${indicator.title} (${indicator.sourceIndicatorId}) | NorthMan Economia`,
+      description: indicator.description || `Explore ${indicator.title} from ${providerLabel}: unit ${indicator.unit || 'specified in metadata'}, ${indicator.seriesCount} series across economies.`,
+    });
+    return {
+      httpStatus: 200,
+      meta,
+      bodyHtml: wrapSsrMain(`
+        <nav aria-label="Breadcrumb"><a href="/economia" style="color:#00d084">NorthMan Economia</a> &rsaquo; <a href="/economia/indicators" style="color:#00d084">Indicators</a> &rsaquo; ${escapeHtml(indicator.sourceIndicatorId)}</nav>
+        <h1>${escapeHtml(indicator.title)}</h1>
+        <p>${escapeHtml(providerLabel)} · ${escapeHtml(indicator.sourceIndicatorId)} · ${escapeHtml(indicator.unit || 'Unit in metadata')} · ${indicator.seriesCount} series</p>
+        ${indicator.description ? `<p>${escapeHtml(indicator.description)}</p>` : ''}
+      `),
+    };
+  }
+
   return null;
 }
 
@@ -1823,6 +1942,24 @@ export async function buildSsrPagePayload(
           <h1>${escapeHtml(meta.title)}</h1>
           <p>${escapeHtml(meta.description)}</p>
           <p>Source-backed Indian Mainboard and SME IPO research with zero grey-market (GMP) data and official SEBI, NSE, BSE, and registrar verification links.</p>
+        `),
+      };
+    case '/economia':
+    case '/economia/intro':
+    case '/economia/countries':
+    case '/economia/indicators':
+    case '/economia/compare':
+    case '/economia/rankings':
+    case '/economia/developments':
+    case '/economia/sources':
+      return {
+        httpStatus: 200,
+        meta,
+        bodyHtml: wrapSsrMain(`
+          <nav aria-label="Breadcrumb"><a href="/" style="color:#00d084">Home</a> &rsaquo; <a href="/economia" style="color:#00d084">NorthMan Economia</a></nav>
+          <h1>${escapeHtml(meta.title)}</h1>
+          <p>${escapeHtml(meta.description)}</p>
+          <p>Official global macroeconomic data sourced from World Bank, IMF, ILOSTAT, WHO, UN Statistics, Eurostat, and OECD with strict entity separation and source attribution.</p>
         `),
       };
     default:

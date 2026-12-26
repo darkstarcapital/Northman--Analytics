@@ -22,6 +22,7 @@ import { TerminalOverviewPage } from './pages/TerminalOverviewPage';
 import { AboutPage } from './pages/AboutPage';
 import { FounderPage } from './pages/FounderPage';
 import { BrandIntroOverlay } from './components/ui/BrandIntroOverlay';
+import { MotionProvider } from './motion';
 import {
   AiDisclosurePage,
   ContactPage,
@@ -85,6 +86,16 @@ import { IpoSubscriptionPage } from './pages/ipo/IpoSubscriptionPage';
 import { IpoPerformancePage } from './pages/ipo/IpoPerformancePage';
 import { IpoLearningPage } from './pages/ipo/IpoLearningPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { EconomiaIntroPage } from './economia/pages/EconomiaIntroPage';
+import { EconomiaOverviewPage } from './economia/pages/EconomiaOverviewPage';
+import { EconomiaCountriesPage } from './economia/pages/EconomiaCountriesPage';
+import { EconomiaCountryProfilePage } from './economia/pages/EconomiaCountryProfilePage';
+import { EconomiaIndicatorsPage } from './economia/pages/EconomiaIndicatorsPage';
+import { EconomiaIndicatorDetailPage } from './economia/pages/EconomiaIndicatorDetailPage';
+import { EconomiaComparePage } from './economia/pages/EconomiaComparePage';
+import { EconomiaRankingsPage } from './economia/pages/EconomiaRankingsPage';
+import { EconomiaDevelopmentsPage } from './economia/pages/EconomiaDevelopmentsPage';
+import { EconomiaSourcesPage } from './economia/pages/EconomiaSourcesPage';
 
 function CapacitorLifecycle() {
   const { resolvedTheme } = useResolvedTheme();
@@ -115,13 +126,14 @@ function CapacitorLifecycle() {
 export default function App() {
   return (
     <FirestoreErrorBoundary>
-      <BrowserRouter>
-        <AuthProvider>
-          <TerminalProvider>
-            <PaperTradingProvider>
-              <CapacitorLifecycle />
-              <SeoHead />
-              <BrandIntroOverlay />
+      <MotionProvider>
+        <BrowserRouter>
+          <AuthProvider>
+            <TerminalProvider>
+              <PaperTradingProvider>
+                <CapacitorLifecycle />
+                <SeoHead />
+                <BrandIntroOverlay />
               <Routes>
                 {/* Standalone White-Document Legal & Governance Suite (Immune to Dark Theme) */}
                 <Route path="/legal" element={<LegalCenterPage />} />
@@ -135,6 +147,18 @@ export default function App() {
                 <Route path="/risk-disclosure" element={<RiskDisclosurePage />} />
                 <Route path="/methodology" element={<MethodologyPage />} />
                 <Route path="/editorial-standards" element={<EditorialStandardsPage />} />
+
+                {/* Standalone NorthMan Economia Product (Isolated Bright Editorial Theme) */}
+                <Route path="/economia/intro" element={<EconomiaIntroPage />} />
+                <Route path="/economia" element={<EconomiaOverviewPage />} />
+                <Route path="/economia/countries" element={<EconomiaCountriesPage />} />
+                <Route path="/economia/countries/:countrySlug" element={<EconomiaCountryProfilePage />} />
+                <Route path="/economia/indicators" element={<EconomiaIndicatorsPage />} />
+                <Route path="/economia/indicators/:indicatorId" element={<EconomiaIndicatorDetailPage />} />
+                <Route path="/economia/compare" element={<EconomiaComparePage />} />
+                <Route path="/economia/rankings" element={<EconomiaRankingsPage />} />
+                <Route path="/economia/developments" element={<EconomiaDevelopmentsPage />} />
+                <Route path="/economia/sources" element={<EconomiaSourcesPage />} />
 
                 {/* Terminal Application Shell */}
                 <Route
@@ -210,6 +234,7 @@ export default function App() {
           </TerminalProvider>
         </AuthProvider>
       </BrowserRouter>
+      </MotionProvider>
     </FirestoreErrorBoundary>
   );
 }

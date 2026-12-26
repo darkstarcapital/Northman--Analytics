@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, Calendar, Layers, Newspaper, ShieldAlert } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Calendar, Globe2, Layers, Newspaper, ShieldAlert } from 'lucide-react';
 import { useTerminalData } from '../hooks/useTerminalData';
 import {
   formatCrores,
@@ -19,6 +19,7 @@ import { EmptyStatePanel, SkeletonBlock, UnavailableStatePanel } from '../compon
 import { SectorHeatmap } from '../components/ui/SectorHeatmap';
 import { AutoScrollingNews } from '../components/ui/AutoScrollingNews';
 import { QuickAccessLauncher } from '../components/ui/QuickAccessLauncher';
+import { LivePriceValue, StaggerGroup, StaggerItem } from '../motion';
 
 const HOMEPAGE_EXCLUDED_TICKER_IDS = new Set(['banknifty', 'niftyit']);
 const HOMEPAGE_EXCLUDED_TICKER_SYMBOLS = new Set(['BANK NIFTY', 'NIFTY BANK', 'NIFTY IT']);
@@ -91,11 +92,35 @@ export function TerminalOverviewPage() {
   return (
     <>
       {/* ================= MOBILE TERMINAL OVERVIEW (< md) ================= */}
-      <div className="md:hidden space-y-3.5">
-        {/* A. Quick-Access Feature Launcher (8 NorthMan products, 4x2 grid) */}
-        <QuickAccessLauncher />
+      <StaggerGroup className="md:hidden space-y-3.5">
+        {/* A. Quick-Access Feature Launcher (13 NorthMan products) */}
+        <StaggerItem>
+          <QuickAccessLauncher />
+        </StaggerItem>
+
+        {/* Compact NorthMan Economia Entry Strip */}
+        <StaggerItem>
+          <Link
+            to="/economia/intro?next=/economia"
+            className="nm-interactive flex items-center justify-between gap-3 rounded-lg border border-nm-blue/30 bg-nm-blue/[0.06] px-3 py-2.5"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Globe2 className="h-4 w-4 shrink-0 text-nm-blue" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-nm-text-primary truncate">
+                  NorthMan Economia
+                </div>
+                <div className="text-[10.5px] text-nm-text-muted truncate">
+                  Global economies, GDP, inflation &amp; 35,000+ official indicators
+                </div>
+              </div>
+            </div>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-nm-blue" aria-hidden="true" />
+          </Link>
+        </StaggerItem>
 
         {/* B. Compact Major Market Snapshot (6 indices: Nifty 50, Sensex, S&P 500, Nasdaq, FTSE 100, Nikkei 225) */}
+        <StaggerItem>
         <section aria-label="Major market indices" className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 px-0.5 text-[10.5px] text-nm-text-muted">
             <span className="font-medium text-nm-text-secondary">Markets</span>
@@ -130,9 +155,11 @@ export function TerminalOverviewPage() {
                     <span className="shrink-0">{t.region}</span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums leading-tight">
-                    <span className="text-[12.5px] font-semibold text-nm-text-primary truncate">
-                      {formatNum(t.value)}
-                    </span>
+                    <LivePriceValue
+                      value={t.value}
+                      formatted={formatNum(t.value)}
+                      className="text-[12.5px] font-semibold text-nm-text-primary truncate"
+                    />
                     <span className={`text-[10px] font-medium shrink-0 ${changeTone}`}>
                       {formatSignedPercent(t.changePercent)}
                     </span>
@@ -147,8 +174,10 @@ export function TerminalOverviewPage() {
             })}
           </div>
         </section>
+        </StaggerItem>
 
         {/* C. NorthMan Indices Compact Comparative Rows */}
+        <StaggerItem>
         <section aria-labelledby="mobile-indices-heading" className="space-y-1.5">
           <div className="flex items-center justify-between">
             <h2
@@ -197,7 +226,7 @@ export function TerminalOverviewPage() {
 
                     <div className="text-right shrink-0">
                       <div className="font-mono text-[13.5px] font-semibold tabular-nums text-nm-text-primary">
-                        {formatNum(idx.value)}
+                        <LivePriceValue value={idx.value} formatted={formatNum(idx.value)} />
                       </div>
                       <div className="flex justify-end">
                         <ChangeIndicator percent={idx.changePercent} size="xs" />
@@ -219,9 +248,12 @@ export function TerminalOverviewPage() {
             })}
           </div>
         </section>
+        </StaggerItem>
 
         {/* Sector Performance Heatmap (Mobile) */}
-        <SectorHeatmap indices={indexList} numberFormat={numFmt} compact />
+        <StaggerItem>
+          <SectorHeatmap indices={indexList} numberFormat={numFmt} compact />
+        </StaggerItem>
 
         {/* D. Market Intelligence & Breadth */}
         <section className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-3">
@@ -428,14 +460,41 @@ export function TerminalOverviewPage() {
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </section>
-      </div>
+      </StaggerGroup>
 
       {/* ================= DESKTOP TERMINAL OVERVIEW (>= md) ================= */}
-      <div className="hidden md:block space-y-5">
+      <StaggerGroup className="hidden md:block space-y-5">
         {/* A. Quick-Access Feature Launcher */}
-        <QuickAccessLauncher />
+        <StaggerItem>
+          <QuickAccessLauncher />
+        </StaggerItem>
+
+        {/* Compact NorthMan Economia Entry Strip */}
+        <StaggerItem>
+          <Link
+            to="/economia/intro?next=/economia"
+            className="group nm-interactive flex items-center justify-between gap-4 rounded-md border border-nm-blue/25 bg-nm-blue/[0.05] px-4 py-2.5"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Globe2 className="h-4 w-4 shrink-0 text-nm-blue" aria-hidden="true" />
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                <span className="text-xs font-semibold text-nm-text-primary">
+                  NorthMan Economia
+                </span>
+                <span className="text-xs text-nm-text-muted truncate">
+                  Understand the World Through Economics — interactive world atlas, 193 countries &amp; 35,000+ official indicators.
+                </span>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-nm-blue shrink-0">
+              <span>Explore Economia</span>
+              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+            </span>
+          </Link>
+        </StaggerItem>
 
         {/* B. Compact Major Market Snapshot (6 major indices + subtle IST status metadata) */}
+        <StaggerItem>
         <section aria-label="Major market indices" className="space-y-2">
           <div className="flex items-center justify-between gap-3 text-xs text-nm-text-muted">
             <h1 className="text-xs font-semibold uppercase tracking-[0.08em] text-nm-text-secondary">
@@ -477,9 +536,11 @@ export function TerminalOverviewPage() {
                     </span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-1.5 font-mono tabular-nums">
-                    <span className="text-[13.5px] font-semibold text-nm-text-primary truncate">
-                      {formatNum(t.value)}
-                    </span>
+                    <LivePriceValue
+                      value={t.value}
+                      formatted={formatNum(t.value)}
+                      className="text-[13.5px] font-semibold text-nm-text-primary truncate"
+                    />
                     <span className={`text-[11px] font-medium shrink-0 ${changeTone}`}>
                       {formatSignedPercent(t.changePercent)}
                     </span>
@@ -494,8 +555,10 @@ export function TerminalOverviewPage() {
             })}
           </div>
         </section>
+        </StaggerItem>
 
         {/* C. NORTHMAN INDICES */}
+        <StaggerItem>
         <section aria-labelledby="northman-indices-heading" className="space-y-3">
           <div className="flex items-center justify-between">
             <div>
@@ -543,9 +606,11 @@ export function TerminalOverviewPage() {
                     </div>
 
                     <div className="mt-4 flex items-baseline justify-between gap-3">
-                      <span className="font-mono text-2xl font-semibold tabular-nums text-nm-text-primary">
-                        {formatNum(idx.value)}
-                      </span>
+                      <LivePriceValue
+                        value={idx.value}
+                        formatted={formatNum(idx.value)}
+                        className="font-mono text-2xl font-semibold tabular-nums text-nm-text-primary"
+                      />
                       <ChangeIndicator
                         percent={idx.changePercent}
                         absText={formatSignedNumber(idx.changeAbs, 2, numFmt)}
@@ -571,9 +636,12 @@ export function TerminalOverviewPage() {
             })}
           </div>
         </section>
+        </StaggerItem>
 
         {/* Sector Performance Heatmap (Desktop) */}
-        <SectorHeatmap indices={indexList} numberFormat={numFmt} />
+        <StaggerItem>
+          <SectorHeatmap indices={indexList} numberFormat={numFmt} />
+        </StaggerItem>
 
         {/* D. Market Intelligence (2-Column Analytical Layout) */}
         <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
@@ -873,7 +941,7 @@ export function TerminalOverviewPage() {
             </div>
           </div>
         </section>
-      </div>
+      </StaggerGroup>
     </>
   );
 }

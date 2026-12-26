@@ -1,0 +1,454 @@
+/**
+ * NorthMan Economia — Canonical TypeScript Types
+ * Distinguishes clearly between Datasets, Indicators, Series, Observations, and Dimensions.
+ */
+
+export type EconomiaEntityType =
+  | 'country'
+  | 'territory'
+  | 'other_area'
+  | 'regional_aggregate'
+  | 'economic_group'
+  | 'world_aggregate';
+
+export type EconomiaProviderStatus =
+  | 'verified_live'
+  | 'verified_live_with_limits'
+  | 'requires_credentials'
+  | 'requires_legal_review'
+  | 'temporarily_unavailable'
+  | 'disabled'
+  | 'planned';
+
+export type DataRightsClassification =
+  | 'open_redistribution'
+  | 'redistributable_with_attribution'
+  | 'restricted_conditions'
+  | 'requires_permission'
+  | 'third_party_restrictions'
+  | 'not_approved_public_display'
+  | 'not_approved_export'
+  | 'legal_review_pending';
+
+export type EconomiaCategoryId =
+  | 'national-accounts'
+  | 'labour-markets'
+  | 'inflation-prices'
+  | 'monetary-banking-policy'
+  | 'public-finance'
+  | 'external-trade'
+  | 'financial-system'
+  | 'demographics'
+  | 'industry-production'
+  | 'infrastructure-energy'
+  | 'social-development'
+  | 'environment-resources'
+  | 'technology-innovation'
+  | 'regional-subnational'
+  | 'additional-statistics';
+
+export interface EconomiaCategoryMeta {
+  id: EconomiaCategoryId;
+  code: string;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export interface EconomiaEntity {
+  id: string; // e.g. 'aus', 'ind', 'wld'
+  slug: string; // e.g. 'australia'
+  name: string;
+  iso2: string | null;
+  iso3: string | null;
+  isoNumeric: string | null; // Matches world-atlas Natural Earth ID (e.g. '036')
+  m49Code: string | null;
+  region: string | null;
+  subregion: string | null;
+  incomeLevel: string | null;
+  capital: string | null;
+  currencyCode: string | null;
+  currencyName: string | null;
+  flagEmoji: string | null;
+  entityType: EconomiaEntityType;
+  alternateNames: string[];
+  sourceIds: Record<string, string>;
+}
+
+export interface EconomiaProviderRecord {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  officialUrl: string;
+  docsUrl: string;
+  termsUrl: string;
+  authRequirement: 'none' | 'optional_free_key' | 'required_free_key' | 'token_or_portal';
+  envVarName: string | null;
+  credentialsConfigured: boolean;
+  status: EconomiaProviderStatus;
+  rightsClassification: DataRightsClassification;
+  canPublicDisplay: boolean;
+  canExport: boolean;
+  licenseLabel: string;
+  attributionText: string;
+  rateLimitNote: string;
+  capabilities: {
+    healthCheck: boolean;
+    datasetDiscovery: boolean;
+    indicatorDiscovery: boolean;
+    countryDiscovery: boolean;
+    observationFetch: boolean;
+    incrementalRefresh: boolean;
+  };
+  lastHealthCheckAt: string | null;
+  lastHealthOk: boolean | null;
+  lastHealthLatencyMs: number | null;
+  lastHealthMessage: string | null;
+  lastIngestionAt: string | null;
+  datasetsCount: number;
+  indicatorsCount: number;
+  seriesCount: number;
+  observationsCount: number;
+  failedJobsCount: number;
+  enabled: boolean;
+}
+
+export interface EconomiaDatasetRecord {
+  id: string;
+  providerId: string;
+  sourceDatasetId: string;
+  title: string;
+  description: string | null;
+  updateFrequency: string | null;
+  sourceUpdatedAt: string | null;
+  rightsClassification: DataRightsClassification;
+  canPublicDisplay: boolean;
+  canExport: boolean;
+  licenseLabel: string;
+  attributionText: string;
+  sourceUrl: string | null;
+  indicatorsCount: number;
+  lastDiscoveredAt: string;
+}
+
+export interface EconomiaIndicatorRecord {
+  id: string;
+  providerId: string;
+  providerName?: string;
+  datasetId: string | null;
+  sourceIndicatorId: string;
+  title: string;
+  description: string | null;
+  unit: string | null;
+  unitConcept: string | null;
+  categoryId: EconomiaCategoryId;
+  categoryLabel?: string;
+  subcategory: string | null;
+  frequency: string;
+  comparabilityGroup: string | null;
+  methodology: string | null;
+  limitations: string | null;
+  isModelledEstimate: boolean;
+  sourceUrl: string | null;
+  rightsClassification: DataRightsClassification;
+  canPublicDisplay: boolean;
+  canExport: boolean;
+  licenseLabel: string;
+  attributionText: string;
+  aliases: string[];
+  dimensionsAvailable: string[];
+  seriesCount: number;
+  observationsCount: number;
+  countriesCount: number;
+  earliestPeriod: string | null;
+  latestPeriod: string | null;
+  lastRetrievedAt: string | null;
+}
+
+export interface EconomiaSeriesRecord {
+  id: string;
+  indicatorId: string;
+  entityId: string;
+  entityName?: string;
+  entitySlug?: string;
+  entityIso3?: string | null;
+  providerId: string;
+  providerName?: string;
+  sourceSeriesId: string;
+  title: string;
+  frequency: string;
+  unit: string | null;
+  currency: string | null;
+  seasonalAdjustment: string | null;
+  methodology: string | null;
+  dimensions: Record<string, string>;
+  earliestPeriod: string | null;
+  latestPeriod: string | null;
+  latestValue: number | null;
+  latestValueText: string | null;
+  observationsCount: number;
+  rightsClassification: DataRightsClassification;
+  canExport: boolean;
+  attributionText: string;
+  lastRetrievedAt: string | null;
+}
+
+export interface EconomiaObservationRecord {
+  id?: number;
+  seriesId: string;
+  entityId: string;
+  indicatorId: string;
+  providerId: string;
+  period: string;
+  periodSort: number;
+  valueNum: number | null;
+  valueText: string | null;
+  unit: string | null;
+  currency: string | null;
+  statusFlag: 'official' | 'estimate' | 'projection' | 'provisional' | 'missing';
+  obsFlags: string | null;
+  publicationDate: string | null;
+  retrievedAt: string;
+  vintageId: string;
+}
+
+export interface EconomiaIngestionJobRecord {
+  id: string;
+  providerId: string;
+  taskType: string;
+  status: 'queued' | 'running' | 'completed' | 'partial' | 'failed';
+  startedAt: string;
+  completedAt: string | null;
+  recordsDiscovered: number;
+  recordsDownloaded: number;
+  recordsValidated: number;
+  recordsRejected: number;
+  errorDetails: string | null;
+  checkpointJson: string | null;
+  retryCount: number;
+}
+
+export interface EconomiaDevelopmentItem {
+  id: string;
+  providerId: string;
+  providerName: string;
+  kind: 'statistical_release' | 'catalogue_update' | 'data_revision';
+  title: string;
+  summary: string;
+  categoryId: EconomiaCategoryId | null;
+  referencePeriod: string | null;
+  eventDate: string;
+  sourceUrl: string | null;
+  entitySlug: string | null;
+}
+
+export interface EconomiaGlobalTotals {
+  providersTotal: number;
+  providersLive: number;
+  countriesCount: number;
+  territoriesCount: number;
+  aggregatesCount: number;
+  datasetsCount: number;
+  indicatorsCount: number;
+  seriesCount: number;
+  observationsCount: number;
+  categoriesCount: number;
+  lastUpdatedAt: string | null;
+}
+
+export interface EconomiaSnapshotMetric {
+  indicatorId: string;
+  sourceIndicatorId: string;
+  providerId: string;
+  providerName: string;
+  label: string;
+  value: number | null;
+  unit: string | null;
+  period: string | null;
+  frequency: string;
+  statusFlag: 'official' | 'estimate' | 'projection' | 'provisional' | 'missing';
+  retrievedAt: string | null;
+  sourceUrl: string | null;
+  attributionText: string;
+  canExport: boolean;
+}
+
+export interface EconomiaLeaderEntry {
+  rank: number;
+  entityId: string;
+  entitySlug: string;
+  entityName: string;
+  iso3: string | null;
+  flagEmoji: string | null;
+  region: string | null;
+  value: number;
+  period: string;
+  unit: string | null;
+  statusFlag: string;
+}
+
+export interface EconomiaLeaderGroup {
+  indicatorId: string;
+  title: string;
+  unit: string | null;
+  referencePeriod: string | null;
+  providerName: string;
+  direction: 'desc' | 'asc';
+  entries: EconomiaLeaderEntry[];
+}
+
+export interface EconomiaOverviewPayload {
+  totals: EconomiaGlobalTotals;
+  globalSnapshot: EconomiaSnapshotMetric[];
+  leaderGroups: EconomiaLeaderGroup[];
+  mapIndicators: Array<{
+    indicatorId: string;
+    label: string;
+    unit: string | null;
+    providerName: string;
+    description: string | null;
+  }>;
+  recentDevelopments: EconomiaDevelopmentItem[];
+  coverageNote: string;
+}
+
+export interface EconomiaWorldMapDatum {
+  entityId: string;
+  slug: string;
+  name: string;
+  iso3: string | null;
+  isoNumeric: string | null;
+  flagEmoji: string | null;
+  region: string | null;
+  value: number | null;
+  period: string | null;
+  statusFlag: string | null;
+}
+
+export interface EconomiaWorldMapPayload {
+  indicator: {
+    id: string;
+    title: string;
+    unit: string | null;
+    providerId: string;
+    providerName: string;
+    frequency: string;
+    attributionText: string;
+    licenseLabel: string;
+  } | null;
+  referencePeriod: string | null;
+  min: number | null;
+  max: number | null;
+  countriesWithData: number;
+  countriesTotal: number;
+  data: EconomiaWorldMapDatum[];
+}
+
+export interface EconomiaCategoryCoverage {
+  categoryId: EconomiaCategoryId;
+  code: string;
+  label: string;
+  shortLabel: string;
+  status: 'available' | 'partial' | 'unavailable';
+  indicatorsCount: number;
+  seriesCount: number;
+  observationsCount: number;
+}
+
+export interface EconomiaCountryCoverage {
+  entityId: string;
+  datasetsCount: number;
+  indicatorsCount: number;
+  seriesCount: number;
+  observationsCount: number;
+  providersCount: number;
+  categoriesWithData: number;
+  categoriesPartial: number;
+  categoriesUnavailable: number;
+  categories: EconomiaCategoryCoverage[];
+  lastRefreshedAt: string | null;
+}
+
+export interface EconomiaCountrySummary extends EconomiaEntity {
+  indicatorsCount: number;
+  seriesCount: number;
+  observationsCount: number;
+  providersCount: number;
+  latestGdpUsd: number | null;
+  latestGdpPeriod: string | null;
+  latestPopulation: number | null;
+  latestPopulationPeriod: string | null;
+}
+
+export interface EconomiaCountryDetailPayload {
+  entity: EconomiaEntity;
+  coverage: EconomiaCountryCoverage;
+  headlineMetrics: EconomiaSnapshotMetric[];
+  seriesTotal: number;
+  seriesSample: Array<EconomiaSeriesRecord & { indicatorTitle: string; categoryId: EconomiaCategoryId }>;
+  availableProviders: Array<{ id: string; name: string; seriesCount: number }>;
+  availableFrequencies: string[];
+}
+
+export interface EconomiaIndicatorSearchResult {
+  indicator: EconomiaIndicatorRecord;
+  matchType: 'exact' | 'title' | 'alias' | 'id' | 'description';
+  sampleEntity?: {
+    slug: string;
+    name: string;
+    latestValue: number | null;
+    latestPeriod: string | null;
+  } | null;
+}
+
+export interface EconomiaSearchResponse {
+  query: string;
+  expandedTerms: string[];
+  total: number;
+  page: number;
+  pageSize: number;
+  results: EconomiaIndicatorSearchResult[];
+  facets: {
+    providers: Array<{ id: string; name: string; count: number }>;
+    categories: Array<{ id: EconomiaCategoryId; label: string; count: number }>;
+    frequencies: Array<{ value: string; count: number }>;
+  };
+}
+
+export interface EconomiaComparisonSeries {
+  entity: EconomiaEntity;
+  series: EconomiaSeriesRecord;
+  observations: EconomiaObservationRecord[];
+  available: boolean;
+  note?: string;
+}
+
+export interface EconomiaComparisonWarning {
+  severity: 'info' | 'warning';
+  code: string;
+  message: string;
+}
+
+export interface EconomiaComparisonPayload {
+  indicator: EconomiaIndicatorRecord;
+  series: EconomiaComparisonSeries[];
+  warnings: EconomiaComparisonWarning[];
+  comparable: boolean;
+  periods: string[];
+}
+
+export interface EconomiaRankingPayload {
+  indicator: EconomiaIndicatorRecord | null;
+  direction: 'desc' | 'asc';
+  region: string;
+  requestedPeriod: string | null;
+  resolvedPeriod: string | null;
+  mixedPeriods: boolean;
+  periodBreakdown: Array<{ period: string; count: number }>;
+  availablePeriods: string[];
+  availableRegions: string[];
+  entries: EconomiaLeaderEntry[];
+  totalRanked: number;
+  excludedAggregates: number;
+}

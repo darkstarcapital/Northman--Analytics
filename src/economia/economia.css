@@ -1,0 +1,120 @@
+/* NorthMan Economia — Strictly Isolated "Global Economic Observatory" Theme */
+/* Never modifies global NorthMan Terminal variables or dark-mode classes. */
+
+.economia-root {
+  --eco-bg: #f7f9fc;
+  --eco-surface: #ffffff;
+  --eco-surface-alt: #f0f3f8;
+  --eco-ink: #14243a;
+  --eco-ink-soft: #475a72;
+  --eco-muted: #68778a;
+  --eco-border: #e4eaf1;
+  --eco-border-strong: #cdd7e3;
+  --eco-cobalt: #356ae6;
+  --eco-cobalt-soft: #ebf1fd;
+  --eco-teal: #16a394;
+  --eco-teal-soft: #e6f6f4;
+  --eco-ochre: #b9821f;
+  --eco-ochre-soft: #fbf4e4;
+  --eco-rose: #c94a5a;
+  --eco-rose-soft: #fbecee;
+
+  min-height: 100vh;
+  background-color: var(--eco-bg);
+  color: var(--eco-ink);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+.economia-root .eco-card {
+  background-color: var(--eco-surface);
+  border: 1px solid var(--eco-border);
+  border-radius: 10px;
+}
+
+.economia-root .eco-card-hover {
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.economia-root .eco-card-hover:hover {
+  border-color: var(--eco-cobalt);
+  box-shadow: 0 6px 20px -12px rgba(20, 36, 58, 0.16);
+}
+
+.economia-root .eco-input {
+  background-color: var(--eco-surface);
+  border: 1px solid var(--eco-border-strong);
+  color: var(--eco-ink);
+  border-radius: 8px;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.economia-root .eco-input::placeholder {
+  color: var(--eco-muted);
+}
+
+.economia-root .eco-input:focus {
+  outline: none;
+  border-color: var(--eco-cobalt);
+  box-shadow: 0 0 0 3px rgba(53, 106, 230, 0.12);
+}
+
+.economia-root .eco-btn-primary {
+  background-color: var(--eco-cobalt);
+  color: #ffffff;
+  border: 1px solid var(--eco-cobalt);
+  border-radius: 8px;
+  transition: background-color 150ms ease, transform 120ms ease;
+}
+
+.economia-root .eco-btn-primary:hover {
+  background-color: #2758cc;
+}
+
+.economia-root .eco-btn-secondary {
+  background-color: var(--eco-surface);
+  color: var(--eco-ink);
+  border: 1px solid var(--eco-border-strong);
+  border-radius: 8px;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.economia-root .eco-btn-secondary:hover {
+  border-color: var(--eco-cobalt);
+  background-color: var(--eco-cobalt-soft);
+}
+
+.economia-root .eco-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.economia-root .eco-table th {
+  color: var(--eco-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--eco-border);
+  background-color: var(--eco-surface-alt);
+}
+
+.economia-root .eco-table td {
+  border-bottom: 1px solid var(--eco-border);
+}
+
+.economia-root .eco-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.economia-root .eco-table tbody tr:hover {
+  background-color: #f4f7fb;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .economia-root .eco-card-hover,
+  .economia-root .eco-input,
+  .economia-root .eco-btn-primary,
+  .economia-root .eco-btn-secondary {
+    transition: none;
+  }
+}

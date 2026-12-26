@@ -1,0 +1,2250 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import type {
+  DataRightsClassification,
+  EconomiaCategoryCoverage,
+  EconomiaCategoryId,
+  EconomiaCountryCoverage,
+  EconomiaCountrySummary,
+  EconomiaDatasetRecord,
+  EconomiaDevelopmentItem,
+  EconomiaEntity,
+  EconomiaEntityType,
+  EconomiaGlobalTotals,
+  EconomiaIndicatorRecord,
+  EconomiaIndicatorSearchResult,
+  EconomiaIngestionJobRecord,
+  EconomiaLeaderEntry,
+  EconomiaObservationRecord,
+  EconomiaProviderRecord,
+  EconomiaProviderStatus,
+  EconomiaSearchResponse,
+  EconomiaSeriesRecord,
+} from '../../../src/types/economia.ts';
+import {
+  ECONOMIA_CATEGORIES,
+  expandSearchQuery,
+  getEconomiaCategoryMeta,
+} from './economiaCategories.ts';
+import { isSovereignOrTerritoryType } from './economiaCountrySeed.ts';
+import type {
+  DiscoveredDataset,
+  DiscoveredEntity,
+  DiscoveredIndicator,
+  DiscoveredObservationBatch,
+  EconomiaProviderMeta,
+} from './providers/types.ts';
+
+const __economiaDir = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_LOCAL_DB_PATH = path.resolve(__economiaDir, '../../data/northman-economia.sqlite');
+export const RAILWAY_ECONOMIA_DB_PATH = '/data/economia.sqlite';
+
+export function isTemporaryDirectoryPath(targetPath: string): boolean {
+  const resolved = path.resolve(targetPath);
+  const tmpRoots = Array.from(new Set([path.resolve(os.tmpdir()), '/tmp', '/var/tmp']));
+  return tmpRoots.some((root) => resolved === root || resolved.startsWith(root + path.sep));
+}
+
+function isWritableExistingDirectory(dirPath: string): boolean {
+  try {
+    const stat = fs.statSync(dirPath);
+    if (!stat.isDirectory()) return false;
+    fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveEconomiaDbPath(): string {
+  const custom = process.env.ECONOMIA_DB_PATH?.trim();
+  if (custom) {
+    return path.resolve(custom);
+  }
+  if (isWritableExistingDirectory('/data')) {
+    return RAILWAY_ECONOMIA_DB_PATH;
+  }
+  return DEFAULT_LOCAL_DB_PATH;
+}
+
+export function verifyEconomiaDbWritable(dbPath: string): { dir: string; writable: boolean; error?: string } {
+  const dir = path.dirname(path.resolve(dbPath));
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK);
+    const probePath = path.join(dir, `.economia-write-probe-${process.pid}-${Date.now()}`);
+    fs.writeFileSync(probePath, 'ok', 'utf8');
+    fs.unlinkSync(probePath);
+    return { dir, writable: true };
+  } catch (err) {
+    return { dir, writable: false, error: (err as Error).message };
+  }
+}
+
+let dbInstance: DatabaseSync | null = null;
+let activeDbPath: string | null = null;
+let ftsEnabled = false;
+
+export function closeEconomiaDb(): void {
+  if (dbInstance) {
+    try {
+      dbInstance.close();
+    } catch {
+      // Ignore close errors during shutdown/test teardown
+    }
+    dbInstance = null;
+    activeDbPath = null;
+  }
+}
+
+export function getEconomiaDbDiagnostics(): {
+  dbPath: string;
+  directory: string;
+  exists: boolean;
+  writable: boolean;
+  sizeBytes: number | null;
+  isTemporaryDir: boolean;
+  usesEnvOverride: boolean;
+  error?: string;
+} {
+  const dbPath = resolveEconomiaDbPath();
+  const writeCheck = verifyEconomiaDbWritable(dbPath);
+  let exists = false;
+  let sizeBytes: number | null = null;
+  try {
+    const stat = fs.statSync(dbPath);
+    exists = stat.isFile();
+    sizeBytes = stat.size;
+  } catch {
+    exists = false;
+  }
+  return {
+    dbPath,
+    directory: writeCheck.dir,
+    exists,
+    writable: writeCheck.writable,
+    sizeBytes,
+    isTemporaryDir: isTemporaryDirectoryPath(dbPath),
+    usesEnvOverride: Boolean(process.env.ECONOMIA_DB_PATH?.trim()),
+    ...(writeCheck.error ? { error: writeCheck.error } : {}),
+  };
+}
+
+export function areProviderEnvVarsConfigured(envVarSpec: string | null | undefined): boolean {
+  if (!envVarSpec || !envVarSpec.trim()) return true;
+  // Supports OR groups separated by '|', where each group is a comma-separated AND list
+  // (e.g. 'FAOSTAT_API_TOKEN|FAOSTAT_USERNAME,FAOSTAT_PASSWORD').
+  const groups = envVarSpec
+    .split('|')
+    .map((g) => g.trim())
+    .filter(Boolean);
+  if (groups.length === 0) return true;
+  return groups.some((group) => {
+    const names = group
+      .split(',')
+      .map((n) => n.trim())
+      .filter(Boolean);
+    return names.length > 0 && names.every((name) => Boolean(process.env[name]?.trim()));
+  });
+}
+
+function parseJson<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function getEconomiaDb(): DatabaseSync {
+  const dbPath = resolveEconomiaDbPath();
+  if (dbInstance && activeDbPath === dbPath) return dbInstance;
+  if (dbInstance && activeDbPath !== dbPath) {
+    closeEconomiaDb();
+  }
+  const writeCheck = verifyEconomiaDbWritable(dbPath);
+  if (!writeCheck.writable) {
+    throw new Error(
+      `Economia database directory '${writeCheck.dir}' is not writable: ${writeCheck.error ?? 'permission denied'}`
+    );
+  }
+  if (isTemporaryDirectoryPath(dbPath)) {
+    console.warn(
+      `[Economia] ECONOMIA_DB_PATH '${dbPath}' resolves inside a temporary directory and will not persist across restarts.`
+    );
+  }
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+  db.exec('PRAGMA busy_timeout = 5000;');
+  initSchema(db);
+  dbInstance = db;
+  activeDbPath = dbPath;
+  return db;
+}
+
+function initSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS economia_migrations (
+      migration_id TEXT PRIMARY KEY,
+      source_path TEXT NOT NULL,
+      source_bytes INTEGER NOT NULL,
+      indicators_count INTEGER NOT NULL,
+      observations_count INTEGER NOT NULL,
+      integrity_status TEXT NOT NULL,
+      completed_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS economia_entities (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      iso2 TEXT,
+      iso3 TEXT,
+      iso_numeric TEXT,
+      m49_code TEXT,
+      region TEXT,
+      subregion TEXT,
+      income_level TEXT,
+      capital TEXT,
+      currency_code TEXT,
+      currency_name TEXT,
+      flag_emoji TEXT,
+      entity_type TEXT NOT NULL DEFAULT 'country',
+      alternate_names_json TEXT NOT NULL DEFAULT '[]',
+      source_ids_json TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_entities_iso3 ON economia_entities(iso3);
+    CREATE INDEX IF NOT EXISTS idx_eco_entities_iso2 ON economia_entities(iso2);
+    CREATE INDEX IF NOT EXISTS idx_eco_entities_num ON economia_entities(iso_numeric);
+    CREATE INDEX IF NOT EXISTS idx_eco_entities_type ON economia_entities(entity_type);
+    CREATE INDEX IF NOT EXISTS idx_eco_entities_region ON economia_entities(region);
+
+    CREATE TABLE IF NOT EXISTS economia_providers (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      short_name TEXT NOT NULL,
+      description TEXT NOT NULL,
+      official_url TEXT NOT NULL,
+      docs_url TEXT NOT NULL,
+      terms_url TEXT NOT NULL,
+      auth_requirement TEXT NOT NULL,
+      env_var_name TEXT,
+      status TEXT NOT NULL,
+      rights_classification TEXT NOT NULL,
+      can_public_display INTEGER NOT NULL DEFAULT 1,
+      can_export INTEGER NOT NULL DEFAULT 0,
+      license_label TEXT NOT NULL,
+      attribution_text TEXT NOT NULL,
+      rate_limit_note TEXT NOT NULL,
+      capabilities_json TEXT NOT NULL DEFAULT '{}',
+      last_health_check_at TEXT,
+      last_health_ok INTEGER,
+      last_health_latency_ms INTEGER,
+      last_health_message TEXT,
+      last_ingestion_at TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS economia_datasets (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL,
+      source_dataset_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      update_frequency TEXT,
+      source_updated_at TEXT,
+      rights_classification TEXT NOT NULL,
+      can_public_display INTEGER NOT NULL DEFAULT 1,
+      can_export INTEGER NOT NULL DEFAULT 0,
+      license_label TEXT NOT NULL,
+      attribution_text TEXT NOT NULL,
+      source_url TEXT,
+      last_discovered_at TEXT NOT NULL,
+      UNIQUE(provider_id, source_dataset_id),
+      FOREIGN KEY(provider_id) REFERENCES economia_providers(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_datasets_provider ON economia_datasets(provider_id);
+
+    CREATE TABLE IF NOT EXISTS economia_indicators (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL,
+      dataset_id TEXT,
+      source_indicator_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      unit TEXT,
+      unit_concept TEXT,
+      category_id TEXT NOT NULL,
+      subcategory TEXT,
+      frequency TEXT NOT NULL DEFAULT 'Annual',
+      comparability_group TEXT,
+      methodology TEXT,
+      limitations TEXT,
+      is_modelled_estimate INTEGER NOT NULL DEFAULT 0,
+      source_url TEXT,
+      rights_classification TEXT NOT NULL,
+      can_public_display INTEGER NOT NULL DEFAULT 1,
+      can_export INTEGER NOT NULL DEFAULT 0,
+      license_label TEXT NOT NULL,
+      attribution_text TEXT NOT NULL,
+      aliases_json TEXT NOT NULL DEFAULT '[]',
+      dimensions_available_json TEXT NOT NULL DEFAULT '[]',
+      last_retrieved_at TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE(provider_id, source_indicator_id),
+      FOREIGN KEY(provider_id) REFERENCES economia_providers(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_ind_provider ON economia_indicators(provider_id);
+    CREATE INDEX IF NOT EXISTS idx_eco_ind_category ON economia_indicators(category_id);
+    CREATE INDEX IF NOT EXISTS idx_eco_ind_comp_group ON economia_indicators(comparability_group);
+    CREATE INDEX IF NOT EXISTS idx_eco_ind_source_id ON economia_indicators(source_indicator_id);
+    CREATE INDEX IF NOT EXISTS idx_eco_ind_title ON economia_indicators(title);
+
+    CREATE TABLE IF NOT EXISTS economia_series (
+      id TEXT PRIMARY KEY,
+      indicator_id TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      provider_id TEXT NOT NULL,
+      source_series_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      frequency TEXT NOT NULL DEFAULT 'Annual',
+      unit TEXT,
+      currency TEXT,
+      seasonal_adjustment TEXT,
+      methodology TEXT,
+      dimensions_json TEXT NOT NULL DEFAULT '{}',
+      earliest_period TEXT,
+      latest_period TEXT,
+      latest_period_sort INTEGER,
+      latest_value REAL,
+      latest_value_text TEXT,
+      observations_count INTEGER NOT NULL DEFAULT 0,
+      rights_classification TEXT NOT NULL,
+      can_export INTEGER NOT NULL DEFAULT 0,
+      attribution_text TEXT NOT NULL,
+      last_retrieved_at TEXT,
+      FOREIGN KEY(indicator_id) REFERENCES economia_indicators(id) ON DELETE CASCADE,
+      FOREIGN KEY(entity_id) REFERENCES economia_entities(id) ON DELETE CASCADE,
+      FOREIGN KEY(provider_id) REFERENCES economia_providers(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_series_ind_ent ON economia_series(indicator_id, entity_id);
+    CREATE INDEX IF NOT EXISTS idx_eco_series_entity ON economia_series(entity_id);
+    CREATE INDEX IF NOT EXISTS idx_eco_series_provider ON economia_series(provider_id);
+    CREATE INDEX IF NOT EXISTS idx_eco_series_latest_val ON economia_series(indicator_id, latest_period_sort);
+
+    CREATE TABLE IF NOT EXISTS economia_observations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      series_id TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      indicator_id TEXT NOT NULL,
+      provider_id TEXT NOT NULL,
+      period TEXT NOT NULL,
+      period_sort INTEGER NOT NULL,
+      value_num REAL,
+      value_text TEXT,
+      unit TEXT,
+      currency TEXT,
+      status_flag TEXT NOT NULL DEFAULT 'official',
+      obs_flags TEXT,
+      publication_date TEXT,
+      retrieved_at TEXT NOT NULL,
+      vintage_id TEXT NOT NULL DEFAULT 'latest',
+      UNIQUE(series_id, period, vintage_id),
+      FOREIGN KEY(series_id) REFERENCES economia_series(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_obs_series_sort ON economia_observations(series_id, period_sort);
+    CREATE INDEX IF NOT EXISTS idx_eco_obs_ind_ent ON economia_observations(indicator_id, entity_id, period_sort);
+    CREATE INDEX IF NOT EXISTS idx_eco_obs_provider ON economia_observations(provider_id);
+
+    CREATE TABLE IF NOT EXISTS economia_ingestion_jobs (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL,
+      task_type TEXT NOT NULL,
+      status TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      records_discovered INTEGER NOT NULL DEFAULT 0,
+      records_downloaded INTEGER NOT NULL DEFAULT 0,
+      records_validated INTEGER NOT NULL DEFAULT 0,
+      records_rejected INTEGER NOT NULL DEFAULT 0,
+      error_details TEXT,
+      checkpoint_json TEXT,
+      retry_count INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_jobs_provider ON economia_ingestion_jobs(provider_id, started_at DESC);
+
+    CREATE TABLE IF NOT EXISTS economia_developments (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      category_id TEXT,
+      reference_period TEXT,
+      event_date TEXT NOT NULL,
+      source_url TEXT,
+      entity_slug TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_dev_date ON economia_developments(event_date DESC);
+
+    CREATE TABLE IF NOT EXISTS economia_cache (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+  `);
+
+  try {
+    db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS economia_indicators_fts USING fts5(
+        indicator_id UNINDEXED,
+        title,
+        description,
+        source_indicator_id,
+        aliases,
+        tokenize='porter unicode61'
+      );
+    `);
+    ftsEnabled = true;
+  } catch {
+    ftsEnabled = false;
+  }
+}
+
+export function rebuildIndicatorFts(): void {
+  if (!ftsEnabled) return;
+  const db = getEconomiaDb();
+  try {
+    db.exec('DELETE FROM economia_indicators_fts;');
+    db.exec(`
+      INSERT INTO economia_indicators_fts(indicator_id, title, description, source_indicator_id, aliases)
+      SELECT id, title, COALESCE(description, ''), source_indicator_id, COALESCE(aliases_json, '')
+      FROM economia_indicators;
+    `);
+  } catch {
+    ftsEnabled = false;
+  }
+}
+
+export function upsertProviders(metas: EconomiaProviderMeta[]): void {
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+  const stmt = db.prepare(`
+    INSERT INTO economia_providers (
+      id, name, short_name, description, official_url, docs_url, terms_url,
+      auth_requirement, env_var_name, status, rights_classification,
+      can_public_display, can_export, license_label, attribution_text,
+      rate_limit_note, capabilities_json, enabled, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      short_name = excluded.short_name,
+      description = excluded.description,
+      official_url = excluded.official_url,
+      docs_url = excluded.docs_url,
+      terms_url = excluded.terms_url,
+      auth_requirement = excluded.auth_requirement,
+      env_var_name = excluded.env_var_name,
+      rights_classification = excluded.rights_classification,
+      can_public_display = excluded.can_public_display,
+      can_export = excluded.can_export,
+      license_label = excluded.license_label,
+      attribution_text = excluded.attribution_text,
+      rate_limit_note = excluded.rate_limit_note,
+      capabilities_json = excluded.capabilities_json,
+      updated_at = excluded.updated_at
+  `);
+
+  db.exec('BEGIN;');
+  try {
+    for (const m of metas) {
+      stmt.run(
+        m.id,
+        m.name,
+        m.shortName,
+        m.description,
+        m.officialUrl,
+        m.docsUrl,
+        m.termsUrl,
+        m.authRequirement,
+        m.envVarName,
+        m.defaultStatus,
+        m.rightsClassification,
+        m.canPublicDisplay ? 1 : 0,
+        m.canExport ? 1 : 0,
+        m.licenseLabel,
+        m.attributionText,
+        m.rateLimitNote,
+        JSON.stringify(m.capabilities),
+        now
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+}
+
+export function updateProviderHealth(
+  providerId: string,
+  result: { ok: boolean; status: EconomiaProviderStatus; latencyMs: number; message: string }
+): void {
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE economia_providers
+    SET status = ?, last_health_check_at = ?, last_health_ok = ?,
+        last_health_latency_ms = ?, last_health_message = ?, updated_at = ?
+    WHERE id = ?
+  `).run(result.status, now, result.ok ? 1 : 0, result.latencyMs, result.message, now, providerId);
+}
+
+export function setProviderEnabled(providerId: string, enabled: boolean): void {
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+  db.prepare('UPDATE economia_providers SET enabled = ?, updated_at = ? WHERE id = ?').run(
+    enabled ? 1 : 0,
+    now,
+    providerId
+  );
+}
+
+export function markProviderIngested(providerId: string): void {
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+  db.prepare('UPDATE economia_providers SET last_ingestion_at = ?, updated_at = ? WHERE id = ?').run(
+    now,
+    now,
+    providerId
+  );
+}
+
+export function upsertEntities(entities: DiscoveredEntity[]): number {
+  if (!entities.length) return 0;
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+
+  const existingStmt = db.prepare('SELECT id, source_ids_json, alternate_names_json FROM economia_entities WHERE id = ?');
+  const upsertStmt = db.prepare(`
+    INSERT INTO economia_entities (
+      id, slug, name, iso2, iso3, iso_numeric, m49_code, region, subregion,
+      income_level, capital, currency_code, currency_name, flag_emoji,
+      entity_type, alternate_names_json, source_ids_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      iso2 = COALESCE(excluded.iso2, economia_entities.iso2),
+      iso3 = COALESCE(excluded.iso3, economia_entities.iso3),
+      iso_numeric = COALESCE(excluded.iso_numeric, economia_entities.iso_numeric),
+      m49_code = COALESCE(excluded.m49_code, economia_entities.m49_code),
+      region = COALESCE(excluded.region, economia_entities.region),
+      subregion = COALESCE(excluded.subregion, economia_entities.subregion),
+      income_level = COALESCE(excluded.income_level, economia_entities.income_level),
+      capital = COALESCE(excluded.capital, economia_entities.capital),
+      currency_code = COALESCE(excluded.currency_code, economia_entities.currency_code),
+      currency_name = COALESCE(excluded.currency_name, economia_entities.currency_name),
+      flag_emoji = COALESCE(excluded.flag_emoji, economia_entities.flag_emoji),
+      entity_type = excluded.entity_type,
+      alternate_names_json = excluded.alternate_names_json,
+      source_ids_json = excluded.source_ids_json,
+      updated_at = excluded.updated_at
+  `);
+
+  const slugTakenStmt = db.prepare('SELECT id FROM economia_entities WHERE slug = ? AND id != ?');
+
+  db.exec('BEGIN;');
+  let count = 0;
+  try {
+    for (const e of entities) {
+      const existing = existingStmt.get(e.id) as
+        | { id: string; source_ids_json: string; alternate_names_json: string }
+        | undefined;
+      const sourceIds = parseJson<Record<string, string>>(existing?.source_ids_json, {});
+      sourceIds[e.sourceKey] = e.sourceCode;
+
+      const altNames = new Set([
+        ...parseJson<string[]>(existing?.alternate_names_json, []),
+        ...e.alternateNames,
+      ]);
+
+      let safeSlug = e.slug || e.id.toLowerCase();
+      if (slugTakenStmt.get(safeSlug, e.id)) {
+        safeSlug = `${safeSlug}-${e.id.toLowerCase()}`;
+      }
+
+      upsertStmt.run(
+        e.id,
+        safeSlug,
+        e.name,
+        e.iso2,
+        e.iso3,
+        e.isoNumeric,
+        e.m49Code,
+        e.region,
+        e.subregion,
+        e.incomeLevel,
+        e.capital,
+        e.currencyCode,
+        e.currencyName,
+        e.flagEmoji,
+        e.entityType,
+        JSON.stringify([...altNames]),
+        JSON.stringify(sourceIds),
+        now
+      );
+      count += 1;
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  return count;
+}
+
+export function upsertDatasets(datasets: DiscoveredDataset[]): number {
+  if (!datasets.length) return 0;
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+  const stmt = db.prepare(`
+    INSERT INTO economia_datasets (
+      id, provider_id, source_dataset_id, title, description, update_frequency,
+      source_updated_at, rights_classification, can_public_display, can_export,
+      license_label, attribution_text, source_url, last_discovered_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title,
+      description = excluded.description,
+      update_frequency = excluded.update_frequency,
+      source_updated_at = COALESCE(excluded.source_updated_at, economia_datasets.source_updated_at),
+      rights_classification = excluded.rights_classification,
+      can_public_display = excluded.can_public_display,
+      can_export = excluded.can_export,
+      license_label = excluded.license_label,
+      attribution_text = excluded.attribution_text,
+      source_url = excluded.source_url,
+      last_discovered_at = excluded.last_discovered_at
+  `);
+
+  db.exec('BEGIN;');
+  try {
+    for (const d of datasets) {
+      stmt.run(
+        d.id,
+        d.providerId,
+        d.sourceDatasetId,
+        d.title,
+        d.description,
+        d.updateFrequency,
+        d.sourceUpdatedAt,
+        d.rightsClassification,
+        d.canPublicDisplay ? 1 : 0,
+        d.canExport ? 1 : 0,
+        d.licenseLabel,
+        d.attributionText,
+        d.sourceUrl,
+        now
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  return datasets.length;
+}
+
+export function upsertIndicators(indicators: DiscoveredIndicator[]): number {
+  if (!indicators.length) return 0;
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+  const stmt = db.prepare(`
+    INSERT INTO economia_indicators (
+      id, provider_id, dataset_id, source_indicator_id, title, description,
+      unit, unit_concept, category_id, subcategory, frequency, comparability_group,
+      methodology, limitations, is_modelled_estimate, source_url,
+      rights_classification, can_public_display, can_export, license_label,
+      attribution_text, aliases_json, dimensions_available_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      dataset_id = COALESCE(excluded.dataset_id, economia_indicators.dataset_id),
+      title = excluded.title,
+      description = COALESCE(excluded.description, economia_indicators.description),
+      unit = COALESCE(excluded.unit, economia_indicators.unit),
+      unit_concept = COALESCE(excluded.unit_concept, economia_indicators.unit_concept),
+      category_id = excluded.category_id,
+      subcategory = COALESCE(excluded.subcategory, economia_indicators.subcategory),
+      frequency = excluded.frequency,
+      comparability_group = COALESCE(excluded.comparability_group, economia_indicators.comparability_group),
+      methodology = COALESCE(excluded.methodology, economia_indicators.methodology),
+      limitations = COALESCE(excluded.limitations, economia_indicators.limitations),
+      is_modelled_estimate = excluded.is_modelled_estimate,
+      source_url = COALESCE(excluded.source_url, economia_indicators.source_url),
+      rights_classification = excluded.rights_classification,
+      can_public_display = excluded.can_public_display,
+      can_export = excluded.can_export,
+      license_label = excluded.license_label,
+      attribution_text = excluded.attribution_text,
+      aliases_json = excluded.aliases_json,
+      dimensions_available_json = excluded.dimensions_available_json,
+      updated_at = excluded.updated_at
+  `);
+
+  db.exec('BEGIN;');
+  try {
+    for (const ind of indicators) {
+      stmt.run(
+        ind.id,
+        ind.providerId,
+        ind.datasetId,
+        ind.sourceIndicatorId,
+        ind.title,
+        ind.description,
+        ind.unit,
+        ind.unitConcept,
+        ind.categoryId,
+        ind.subcategory,
+        ind.frequency,
+        ind.comparabilityGroup,
+        ind.methodology,
+        ind.limitations,
+        ind.isModelledEstimate ? 1 : 0,
+        ind.sourceUrl,
+        ind.rightsClassification,
+        ind.canPublicDisplay ? 1 : 0,
+        ind.canExport ? 1 : 0,
+        ind.licenseLabel,
+        ind.attributionText,
+        JSON.stringify(ind.aliases),
+        JSON.stringify(ind.dimensionsAvailable),
+        now
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  return indicators.length;
+}
+
+export function upsertObservationBatches(batches: DiscoveredObservationBatch[]): {
+  seriesUpserted: number;
+  observationsUpserted: number;
+  rejected: number;
+} {
+  if (!batches.length) return { seriesUpserted: 0, observationsUpserted: 0, rejected: 0 };
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+
+  const entityExistsStmt = db.prepare('SELECT id FROM economia_entities WHERE id = ?');
+  const indicatorExistsStmt = db.prepare('SELECT id FROM economia_indicators WHERE id = ?');
+
+  const upsertSeriesStmt = db.prepare(`
+    INSERT INTO economia_series (
+      id, indicator_id, entity_id, provider_id, source_series_id, title,
+      frequency, unit, currency, seasonal_adjustment, methodology, dimensions_json,
+      earliest_period, latest_period, latest_period_sort, latest_value, latest_value_text,
+      observations_count, rights_classification, can_export, attribution_text, last_retrieved_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title,
+      unit = COALESCE(excluded.unit, economia_series.unit),
+      currency = COALESCE(excluded.currency, economia_series.currency),
+      seasonal_adjustment = COALESCE(excluded.seasonal_adjustment, economia_series.seasonal_adjustment),
+      methodology = COALESCE(excluded.methodology, economia_series.methodology),
+      dimensions_json = excluded.dimensions_json,
+      earliest_period = excluded.earliest_period,
+      latest_period = excluded.latest_period,
+      latest_period_sort = excluded.latest_period_sort,
+      latest_value = excluded.latest_value,
+      latest_value_text = excluded.latest_value_text,
+      observations_count = excluded.observations_count,
+      rights_classification = excluded.rights_classification,
+      can_export = excluded.can_export,
+      attribution_text = excluded.attribution_text,
+      last_retrieved_at = excluded.last_retrieved_at
+  `);
+
+  const upsertObsStmt = db.prepare(`
+    INSERT INTO economia_observations (
+      series_id, entity_id, indicator_id, provider_id, period, period_sort,
+      value_num, value_text, unit, currency, status_flag, obs_flags,
+      publication_date, retrieved_at, vintage_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(series_id, period, vintage_id) DO UPDATE SET
+      value_num = excluded.value_num,
+      value_text = excluded.value_text,
+      unit = COALESCE(excluded.unit, economia_observations.unit),
+      currency = COALESCE(excluded.currency, economia_observations.currency),
+      status_flag = excluded.status_flag,
+      obs_flags = excluded.obs_flags,
+      publication_date = COALESCE(excluded.publication_date, economia_observations.publication_date),
+      retrieved_at = excluded.retrieved_at
+  `);
+
+  const updateIndRetStmt = db.prepare(
+    'UPDATE economia_indicators SET last_retrieved_at = ? WHERE id = ?'
+  );
+
+  let seriesUpserted = 0;
+  let observationsUpserted = 0;
+  let rejected = 0;
+  const touchedIndicators = new Set<string>();
+
+  db.exec('BEGIN;');
+  try {
+    for (const batch of batches) {
+      const s = batch.series;
+      if (!entityExistsStmt.get(s.entityId) || !indicatorExistsStmt.get(s.indicatorId)) {
+        rejected += batch.observations.length;
+        continue;
+      }
+
+      const validObs = batch.observations.filter(
+        (o) =>
+          typeof o.period === 'string' &&
+          o.period.length > 0 &&
+          (o.valueNum === null || Number.isFinite(o.valueNum))
+      );
+      if (!validObs.length) {
+        rejected += batch.observations.length;
+        continue;
+      }
+      rejected += batch.observations.length - validObs.length;
+
+      validObs.sort((a, b) => a.periodSort - b.periodSort);
+      const nonNullObs = validObs.filter((o) => o.valueNum !== null || (o.valueText !== null && o.valueText !== ''));
+      const earliest = nonNullObs[0] ?? validObs[0];
+      const latest = nonNullObs[nonNullObs.length - 1] ?? validObs[validObs.length - 1];
+
+      upsertSeriesStmt.run(
+        s.id,
+        s.indicatorId,
+        s.entityId,
+        s.providerId,
+        s.sourceSeriesId,
+        s.title,
+        s.frequency,
+        s.unit,
+        s.currency,
+        s.seasonalAdjustment,
+        s.methodology,
+        JSON.stringify(s.dimensions),
+        earliest?.period ?? null,
+        latest?.period ?? null,
+        latest?.periodSort ?? null,
+        latest?.valueNum ?? null,
+        latest?.valueText ?? null,
+        nonNullObs.length,
+        s.rightsClassification,
+        s.canExport ? 1 : 0,
+        s.attributionText,
+        now
+      );
+      seriesUpserted += 1;
+      touchedIndicators.add(s.indicatorId);
+
+      for (const o of validObs) {
+        // Never coerce missing values to zero
+        if (o.valueNum === null && (o.valueText === null || o.valueText === '')) {
+          continue;
+        }
+        upsertObsStmt.run(
+          s.id,
+          s.entityId,
+          s.indicatorId,
+          s.providerId,
+          o.period,
+          o.periodSort,
+          o.valueNum,
+          o.valueText,
+          o.unit,
+          o.currency,
+          o.statusFlag,
+          o.obsFlags,
+          o.publicationDate,
+          now,
+          o.vintageId || 'latest'
+        );
+        observationsUpserted += 1;
+      }
+    }
+
+    for (const indId of touchedIndicators) {
+      updateIndRetStmt.run(now, indId);
+    }
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  return { seriesUpserted, observationsUpserted, rejected };
+}
+
+export function createIngestionJob(providerId: string, taskType: string): string {
+  const db = getEconomiaDb();
+  const id = `job_${providerId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  db.prepare(`
+    INSERT INTO economia_ingestion_jobs (
+      id, provider_id, task_type, status, started_at
+    ) VALUES (?, ?, ?, 'running', ?)
+  `).run(id, providerId, taskType, new Date().toISOString());
+  return id;
+}
+
+export function finishIngestionJob(
+  jobId: string,
+  patch: {
+    status: 'completed' | 'partial' | 'failed';
+    recordsDiscovered?: number;
+    recordsDownloaded?: number;
+    recordsValidated?: number;
+    recordsRejected?: number;
+    errorDetails?: string | null;
+    checkpointJson?: string | null;
+  }
+): void {
+  const db = getEconomiaDb();
+  db.prepare(`
+    UPDATE economia_ingestion_jobs
+    SET status = ?, completed_at = ?,
+        records_discovered = ?, records_downloaded = ?,
+        records_validated = ?, records_rejected = ?,
+        error_details = ?, checkpoint_json = ?
+    WHERE id = ?
+  `).run(
+    patch.status,
+    new Date().toISOString(),
+    patch.recordsDiscovered ?? 0,
+    patch.recordsDownloaded ?? 0,
+    patch.recordsValidated ?? 0,
+    patch.recordsRejected ?? 0,
+    patch.errorDetails ?? null,
+    patch.checkpointJson ?? null,
+    jobId
+  );
+}
+
+export function upsertDevelopment(item: {
+  id: string;
+  providerId: string;
+  kind: 'statistical_release' | 'catalogue_update' | 'data_revision';
+  title: string;
+  summary: string;
+  categoryId: EconomiaCategoryId | null;
+  referencePeriod: string | null;
+  eventDate: string;
+  sourceUrl: string | null;
+  entitySlug: string | null;
+}): void {
+  const db = getEconomiaDb();
+  db.prepare(`
+    INSERT INTO economia_developments (
+      id, provider_id, kind, title, summary, category_id,
+      reference_period, event_date, source_url, entity_slug
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title,
+      summary = excluded.summary,
+      reference_period = excluded.reference_period,
+      event_date = excluded.event_date,
+      source_url = excluded.source_url
+  `).run(
+    item.id,
+    item.providerId,
+    item.kind,
+    item.title,
+    item.summary,
+    item.categoryId,
+    item.referencePeriod,
+    item.eventDate,
+    item.sourceUrl,
+    item.entitySlug
+  );
+}
+
+export function getCache<T>(key: string): T | null {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare('SELECT value_json, expires_at FROM economia_cache WHERE key = ?')
+    .get(key) as { value_json: string; expires_at: number } | undefined;
+  if (!row || row.expires_at < Date.now()) return null;
+  return parseJson<T | null>(row.value_json, null);
+}
+
+export function setCache<T>(key: string, value: T, ttlMs: number): void {
+  const db = getEconomiaDb();
+  db.prepare(`
+    INSERT INTO economia_cache (key, value_json, expires_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, expires_at = excluded.expires_at
+  `).run(key, JSON.stringify(value), Date.now() + ttlMs);
+}
+
+function mapEntityRow(r: Record<string, unknown>): EconomiaEntity {
+  return {
+    id: String(r.id),
+    slug: String(r.slug),
+    name: String(r.name),
+    iso2: (r.iso2 as string | null) ?? null,
+    iso3: (r.iso3 as string | null) ?? null,
+    isoNumeric: (r.iso_numeric as string | null) ?? null,
+    m49Code: (r.m49_code as string | null) ?? null,
+    region: (r.region as string | null) ?? null,
+    subregion: (r.subregion as string | null) ?? null,
+    incomeLevel: (r.income_level as string | null) ?? null,
+    capital: (r.capital as string | null) ?? null,
+    currencyCode: (r.currency_code as string | null) ?? null,
+    currencyName: (r.currency_name as string | null) ?? null,
+    flagEmoji: (r.flag_emoji as string | null) ?? null,
+    entityType: (r.entity_type as EconomiaEntityType) ?? 'country',
+    alternateNames: parseJson<string[]>(r.alternate_names_json, []),
+    sourceIds: parseJson<Record<string, string>>(r.source_ids_json, {}),
+  };
+}
+
+function mapIndicatorRow(r: Record<string, unknown>): EconomiaIndicatorRecord {
+  const categoryId = (r.category_id as EconomiaCategoryId) ?? 'additional-statistics';
+  return {
+    id: String(r.id),
+    providerId: String(r.provider_id),
+    providerName: r.provider_name ? String(r.provider_name) : undefined,
+    datasetId: (r.dataset_id as string | null) ?? null,
+    sourceIndicatorId: String(r.source_indicator_id),
+    title: String(r.title),
+    description: (r.description as string | null) ?? null,
+    unit: (r.unit as string | null) ?? null,
+    unitConcept: (r.unit_concept as string | null) ?? null,
+    categoryId,
+    categoryLabel: getEconomiaCategoryMeta(categoryId).label,
+    subcategory: (r.subcategory as string | null) ?? null,
+    frequency: String(r.frequency ?? 'Annual'),
+    comparabilityGroup: (r.comparability_group as string | null) ?? null,
+    methodology: (r.methodology as string | null) ?? null,
+    limitations: (r.limitations as string | null) ?? null,
+    isModelledEstimate: Number(r.is_modelled_estimate) === 1,
+    sourceUrl: (r.source_url as string | null) ?? null,
+    rightsClassification: r.rights_classification as DataRightsClassification,
+    canPublicDisplay: Number(r.can_public_display) === 1,
+    canExport: Number(r.can_export) === 1,
+    licenseLabel: String(r.license_label),
+    attributionText: String(r.attribution_text),
+    aliases: parseJson<string[]>(r.aliases_json, []),
+    dimensionsAvailable: parseJson<string[]>(r.dimensions_available_json, []),
+    seriesCount: Number(r.series_count ?? 0),
+    observationsCount: Number(r.observations_count ?? 0),
+    countriesCount: Number(r.countries_count ?? 0),
+    earliestPeriod: (r.earliest_period as string | null) ?? null,
+    latestPeriod: (r.latest_period as string | null) ?? null,
+    lastRetrievedAt: (r.last_retrieved_at as string | null) ?? null,
+  };
+}
+
+function mapSeriesRow(r: Record<string, unknown>): EconomiaSeriesRecord {
+  return {
+    id: String(r.id),
+    indicatorId: String(r.indicator_id),
+    entityId: String(r.entity_id),
+    entityName: r.entity_name ? String(r.entity_name) : undefined,
+    entitySlug: r.entity_slug ? String(r.entity_slug) : undefined,
+    entityIso3: (r.entity_iso3 as string | null) ?? null,
+    providerId: String(r.provider_id),
+    providerName: r.provider_name ? String(r.provider_name) : undefined,
+    sourceSeriesId: String(r.source_series_id),
+    title: String(r.title),
+    frequency: String(r.frequency ?? 'Annual'),
+    unit: (r.unit as string | null) ?? null,
+    currency: (r.currency as string | null) ?? null,
+    seasonalAdjustment: (r.seasonal_adjustment as string | null) ?? null,
+    methodology: (r.methodology as string | null) ?? null,
+    dimensions: parseJson<Record<string, string>>(r.dimensions_json, {}),
+    earliestPeriod: (r.earliest_period as string | null) ?? null,
+    latestPeriod: (r.latest_period as string | null) ?? null,
+    latestValue: r.latest_value === null || r.latest_value === undefined ? null : Number(r.latest_value),
+    latestValueText: (r.latest_value_text as string | null) ?? null,
+    observationsCount: Number(r.observations_count ?? 0),
+    rightsClassification: r.rights_classification as DataRightsClassification,
+    canExport: Number(r.can_export) === 1,
+    attributionText: String(r.attribution_text),
+    lastRetrievedAt: (r.last_retrieved_at as string | null) ?? null,
+  };
+}
+
+export function getGlobalTotals(): EconomiaGlobalTotals {
+  const db = getEconomiaDb();
+  const prov = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status IN ('verified_live','verified_live_with_limits') AND enabled = 1 THEN 1 ELSE 0 END) AS live
+       FROM economia_providers`
+    )
+    .get() as { total: number; live: number | null };
+
+  const entRows = db
+    .prepare('SELECT entity_type, COUNT(*) AS cnt FROM economia_entities GROUP BY entity_type')
+    .all() as Array<{ entity_type: string; cnt: number }>;
+
+  let countriesCount = 0;
+  let territoriesCount = 0;
+  let aggregatesCount = 0;
+  for (const r of entRows) {
+    if (r.entity_type === 'country') countriesCount += Number(r.cnt);
+    else if (r.entity_type === 'territory' || r.entity_type === 'other_area') territoriesCount += Number(r.cnt);
+    else aggregatesCount += Number(r.cnt);
+  }
+
+  const ds = (db.prepare('SELECT COUNT(*) AS cnt FROM economia_datasets').get() as { cnt: number }).cnt;
+  const ind = (db.prepare('SELECT COUNT(*) AS cnt FROM economia_indicators').get() as { cnt: number }).cnt;
+  const ser = (db.prepare('SELECT COUNT(*) AS cnt FROM economia_series').get() as { cnt: number }).cnt;
+  const obs = (db.prepare('SELECT COUNT(*) AS cnt FROM economia_observations').get() as { cnt: number }).cnt;
+  const cats = (
+    db.prepare('SELECT COUNT(DISTINCT category_id) AS cnt FROM economia_indicators').get() as { cnt: number }
+  ).cnt;
+  const lastRow = db
+    .prepare('SELECT MAX(last_ingestion_at) AS ts FROM economia_providers')
+    .get() as { ts: string | null };
+
+  return {
+    providersTotal: Number(prov.total ?? 0),
+    providersLive: Number(prov.live ?? 0),
+    countriesCount,
+    territoriesCount,
+    aggregatesCount,
+    datasetsCount: Number(ds ?? 0),
+    indicatorsCount: Number(ind ?? 0),
+    seriesCount: Number(ser ?? 0),
+    observationsCount: Number(obs ?? 0),
+    categoriesCount: Number(cats ?? 0),
+    lastUpdatedAt: lastRow?.ts ?? null,
+  };
+}
+
+export function listProviders(): EconomiaProviderRecord[] {
+  const db = getEconomiaDb();
+  const rows = db.prepare('SELECT * FROM economia_providers ORDER BY id').all() as Array<Record<string, unknown>>;
+
+  const dsCounts = new Map<string, number>();
+  for (const r of db
+    .prepare('SELECT provider_id, COUNT(*) AS cnt FROM economia_datasets GROUP BY provider_id')
+    .all() as Array<{ provider_id: string; cnt: number }>) {
+    dsCounts.set(r.provider_id, Number(r.cnt));
+  }
+
+  const indCounts = new Map<string, number>();
+  for (const r of db
+    .prepare('SELECT provider_id, COUNT(*) AS cnt FROM economia_indicators GROUP BY provider_id')
+    .all() as Array<{ provider_id: string; cnt: number }>) {
+    indCounts.set(r.provider_id, Number(r.cnt));
+  }
+
+  const serCounts = new Map<string, number>();
+  for (const r of db
+    .prepare('SELECT provider_id, COUNT(*) AS cnt FROM economia_series GROUP BY provider_id')
+    .all() as Array<{ provider_id: string; cnt: number }>) {
+    serCounts.set(r.provider_id, Number(r.cnt));
+  }
+
+  const obsCounts = new Map<string, number>();
+  for (const r of db
+    .prepare('SELECT provider_id, COUNT(*) AS cnt FROM economia_observations GROUP BY provider_id')
+    .all() as Array<{ provider_id: string; cnt: number }>) {
+    obsCounts.set(r.provider_id, Number(r.cnt));
+  }
+
+  const failCounts = new Map<string, number>();
+  for (const r of db
+    .prepare("SELECT provider_id, COUNT(*) AS cnt FROM economia_ingestion_jobs WHERE status = 'failed' GROUP BY provider_id")
+    .all() as Array<{ provider_id: string; cnt: number }>) {
+    failCounts.set(r.provider_id, Number(r.cnt));
+  }
+
+  return rows.map((r) => {
+    const id = String(r.id);
+    const envVar = (r.env_var_name as string | null) ?? null;
+    const authRequirement = r.auth_requirement as EconomiaProviderRecord['authRequirement'];
+    const creds = areProviderEnvVarsConfigured(envVar);
+    const requiresCreds =
+      Boolean(envVar) &&
+      (authRequirement === 'required_free_key' || authRequirement === 'token_or_portal');
+    const storedStatus = r.status as EconomiaProviderStatus;
+    const effectiveStatus: EconomiaProviderStatus =
+      requiresCreds && !creds ? 'requires_credentials' : storedStatus;
+    return {
+      id,
+      name: String(r.name),
+      shortName: String(r.short_name),
+      description: String(r.description),
+      officialUrl: String(r.official_url),
+      docsUrl: String(r.docs_url),
+      termsUrl: String(r.terms_url),
+      authRequirement,
+      envVarName: envVar,
+      credentialsConfigured: creds,
+      status: effectiveStatus,
+      rightsClassification: r.rights_classification as DataRightsClassification,
+      canPublicDisplay: Number(r.can_public_display) === 1,
+      canExport: Number(r.can_export) === 1,
+      licenseLabel: String(r.license_label),
+      attributionText: String(r.attribution_text),
+      rateLimitNote: String(r.rate_limit_note),
+      capabilities: parseJson<EconomiaProviderRecord['capabilities']>(r.capabilities_json, {
+        healthCheck: false,
+        datasetDiscovery: false,
+        indicatorDiscovery: false,
+        countryDiscovery: false,
+        observationFetch: false,
+        incrementalRefresh: false,
+      }),
+      lastHealthCheckAt: (r.last_health_check_at as string | null) ?? null,
+      lastHealthOk: r.last_health_ok === null || r.last_health_ok === undefined ? null : Number(r.last_health_ok) === 1,
+      lastHealthLatencyMs:
+        r.last_health_latency_ms === null || r.last_health_latency_ms === undefined
+          ? null
+          : Number(r.last_health_latency_ms),
+      lastHealthMessage: (r.last_health_message as string | null) ?? null,
+      lastIngestionAt: (r.last_ingestion_at as string | null) ?? null,
+      datasetsCount: dsCounts.get(id) ?? 0,
+      indicatorsCount: indCounts.get(id) ?? 0,
+      seriesCount: serCounts.get(id) ?? 0,
+      observationsCount: obsCounts.get(id) ?? 0,
+      failedJobsCount: failCounts.get(id) ?? 0,
+      enabled: Number(r.enabled) === 1,
+    };
+  });
+}
+
+export function listDatasets(providerId?: string): EconomiaDatasetRecord[] {
+  const db = getEconomiaDb();
+  const baseSql = `
+    SELECT d.*, (SELECT COUNT(*) FROM economia_indicators i WHERE i.dataset_id = d.id) AS indicators_count
+    FROM economia_datasets d
+    ${providerId ? 'WHERE d.provider_id = ?' : ''}
+    ORDER BY d.provider_id, d.title
+    LIMIT 200
+  `;
+  const rows = (providerId
+    ? db.prepare(baseSql).all(providerId)
+    : db.prepare(baseSql).all()) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    providerId: String(r.provider_id),
+    sourceDatasetId: String(r.source_dataset_id),
+    title: String(r.title),
+    description: (r.description as string | null) ?? null,
+    updateFrequency: (r.update_frequency as string | null) ?? null,
+    sourceUpdatedAt: (r.source_updated_at as string | null) ?? null,
+    rightsClassification: r.rights_classification as DataRightsClassification,
+    canPublicDisplay: Number(r.can_public_display) === 1,
+    canExport: Number(r.can_export) === 1,
+    licenseLabel: String(r.license_label),
+    attributionText: String(r.attribution_text),
+    sourceUrl: (r.source_url as string | null) ?? null,
+    indicatorsCount: Number(r.indicators_count ?? 0),
+    lastDiscoveredAt: String(r.last_discovered_at),
+  }));
+}
+
+export function listRecentJobs(limit = 30): EconomiaIngestionJobRecord[] {
+  const db = getEconomiaDb();
+  const safeLimit = Math.min(Math.max(1, limit), 100);
+  const rows = db
+    .prepare('SELECT * FROM economia_ingestion_jobs ORDER BY started_at DESC LIMIT ?')
+    .all(safeLimit) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    providerId: String(r.provider_id),
+    taskType: String(r.task_type),
+    status: r.status as EconomiaIngestionJobRecord['status'],
+    startedAt: String(r.started_at),
+    completedAt: (r.completed_at as string | null) ?? null,
+    recordsDiscovered: Number(r.records_discovered ?? 0),
+    recordsDownloaded: Number(r.records_downloaded ?? 0),
+    recordsValidated: Number(r.records_validated ?? 0),
+    recordsRejected: Number(r.records_rejected ?? 0),
+    errorDetails: (r.error_details as string | null) ?? null,
+    checkpointJson: (r.checkpoint_json as string | null) ?? null,
+    retryCount: Number(r.retry_count ?? 0),
+  }));
+}
+
+export function getEntityBySlugOrId(identifier: string): EconomiaEntity | null {
+  const db = getEconomiaDb();
+  const clean = identifier.trim().toLowerCase();
+  if (!clean) return null;
+  const row = db
+    .prepare(
+      'SELECT * FROM economia_entities WHERE LOWER(slug) = ? OR LOWER(id) = ? OR LOWER(iso3) = ? OR LOWER(iso2) = ? LIMIT 1'
+    )
+    .get(clean, clean, clean, clean) as Record<string, unknown> | undefined;
+  return row ? mapEntityRow(row) : null;
+}
+
+export function listCountries(options: {
+  q?: string;
+  region?: string;
+  incomeLevel?: string;
+  entityType?: 'countries' | 'territories' | 'aggregates' | 'all';
+  sortBy?: 'name' | 'gdp' | 'population' | 'series';
+} = {}): EconomiaCountrySummary[] {
+  const db = getEconomiaDb();
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+
+  const typeFilter = options.entityType ?? 'countries';
+  if (typeFilter === 'countries') {
+    where.push("e.entity_type = 'country'");
+  } else if (typeFilter === 'territories') {
+    where.push("e.entity_type IN ('territory','other_area')");
+  } else if (typeFilter === 'aggregates') {
+    where.push("e.entity_type IN ('regional_aggregate','economic_group','world_aggregate')");
+  }
+
+  if (options.region && options.region !== 'all') {
+    where.push('e.region = ?');
+    params.push(options.region);
+  }
+  if (options.incomeLevel && options.incomeLevel !== 'all') {
+    where.push('e.income_level = ?');
+    params.push(options.incomeLevel);
+  }
+  if (options.q?.trim()) {
+    const like = `%${options.q.trim().toLowerCase()}%`;
+    where.push(
+      '(LOWER(e.name) LIKE ? OR LOWER(COALESCE(e.iso3,\'\')) LIKE ? OR LOWER(COALESCE(e.iso2,\'\')) LIKE ? OR LOWER(e.alternate_names_json) LIKE ?)'
+    );
+    params.push(like, like, like, like);
+  }
+
+  const sql = `
+    SELECT
+      e.*,
+      COALESCE(sc.ind_cnt, 0) AS indicators_count,
+      COALESCE(sc.ser_cnt, 0) AS series_count,
+      COALESCE(sc.obs_cnt, 0) AS observations_count,
+      COALESCE(sc.prov_cnt, 0) AS providers_count,
+      gdp.latest_value AS latest_gdp_usd,
+      gdp.latest_period AS latest_gdp_period,
+      pop.latest_value AS latest_population,
+      pop.latest_period AS latest_population_period
+    FROM economia_entities e
+    LEFT JOIN (
+      SELECT entity_id,
+             COUNT(DISTINCT indicator_id) AS ind_cnt,
+             COUNT(*) AS ser_cnt,
+             SUM(observations_count) AS obs_cnt,
+             COUNT(DISTINCT provider_id) AS prov_cnt
+      FROM economia_series
+      GROUP BY entity_id
+    ) sc ON sc.entity_id = e.id
+    LEFT JOIN (
+      SELECT entity_id, latest_value, latest_period
+      FROM economia_series
+      WHERE indicator_id = 'world_bank:NY.GDP.MKTP.CD'
+    ) gdp ON gdp.entity_id = e.id
+    LEFT JOIN (
+      SELECT entity_id, latest_value, latest_period
+      FROM economia_series
+      WHERE indicator_id = 'world_bank:SP.POP.TOTL'
+    ) pop ON pop.entity_id = e.id
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY ${
+      options.sortBy === 'gdp'
+        ? 'CASE WHEN gdp.latest_value IS NULL THEN 1 ELSE 0 END, gdp.latest_value DESC, e.name ASC'
+        : options.sortBy === 'population'
+          ? 'CASE WHEN pop.latest_value IS NULL THEN 1 ELSE 0 END, pop.latest_value DESC, e.name ASC'
+          : options.sortBy === 'series'
+            ? 'series_count DESC, e.name ASC'
+            : 'e.name ASC'
+    }
+  `;
+
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    ...mapEntityRow(r),
+    indicatorsCount: Number(r.indicators_count ?? 0),
+    seriesCount: Number(r.series_count ?? 0),
+    observationsCount: Number(r.observations_count ?? 0),
+    providersCount: Number(r.providers_count ?? 0),
+    latestGdpUsd:
+      r.latest_gdp_usd === null || r.latest_gdp_usd === undefined ? null : Number(r.latest_gdp_usd),
+    latestGdpPeriod: (r.latest_gdp_period as string | null) ?? null,
+    latestPopulation:
+      r.latest_population === null || r.latest_population === undefined
+        ? null
+        : Number(r.latest_population),
+    latestPopulationPeriod: (r.latest_population_period as string | null) ?? null,
+  }));
+}
+
+export function getDistinctRegions(): string[] {
+  const db = getEconomiaDb();
+  const rows = db
+    .prepare(
+      "SELECT DISTINCT region FROM economia_entities WHERE region IS NOT NULL AND region != '' AND region != 'Aggregates' ORDER BY region"
+    )
+    .all() as Array<{ region: string }>;
+  return rows.map((r) => r.region);
+}
+
+export function getDistinctIncomeLevels(): string[] {
+  const db = getEconomiaDb();
+  const rows = db
+    .prepare(
+      "SELECT DISTINCT income_level FROM economia_entities WHERE income_level IS NOT NULL AND income_level != '' AND income_level != 'Aggregates' ORDER BY income_level"
+    )
+    .all() as Array<{ income_level: string }>;
+  return rows.map((r) => r.income_level);
+}
+
+export function getCountryCoverage(entityId: string): EconomiaCountryCoverage {
+  const db = getEconomiaDb();
+  const summary = db
+    .prepare(`
+      SELECT
+        COUNT(DISTINCT i.dataset_id) AS datasets_count,
+        COUNT(DISTINCT s.indicator_id) AS indicators_count,
+        COUNT(s.id) AS series_count,
+        COALESCE(SUM(s.observations_count), 0) AS observations_count,
+        COUNT(DISTINCT s.provider_id) AS providers_count,
+        MAX(s.last_retrieved_at) AS last_refreshed_at
+      FROM economia_series s
+      JOIN economia_indicators i ON i.id = s.indicator_id
+      WHERE s.entity_id = ?
+    `)
+    .get(entityId) as Record<string, unknown>;
+
+  const catRows = db
+    .prepare(`
+      SELECT
+        i.category_id,
+        COUNT(DISTINCT s.indicator_id) AS indicators_count,
+        COUNT(s.id) AS series_count,
+        COALESCE(SUM(s.observations_count), 0) AS observations_count
+      FROM economia_series s
+      JOIN economia_indicators i ON i.id = s.indicator_id
+      WHERE s.entity_id = ?
+      GROUP BY i.category_id
+    `)
+    .all(entityId) as Array<{
+      category_id: string;
+      indicators_count: number;
+      series_count: number;
+      observations_count: number;
+    }>;
+
+  const catMap = new Map(catRows.map((c) => [c.category_id, c]));
+  let categoriesWithData = 0;
+  let categoriesPartial = 0;
+  let categoriesUnavailable = 0;
+
+  const categories: EconomiaCategoryCoverage[] = ECONOMIA_CATEGORIES.map((cat) => {
+    const stat = catMap.get(cat.id);
+    const indCnt = Number(stat?.indicators_count ?? 0);
+    const serCnt = Number(stat?.series_count ?? 0);
+    const obsCnt = Number(stat?.observations_count ?? 0);
+    const status: EconomiaCategoryCoverage['status'] =
+      indCnt >= 2 ? 'available' : indCnt === 1 ? 'partial' : 'unavailable';
+    if (status === 'available') categoriesWithData += 1;
+    else if (status === 'partial') categoriesPartial += 1;
+    else categoriesUnavailable += 1;
+    return {
+      categoryId: cat.id,
+      code: cat.code,
+      label: cat.label,
+      shortLabel: cat.shortLabel,
+      status,
+      indicatorsCount: indCnt,
+      seriesCount: serCnt,
+      observationsCount: obsCnt,
+    };
+  });
+
+  return {
+    entityId,
+    datasetsCount: Number(summary?.datasets_count ?? 0),
+    indicatorsCount: Number(summary?.indicators_count ?? 0),
+    seriesCount: Number(summary?.series_count ?? 0),
+    observationsCount: Number(summary?.observations_count ?? 0),
+    providersCount: Number(summary?.providers_count ?? 0),
+    categoriesWithData,
+    categoriesPartial,
+    categoriesUnavailable,
+    categories,
+    lastRefreshedAt: (summary?.last_refreshed_at as string | null) ?? null,
+  };
+}
+
+export function getCountrySeries(
+  entityId: string,
+  filters: {
+    q?: string;
+    categoryId?: string;
+    providerId?: string;
+    frequency?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}
+): {
+  total: number;
+  items: Array<EconomiaSeriesRecord & { indicatorTitle: string; categoryId: EconomiaCategoryId }>;
+  availableProviders: Array<{ id: string; name: string; seriesCount: number }>;
+  availableFrequencies: string[];
+} {
+  const db = getEconomiaDb();
+  const page = Math.max(1, filters.page ?? 1);
+  const pageSize = Math.min(Math.max(1, filters.pageSize ?? 40), 100);
+  const offset = (page - 1) * pageSize;
+
+  const where: string[] = ['s.entity_id = ?'];
+  const params: Array<string | number> = [entityId];
+
+  if (filters.categoryId && filters.categoryId !== 'all') {
+    where.push('i.category_id = ?');
+    params.push(filters.categoryId);
+  }
+  if (filters.providerId && filters.providerId !== 'all') {
+    where.push('s.provider_id = ?');
+    params.push(filters.providerId);
+  }
+  if (filters.frequency && filters.frequency !== 'all') {
+    where.push('LOWER(s.frequency) = LOWER(?)');
+    params.push(filters.frequency);
+  }
+  if (filters.q?.trim()) {
+    const like = `%${filters.q.trim().toLowerCase()}%`;
+    where.push('(LOWER(i.title) LIKE ? OR LOWER(i.source_indicator_id) LIKE ? OR LOWER(s.title) LIKE ?)');
+    params.push(like, like, like);
+  }
+
+  const whereSql = where.join(' AND ');
+  const total = Number(
+    (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM economia_series s JOIN economia_indicators i ON i.id = s.indicator_id WHERE ${whereSql}`
+        )
+        .get(...params) as { cnt: number }
+    ).cnt
+  );
+
+  const rows = db
+    .prepare(`
+      SELECT s.*, i.title AS indicator_title, i.category_id, p.short_name AS provider_name
+      FROM economia_series s
+      JOIN economia_indicators i ON i.id = s.indicator_id
+      JOIN economia_providers p ON p.id = s.provider_id
+      WHERE ${whereSql}
+      ORDER BY i.category_id, s.observations_count DESC, i.title ASC
+      LIMIT ? OFFSET ?
+    `)
+    .all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+
+  const provRows = db
+    .prepare(`
+      SELECT p.id, p.short_name AS name, COUNT(s.id) AS cnt
+      FROM economia_series s
+      JOIN economia_providers p ON p.id = s.provider_id
+      WHERE s.entity_id = ?
+      GROUP BY p.id, p.short_name
+      ORDER BY cnt DESC
+    `)
+    .all(entityId) as Array<{ id: string; name: string; cnt: number }>;
+
+  const freqRows = db
+    .prepare('SELECT DISTINCT frequency FROM economia_series WHERE entity_id = ? ORDER BY frequency')
+    .all(entityId) as Array<{ frequency: string }>;
+
+  return {
+    total,
+    items: rows.map((r) => ({
+      ...mapSeriesRow(r),
+      indicatorTitle: String(r.indicator_title),
+      categoryId: r.category_id as EconomiaCategoryId,
+    })),
+    availableProviders: provRows.map((p) => ({
+      id: p.id,
+      name: p.name,
+      seriesCount: Number(p.cnt),
+    })),
+    availableFrequencies: freqRows.map((f) => f.frequency),
+  };
+}
+
+export function getIndicatorById(indicatorId: string): EconomiaIndicatorRecord | null {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare(`
+      SELECT i.*, p.short_name AS provider_name,
+             COUNT(DISTINCT s.id) AS series_count,
+             COALESCE(SUM(s.observations_count), 0) AS observations_count,
+             COUNT(DISTINCT CASE WHEN e.entity_type IN ('country','territory','other_area') THEN s.entity_id END) AS countries_count,
+             MIN(s.earliest_period) AS earliest_period,
+             MAX(s.latest_period) AS latest_period
+      FROM economia_indicators i
+      JOIN economia_providers p ON p.id = i.provider_id
+      LEFT JOIN economia_series s ON s.indicator_id = i.id
+      LEFT JOIN economia_entities e ON e.id = s.entity_id
+      WHERE i.id = ? OR i.source_indicator_id = ?
+      GROUP BY i.id
+      LIMIT 1
+    `)
+    .get(indicatorId, indicatorId) as Record<string, unknown> | undefined;
+
+  return row ? mapIndicatorRow(row) : null;
+}
+
+export function getSeriesById(seriesId: string): EconomiaSeriesRecord | null {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare(`
+      SELECT s.*, e.name AS entity_name, e.slug AS entity_slug, e.iso3 AS entity_iso3, p.short_name AS provider_name
+      FROM economia_series s
+      JOIN economia_entities e ON e.id = s.entity_id
+      JOIN economia_providers p ON p.id = s.provider_id
+      WHERE s.id = ?
+      LIMIT 1
+    `)
+    .get(seriesId) as Record<string, unknown> | undefined;
+  return row ? mapSeriesRow(row) : null;
+}
+
+export function getSeriesObservations(seriesId: string, limit = 200): EconomiaObservationRecord[] {
+  const db = getEconomiaDb();
+  const safeLimit = Math.min(Math.max(1, limit), 500);
+  const rows = db
+    .prepare(`
+      SELECT * FROM economia_observations
+      WHERE series_id = ?
+      ORDER BY period_sort ASC
+      LIMIT ?
+    `)
+    .all(seriesId, safeLimit) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: Number(r.id),
+    seriesId: String(r.series_id),
+    entityId: String(r.entity_id),
+    indicatorId: String(r.indicator_id),
+    providerId: String(r.provider_id),
+    period: String(r.period),
+    periodSort: Number(r.period_sort),
+    valueNum: r.value_num === null || r.value_num === undefined ? null : Number(r.value_num),
+    valueText: (r.value_text as string | null) ?? null,
+    unit: (r.unit as string | null) ?? null,
+    currency: (r.currency as string | null) ?? null,
+    statusFlag: r.status_flag as EconomiaObservationRecord['statusFlag'],
+    obsFlags: (r.obs_flags as string | null) ?? null,
+    publicationDate: (r.publication_date as string | null) ?? null,
+    retrievedAt: String(r.retrieved_at),
+    vintageId: String(r.vintage_id ?? 'latest'),
+  }));
+}
+
+export function getIndicatorSeriesList(
+  indicatorId: string,
+  options: { onlyCountries?: boolean; limit?: number } = {}
+): EconomiaSeriesRecord[] {
+  const db = getEconomiaDb();
+  const limit = Math.min(Math.max(1, options.limit ?? 260), 400);
+  const whereType = options.onlyCountries
+    ? "AND e.entity_type IN ('country','territory','other_area')"
+    : '';
+  const rows = db
+    .prepare(`
+      SELECT s.*, e.name AS entity_name, e.slug AS entity_slug, e.iso3 AS entity_iso3, p.short_name AS provider_name
+      FROM economia_series s
+      JOIN economia_entities e ON e.id = s.entity_id
+      JOIN economia_providers p ON p.id = s.provider_id
+      WHERE s.indicator_id = ? ${whereType}
+      ORDER BY CASE WHEN s.latest_value IS NULL THEN 1 ELSE 0 END, e.name ASC
+      LIMIT ?
+    `)
+    .all(indicatorId, limit) as Array<Record<string, unknown>>;
+  return rows.map(mapSeriesRow);
+}
+
+export function searchIndicators(params: {
+  q?: string;
+  categoryId?: string;
+  providerId?: string;
+  frequency?: string;
+  hasDataOnly?: boolean;
+  page?: number;
+  pageSize?: number;
+}): EconomiaSearchResponse {
+  const db = getEconomiaDb();
+  const rawQuery = (params.q ?? '').trim();
+  const page = Math.max(1, params.page ?? 1);
+  const pageSize = Math.min(Math.max(1, params.pageSize ?? 25), 60);
+  const offset = (page - 1) * pageSize;
+
+  const { normalized, coreTerms, expandedTerms } = expandSearchQuery(rawQuery);
+
+  const where: string[] = ['i.can_public_display = 1'];
+  const sqlParams: Array<string | number> = [];
+
+  if (params.categoryId && params.categoryId !== 'all') {
+    where.push('i.category_id = ?');
+    sqlParams.push(params.categoryId);
+  }
+  if (params.providerId && params.providerId !== 'all') {
+    where.push('i.provider_id = ?');
+    sqlParams.push(params.providerId);
+  }
+  if (params.frequency && params.frequency !== 'all') {
+    where.push('LOWER(i.frequency) = LOWER(?)');
+    sqlParams.push(params.frequency);
+  }
+
+  let matchedFtsIds: string[] | null = null;
+  if (normalized && ftsEnabled && coreTerms.length > 0) {
+    const ftsTokens = [...coreTerms, ...expandedTerms.slice(0, 4)]
+      .map((t) => t.replace(/["'()*^:]/g, '').trim())
+      .filter((t) => t.length >= 2)
+      .slice(0, 8);
+    if (ftsTokens.length > 0) {
+      const ftsQuery = ftsTokens.map((t) => `"${t}"*`).join(' OR ');
+      try {
+        const ftsRows = db
+          .prepare('SELECT indicator_id FROM economia_indicators_fts WHERE economia_indicators_fts MATCH ? LIMIT 600')
+          .all(ftsQuery) as Array<{ indicator_id: string }>;
+        if (ftsRows.length > 0) {
+          matchedFtsIds = ftsRows.map((r) => r.indicator_id);
+        }
+      } catch {
+        matchedFtsIds = null;
+      }
+    }
+  }
+
+  if (normalized) {
+    if (matchedFtsIds && matchedFtsIds.length > 0) {
+      const placeholders = matchedFtsIds.map(() => '?').join(',');
+      where.push(`i.id IN (${placeholders})`);
+      sqlParams.push(...matchedFtsIds);
+    } else {
+      const termsToMatch = [normalized, ...expandedTerms.slice(0, 4)];
+      const orClauses = termsToMatch.map(
+        () => '(LOWER(i.title) LIKE ? OR LOWER(i.source_indicator_id) LIKE ? OR LOWER(COALESCE(i.description,\'\')) LIKE ? OR LOWER(i.aliases_json) LIKE ?)'
+      );
+      where.push(`(${orClauses.join(' OR ')})`);
+      for (const term of termsToMatch) {
+        const like = `%${term}%`;
+        sqlParams.push(like, like, like, like);
+      }
+    }
+  }
+
+  const havingSql = params.hasDataOnly ? 'HAVING COUNT(DISTINCT s.id) > 0' : '';
+  const whereSql = where.join(' AND ');
+
+  const totalRow = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM (
+         SELECT i.id
+         FROM economia_indicators i
+         LEFT JOIN economia_series s ON s.indicator_id = i.id
+         WHERE ${whereSql}
+         GROUP BY i.id
+         ${havingSql}
+       )`
+    )
+    .get(...sqlParams) as { cnt: number };
+
+  const orderSql = normalized
+    ? `CASE
+         WHEN LOWER(i.source_indicator_id) = ? THEN 0
+         WHEN LOWER(i.title) = ? THEN 1
+         WHEN LOWER(i.title) LIKE ? THEN 2
+         WHEN COUNT(DISTINCT s.id) > 0 THEN 3
+         ELSE 4
+       END,
+       COUNT(DISTINCT s.id) DESC,
+       i.title ASC`
+    : 'COUNT(DISTINCT s.id) DESC, i.title ASC';
+
+  const orderParams = normalized ? [normalized, normalized, `%${normalized}%`] : [];
+
+  const rows = db
+    .prepare(`
+      SELECT
+        i.*,
+        p.short_name AS provider_name,
+        COUNT(DISTINCT s.id) AS series_count,
+        COALESCE(SUM(s.observations_count), 0) AS observations_count,
+        COUNT(DISTINCT CASE WHEN e.entity_type IN ('country','territory','other_area') THEN s.entity_id END) AS countries_count,
+        MIN(s.earliest_period) AS earliest_period,
+        MAX(s.latest_period) AS latest_period
+      FROM economia_indicators i
+      JOIN economia_providers p ON p.id = i.provider_id
+      LEFT JOIN economia_series s ON s.indicator_id = i.id
+      LEFT JOIN economia_entities e ON e.id = s.entity_id
+      WHERE ${whereSql}
+      GROUP BY i.id
+      ${havingSql}
+      ORDER BY ${orderSql}
+      LIMIT ? OFFSET ?
+    `)
+    .all(...sqlParams, ...orderParams, pageSize, offset) as Array<Record<string, unknown>>;
+
+  const results: EconomiaIndicatorSearchResult[] = rows.map((r) => {
+    const ind = mapIndicatorRow(r);
+    const titleLower = ind.title.toLowerCase();
+    const matchType: EconomiaIndicatorSearchResult['matchType'] = !normalized
+      ? 'title'
+      : ind.sourceIndicatorId.toLowerCase() === normalized || titleLower === normalized
+        ? 'exact'
+        : titleLower.includes(normalized)
+          ? 'title'
+          : ind.sourceIndicatorId.toLowerCase().includes(normalized)
+            ? 'id'
+            : ind.aliases.some((a) => a.toLowerCase().includes(normalized))
+              ? 'alias'
+              : 'description';
+    return { indicator: ind, matchType, sampleEntity: null };
+  });
+
+  // Facets across entire filtered catalogue (or all if no query)
+  const provFacets = db
+    .prepare(`
+      SELECT p.id, p.short_name AS name, COUNT(i.id) AS cnt
+      FROM economia_indicators i
+      JOIN economia_providers p ON p.id = i.provider_id
+      WHERE ${whereSql}
+      GROUP BY p.id, p.short_name
+      ORDER BY cnt DESC
+    `)
+    .all(...sqlParams) as Array<{ id: string; name: string; cnt: number }>;
+
+  const catFacets = db
+    .prepare(`
+      SELECT i.category_id, COUNT(i.id) AS cnt
+      FROM economia_indicators i
+      WHERE ${whereSql}
+      GROUP BY i.category_id
+      ORDER BY cnt DESC
+    `)
+    .all(...sqlParams) as Array<{ category_id: EconomiaCategoryId; cnt: number }>;
+
+  const freqFacets = db
+    .prepare(`
+      SELECT i.frequency, COUNT(i.id) AS cnt
+      FROM economia_indicators i
+      WHERE ${whereSql}
+      GROUP BY i.frequency
+      ORDER BY cnt DESC
+      LIMIT 10
+    `)
+    .all(...sqlParams) as Array<{ frequency: string; cnt: number }>;
+
+  return {
+    query: rawQuery,
+    expandedTerms,
+    total: Number(totalRow?.cnt ?? 0),
+    page,
+    pageSize,
+    results,
+    facets: {
+      providers: provFacets.map((f) => ({ id: f.id, name: f.name, count: Number(f.cnt) })),
+      categories: catFacets.map((f) => ({
+        id: f.category_id,
+        label: getEconomiaCategoryMeta(f.category_id).shortLabel,
+        count: Number(f.cnt),
+      })),
+      frequencies: freqFacets.map((f) => ({ value: f.frequency, count: Number(f.cnt) })),
+    },
+  };
+}
+
+export function getWorldMapSeriesData(indicatorId: string): {
+  indicator: EconomiaIndicatorRecord | null;
+  referencePeriod: string | null;
+  min: number | null;
+  max: number | null;
+  countriesWithData: number;
+  countriesTotal: number;
+  data: Array<{
+    entityId: string;
+    slug: string;
+    name: string;
+    iso3: string | null;
+    isoNumeric: string | null;
+    flagEmoji: string | null;
+    region: string | null;
+    value: number | null;
+    period: string | null;
+    statusFlag: string | null;
+  }>;
+} {
+  const db = getEconomiaDb();
+  const indicator = getIndicatorById(indicatorId);
+
+  const entities = db
+    .prepare(
+      "SELECT id, slug, name, iso3, iso_numeric, flag_emoji, region FROM economia_entities WHERE entity_type IN ('country','territory') ORDER BY name"
+    )
+    .all() as Array<{
+      id: string;
+      slug: string;
+      name: string;
+      iso3: string | null;
+      iso_numeric: string | null;
+      flag_emoji: string | null;
+      region: string | null;
+    }>;
+
+  if (!indicator) {
+    return {
+      indicator: null,
+      referencePeriod: null,
+      min: null,
+      max: null,
+      countriesWithData: 0,
+      countriesTotal: entities.length,
+      data: entities.map((e) => ({
+        entityId: e.id,
+        slug: e.slug,
+        name: e.name,
+        iso3: e.iso3,
+        isoNumeric: e.iso_numeric,
+        flagEmoji: e.flag_emoji,
+        region: e.region,
+        value: null,
+        period: null,
+        statusFlag: null,
+      })),
+    };
+  }
+
+  const seriesRows = db
+    .prepare(`
+      SELECT s.entity_id, s.latest_value, s.latest_period,
+             (SELECT o.status_flag FROM economia_observations o WHERE o.series_id = s.id AND o.period = s.latest_period LIMIT 1) AS status_flag
+      FROM economia_series s
+      WHERE s.indicator_id = ?
+    `)
+    .all(indicator.id) as Array<{
+      entity_id: string;
+      latest_value: number | null;
+      latest_period: string | null;
+      status_flag: string | null;
+    }>;
+
+  const seriesMap = new Map(seriesRows.map((s) => [s.entity_id, s]));
+  const periodCounts = new Map<string, number>();
+  let min: number | null = null;
+  let max: number | null = null;
+  let countriesWithData = 0;
+
+  const data = entities.map((e) => {
+    const s = seriesMap.get(e.id);
+    const val = s && s.latest_value !== null ? Number(s.latest_value) : null;
+    const per = s?.latest_period ?? null;
+    if (val !== null && Number.isFinite(val)) {
+      countriesWithData += 1;
+      if (min === null || val < min) min = val;
+      if (max === null || val > max) max = val;
+      if (per) periodCounts.set(per, (periodCounts.get(per) ?? 0) + 1);
+    }
+    return {
+      entityId: e.id,
+      slug: e.slug,
+      name: e.name,
+      iso3: e.iso3,
+      isoNumeric: e.iso_numeric,
+      flagEmoji: e.flag_emoji,
+      region: e.region,
+      value: val,
+      period: per,
+      statusFlag: s?.status_flag ?? null,
+    };
+  });
+
+  const referencePeriod =
+    [...periodCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+
+  return {
+    indicator,
+    referencePeriod,
+    min,
+    max,
+    countriesWithData,
+    countriesTotal: entities.length,
+    data,
+  };
+}
+
+export function getRankingRows(
+  indicatorId: string,
+  options: {
+    direction?: 'desc' | 'asc';
+    region?: string;
+    period?: string | null;
+    limit?: number;
+  } = {}
+): {
+  indicator: EconomiaIndicatorRecord | null;
+  resolvedPeriod: string | null;
+  mixedPeriods: boolean;
+  periodBreakdown: Array<{ period: string; count: number }>;
+  availablePeriods: string[];
+  availableRegions: string[];
+  entries: EconomiaLeaderEntry[];
+  totalRanked: number;
+  excludedAggregates: number;
+} {
+  const db = getEconomiaDb();
+  const indicator = getIndicatorById(indicatorId);
+  const availableRegions = getDistinctRegions();
+  if (!indicator) {
+    return {
+      indicator: null,
+      resolvedPeriod: null,
+      mixedPeriods: false,
+      periodBreakdown: [],
+      availablePeriods: [],
+      availableRegions,
+      entries: [],
+      totalRanked: 0,
+      excludedAggregates: 0,
+    };
+  }
+
+  const excludedAggregates = Number(
+    (
+      db
+        .prepare(`
+          SELECT COUNT(DISTINCT s.entity_id) AS cnt
+          FROM economia_series s
+          JOIN economia_entities e ON e.id = s.entity_id
+          WHERE s.indicator_id = ? AND e.entity_type IN ('regional_aggregate','economic_group','world_aggregate')
+        `)
+        .get(indicator.id) as { cnt: number }
+    ).cnt
+  );
+
+  const availPeriodRows = db
+    .prepare(`
+      SELECT DISTINCT o.period, o.period_sort
+      FROM economia_observations o
+      JOIN economia_entities e ON e.id = o.entity_id
+      WHERE o.indicator_id = ?
+        AND o.value_num IS NOT NULL
+        AND e.entity_type IN ('country','territory')
+      ORDER BY o.period_sort DESC
+      LIMIT 40
+    `)
+    .all(indicator.id) as Array<{ period: string; period_sort: number }>;
+  const availablePeriods = availPeriodRows.map((p) => p.period);
+
+  const dir = options.direction === 'asc' ? 'ASC' : 'DESC';
+  const regionFilter = options.region && options.region !== 'all' ? options.region : null;
+  const requestedPeriod = options.period && options.period !== 'latest' ? options.period : null;
+  const limit = Math.min(Math.max(1, options.limit ?? 100), 250);
+
+  let rawEntries: Array<Record<string, unknown>> = [];
+  if (requestedPeriod) {
+    const whereRegion = regionFilter ? 'AND e.region = ?' : '';
+    const args: Array<string | number> = [indicator.id, requestedPeriod];
+    if (regionFilter) args.push(regionFilter);
+    rawEntries = db
+      .prepare(`
+        SELECT e.id AS entity_id, e.slug AS entity_slug, e.name AS entity_name,
+               e.iso3, e.flag_emoji, e.region, o.value_num AS value, o.period, o.unit, o.status_flag
+        FROM economia_observations o
+        JOIN economia_entities e ON e.id = o.entity_id
+        WHERE o.indicator_id = ?
+          AND o.period = ?
+          AND o.value_num IS NOT NULL
+          AND e.entity_type IN ('country','territory')
+          ${whereRegion}
+        ORDER BY o.value_num ${dir}, e.name ASC
+      `)
+      .all(...args) as Array<Record<string, unknown>>;
+  } else {
+    const whereRegion = regionFilter ? 'AND e.region = ?' : '';
+    const args: Array<string | number> = [indicator.id];
+    if (regionFilter) args.push(regionFilter);
+    rawEntries = db
+      .prepare(`
+        SELECT e.id AS entity_id, e.slug AS entity_slug, e.name AS entity_name,
+               e.iso3, e.flag_emoji, e.region, s.latest_value AS value, s.latest_period AS period, s.unit,
+               COALESCE((SELECT o.status_flag FROM economia_observations o WHERE o.series_id = s.id AND o.period = s.latest_period LIMIT 1), 'official') AS status_flag
+        FROM economia_series s
+        JOIN economia_entities e ON e.id = s.entity_id
+        WHERE s.indicator_id = ?
+          AND s.latest_value IS NOT NULL
+          AND e.entity_type IN ('country','territory')
+          ${whereRegion}
+        ORDER BY s.latest_value ${dir}, e.name ASC
+      `)
+      .all(...args) as Array<Record<string, unknown>>;
+  }
+
+  const periodCounts = new Map<string, number>();
+  for (const r of rawEntries) {
+    const per = String(r.period ?? '');
+    if (per) periodCounts.set(per, (periodCounts.get(per) ?? 0) + 1);
+  }
+  const periodBreakdown = [...periodCounts.entries()]
+    .map(([period, count]) => ({ period, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const mixedPeriods = periodBreakdown.length > 1;
+  const resolvedPeriod = requestedPeriod ?? periodBreakdown[0]?.period ?? null;
+
+  const entries: EconomiaLeaderEntry[] = rawEntries.slice(0, limit).map((r, idx) => ({
+    rank: idx + 1,
+    entityId: String(r.entity_id),
+    entitySlug: String(r.entity_slug),
+    entityName: String(r.entity_name),
+    iso3: (r.iso3 as string | null) ?? null,
+    flagEmoji: (r.flag_emoji as string | null) ?? null,
+    region: (r.region as string | null) ?? null,
+    value: Number(r.value),
+    period: String(r.period),
+    unit: (r.unit as string | null) ?? indicator.unit,
+    statusFlag: String(r.status_flag ?? 'official'),
+  }));
+
+  return {
+    indicator,
+    resolvedPeriod,
+    mixedPeriods,
+    periodBreakdown,
+    availablePeriods,
+    availableRegions,
+    entries,
+    totalRanked: rawEntries.length,
+    excludedAggregates,
+  };
+}
+
+export function listDevelopments(limit = 40): EconomiaDevelopmentItem[] {
+  const db = getEconomiaDb();
+  const safeLimit = Math.min(Math.max(1, limit), 100);
+  const rows = db
+    .prepare(`
+      SELECT d.*, p.short_name AS provider_name
+      FROM economia_developments d
+      LEFT JOIN economia_providers p ON p.id = d.provider_id
+      ORDER BY d.event_date DESC
+      LIMIT ?
+    `)
+    .all(safeLimit) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    providerId: String(r.provider_id),
+    providerName: String(r.provider_name ?? r.provider_id),
+    kind: r.kind as EconomiaDevelopmentItem['kind'],
+    title: String(r.title),
+    summary: String(r.summary),
+    categoryId: (r.category_id as EconomiaCategoryId | null) ?? null,
+    referencePeriod: (r.reference_period as string | null) ?? null,
+    eventDate: String(r.event_date),
+    sourceUrl: (r.source_url as string | null) ?? null,
+    entitySlug: (r.entity_slug as string | null) ?? null,
+  }));
+}
+
+export function getEntitySeriesForIndicator(
+  indicatorId: string,
+  entityId: string
+): { series: EconomiaSeriesRecord; observations: EconomiaObservationRecord[] } | null {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare(`
+      SELECT s.*, e.name AS entity_name, e.slug AS entity_slug, e.iso3 AS entity_iso3, p.short_name AS provider_name
+      FROM economia_series s
+      JOIN economia_entities e ON e.id = s.entity_id
+      JOIN economia_providers p ON p.id = s.provider_id
+      WHERE s.indicator_id = ? AND s.entity_id = ?
+      ORDER BY s.observations_count DESC
+      LIMIT 1
+    `)
+    .get(indicatorId, entityId) as Record<string, unknown> | undefined;
+
+  if (!row) return null;
+  const series = mapSeriesRow(row);
+  const observations = getSeriesObservations(series.id, 300);
+  return { series, observations };
+}
+
+export function getCountryHeadlineMetrics(entityId: string, indicatorIds: string[]) {
+  const db = getEconomiaDb();
+  if (!indicatorIds.length) return [];
+  const placeholders = indicatorIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(`
+      SELECT
+        i.id AS indicator_id,
+        i.source_indicator_id,
+        i.provider_id,
+        p.short_name AS provider_name,
+        i.title,
+        i.unit,
+        i.frequency,
+        i.source_url,
+        i.attribution_text,
+        i.can_export,
+        s.latest_value,
+        s.latest_period,
+        s.last_retrieved_at,
+        COALESCE((SELECT o.status_flag FROM economia_observations o WHERE o.series_id = s.id AND o.period = s.latest_period LIMIT 1), 'missing') AS status_flag
+      FROM economia_indicators i
+      JOIN economia_providers p ON p.id = i.provider_id
+      LEFT JOIN economia_series s ON s.indicator_id = i.id AND s.entity_id = ?
+      WHERE i.id IN (${placeholders})
+    `)
+    .all(entityId, ...indicatorIds) as Array<Record<string, unknown>>;
+
+  const orderMap = new Map(indicatorIds.map((id, idx) => [id, idx]));
+  rows.sort((a, b) => (orderMap.get(String(a.indicator_id)) ?? 99) - (orderMap.get(String(b.indicator_id)) ?? 99));
+
+  return rows.map((r) => ({
+    indicatorId: String(r.indicator_id),
+    sourceIndicatorId: String(r.source_indicator_id),
+    providerId: String(r.provider_id),
+    providerName: String(r.provider_name),
+    label: String(r.title),
+    value: r.latest_value === null || r.latest_value === undefined ? null : Number(r.latest_value),
+    unit: (r.unit as string | null) ?? null,
+    period: (r.latest_period as string | null) ?? null,
+    frequency: String(r.frequency ?? 'Annual'),
+    statusFlag: String(r.status_flag ?? 'missing') as
+      | 'official'
+      | 'estimate'
+      | 'projection'
+      | 'provisional'
+      | 'missing',
+    retrievedAt: (r.last_retrieved_at as string | null) ?? null,
+    sourceUrl: (r.source_url as string | null) ?? null,
+    attributionText: String(r.attribution_text),
+    canExport: Number(r.can_export) === 1,
+  }));
+}
+
+export function getEntitiesByTypeCount(typeCheck: EconomiaEntityType): boolean {
+  return isSovereignOrTerritoryType(typeCheck);
+}

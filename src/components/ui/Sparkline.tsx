@@ -1,5 +1,7 @@
 import React, { useId } from 'react';
+import { motion } from 'motion/react';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
+import { NM_MOTION_EASE, useNmReducedMotion } from '../../motion';
 
 interface SparklineProps {
   values: number[];
@@ -18,6 +20,7 @@ export function Sparkline({
 }: SparklineProps) {
   const gradId = useId();
   const { chartPalette } = useResolvedTheme();
+  const reduced = useNmReducedMotion();
 
   if (values.length < 2) {
     return <div style={{ height }} className={className} />;
@@ -59,15 +62,40 @@ export function Sparkline({
           <stop offset="100%" stopColor={stroke} stopOpacity="0.0" />
         </linearGradient>
       </defs>
-      <path d={areaPath} fill={`url(#${gradId})`} />
-      <path
-        d={linePath}
-        fill="none"
-        stroke={stroke}
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      {reduced ? (
+        <>
+          <path d={areaPath} fill={`url(#${gradId})`} />
+          <path
+            d={linePath}
+            fill="none"
+            stroke={stroke}
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      ) : (
+        <>
+          <motion.path
+            d={areaPath}
+            fill={`url(#${gradId})`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.45, delay: 0.12, ease: NM_MOTION_EASE.out }}
+          />
+          <motion.path
+            d={linePath}
+            fill="none"
+            stroke={stroke}
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            initial={{ pathLength: 0, opacity: 0.3 }}
+            animate={{ pathLength: 1, opacity: 1 }}
+            transition={{ duration: 0.56, ease: NM_MOTION_EASE.out }}
+          />
+        </>
+      )}
     </svg>
   );
 }

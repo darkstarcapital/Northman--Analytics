@@ -1,0 +1,235 @@
+import React, { useEffect, useState } from 'react';
+import { ExternalLink, ShieldCheck } from 'lucide-react';
+import type {
+  EconomiaDatasetRecord,
+  EconomiaGlobalTotals,
+  EconomiaIngestionJobRecord,
+  EconomiaProviderRecord,
+} from '../../types/economia';
+import { getEconomiaSources } from '../api';
+import { EconomiaShell } from '../components/EconomiaShell';
+import {
+  EcoErrorPanel,
+  EcoLoadingPanel,
+  EcoStatusBadge,
+  formatEcoDate,
+} from '../components/EconomiaCommon';
+
+export function EconomiaSourcesPage() {
+  const [totals, setTotals] = useState<EconomiaGlobalTotals | null>(null);
+  const [providers, setProviders] = useState<EconomiaProviderRecord[]>([]);
+  const [datasets, setDatasets] = useState<EconomiaDatasetRecord[]>([]);
+  const [jobs, setJobs] = useState<EconomiaIngestionJobRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await getEconomiaSources();
+      setTotals(res.totals);
+      setProviders(res.providers);
+      setDatasets(res.datasets);
+      setJobs(res.recentJobs);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  return (
+    <EconomiaShell>
+      <div className="space-y-6">
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--eco-cobalt)' }}>
+            Transparency &amp; Data Governance
+          </div>
+          <h1 className="mt-1 text-2xl sm:text-3xl font-semibold tracking-[-0.025em]" style={{ color: 'var(--eco-ink)' }}>
+            Official Sources, Licensing &amp; Coverage
+          </h1>
+          <p className="mt-1 text-sm max-w-3xl" style={{ color: 'var(--eco-muted)' }}>
+            Honest status registry of every statistical agency integrated or planned inside NorthMan Economia, including licensing classifications, export permissions, live API health, and exact ingested counts.
+          </p>
+        </div>
+
+        {loading && <EcoLoadingPanel label="Loading data sources registry..." />}
+        {error && !loading && <EcoErrorPanel message={error} onRetry={() => void load()} />}
+
+        {!loading && !error && (
+          <>
+            {totals && (
+              <div className="eco-card p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+                {[
+                  { label: 'Registered Sources', value: totals.providersTotal },
+                  { label: 'Verified Live', value: totals.providersLive },
+                  { label: 'Datasets', value: totals.datasetsCount },
+                  { label: 'Indicators', value: totals.indicatorsCount.toLocaleString() },
+                  { label: 'Time Series', value: totals.seriesCount.toLocaleString() },
+                  { label: 'Observations', value: totals.observationsCount.toLocaleString() },
+                ].map((s) => (
+                  <div key={s.label}>
+                    <div className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>{s.label}</div>
+                    <div className="mt-0.5 text-xl font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>{s.value}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Provider Registry Cards */}
+            <section className="space-y-3">
+              <h2 className="text-base font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                Statistical Providers ({providers.length})
+              </h2>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {providers.map((p) => (
+                  <article key={p.id} className="eco-card p-5 flex flex-col justify-between gap-4">
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>{p.name}</h3>
+                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--eco-muted)' }}>
+                            {p.licenseLabel}
+                            {p.envVarName ? ` · Env: ${p.envVarName} (${p.credentialsConfigured ? 'configured' : 'not set'})` : ''}
+                          </div>
+                        </div>
+                        <EcoStatusBadge status={p.status} />
+                      </div>
+
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--eco-ink-soft)' }}>
+                        {p.description}
+                      </p>
+
+                      {/* Real ingested counts */}
+                      <div className="grid grid-cols-4 gap-2 pt-2 border-t text-xs eco-num" style={{ borderColor: 'var(--eco-border)' }}>
+                        <div>
+                          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Datasets</div>
+                          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>{p.datasetsCount}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Indicators</div>
+                          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>{p.indicatorsCount.toLocaleString()}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Series</div>
+                          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>{p.seriesCount.toLocaleString()}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Obs</div>
+                          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>{p.observationsCount.toLocaleString()}</div>
+                        </div>
+                      </div>
+
+                      {/* Health note */}
+                      {p.lastHealthMessage && (
+                        <div className="text-[11px] rounded px-2.5 py-1.5" style={{ backgroundColor: 'var(--eco-surface-alt)', color: 'var(--eco-ink-soft)' }}>
+                          Last check ({formatEcoDate(p.lastHealthCheckAt)}
+                          {p.lastHealthLatencyMs ? `, ${p.lastHealthLatencyMs}ms` : ''}): {p.lastHealthMessage}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-[11px]" style={{ borderColor: 'var(--eco-border)' }}>
+                      <div className="flex items-center gap-1.5" style={{ color: 'var(--eco-muted)' }}>
+                        <ShieldCheck className="h-3.5 w-3.5" style={{ color: p.canPublicDisplay ? 'var(--eco-teal)' : 'var(--eco-ochre)' }} />
+                        <span>
+                          Display: {p.canPublicDisplay ? 'Allowed' : 'Gated'} · CSV Export: {p.canExport ? 'Allowed' : 'Restricted'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 font-semibold" style={{ color: 'var(--eco-cobalt)' }}>
+                        <a href={p.officialUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:underline">
+                          <span>Portal</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                        <a href={p.termsUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                          Terms
+                        </a>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            {/* Sample Discovered Datasets */}
+            {datasets.length > 0 && (
+              <section className="eco-card overflow-hidden">
+                <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--eco-border)' }}>
+                  <h2 className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                    Discovered Official Datasets ({datasets.length} shown)
+                  </h2>
+                </div>
+                <div className="overflow-x-auto max-h-[380px]">
+                  <table className="eco-table w-full text-left border-collapse text-xs">
+                    <thead className="sticky top-0">
+                      <tr>
+                        <th className="px-4 py-2.5">Provider</th>
+                        <th className="px-4 py-2.5">Dataset Title</th>
+                        <th className="px-4 py-2.5 text-right">Indicators</th>
+                        <th className="px-4 py-2.5">License</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {datasets.slice(0, 80).map((d) => (
+                        <tr key={d.id}>
+                          <td className="px-4 py-2 font-medium" style={{ color: 'var(--eco-cobalt)' }}>{d.providerId}</td>
+                          <td className="px-4 py-2" style={{ color: 'var(--eco-ink)' }}>{d.title}</td>
+                          <td className="px-4 py-2 text-right eco-num" style={{ color: 'var(--eco-ink-soft)' }}>{d.indicatorsCount.toLocaleString()}</td>
+                          <td className="px-4 py-2" style={{ color: 'var(--eco-muted)' }}>{d.licenseLabel}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            {/* Recent Ingestion Jobs */}
+            {jobs.length > 0 && (
+              <section className="eco-card overflow-hidden">
+                <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--eco-border)' }}>
+                  <h2 className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                    Recent Synchronization Jobs
+                  </h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="eco-table w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr>
+                        <th className="px-4 py-2.5">Provider</th>
+                        <th className="px-4 py-2.5">Task</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5 text-right">Discovered</th>
+                        <th className="px-4 py-2.5 text-right">Validated</th>
+                        <th className="px-4 py-2.5 text-right">Started</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {jobs.slice(0, 15).map((j) => (
+                        <tr key={j.id}>
+                          <td className="px-4 py-2 font-medium" style={{ color: 'var(--eco-ink)' }}>{j.providerId}</td>
+                          <td className="px-4 py-2" style={{ color: 'var(--eco-ink-soft)' }}>{j.taskType.replace(/_/g, ' ')}</td>
+                          <td className="px-4 py-2 capitalize" style={{ color: j.status === 'completed' ? 'var(--eco-teal)' : j.status === 'failed' ? 'var(--eco-rose)' : 'var(--eco-ochre)' }}>
+                            {j.status}
+                          </td>
+                          <td className="px-4 py-2 text-right eco-num">{j.recordsDiscovered.toLocaleString()}</td>
+                          <td className="px-4 py-2 text-right eco-num">{j.recordsValidated.toLocaleString()}</td>
+                          <td className="px-4 py-2 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>{formatEcoDate(j.startedAt)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </EconomiaShell>
+  );
+}

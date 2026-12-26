@@ -95,6 +95,8 @@ const KNOWN_DYNAMIC_PREFIXES = [
   '/asset-intelligence/etfs/',
   '/asset-intelligence/debt/',
   '/shark-lens/institutions/',
+  '/economia/countries/',
+  '/economia/indicators/',
 ];
 
 export function isKnownAppRouteShape(pathname: string): boolean {
@@ -477,6 +479,59 @@ const STATIC_ROUTE_SEO: Record<string, StaticSeoEntry> = {
     description: 'Customize Dark, Light, or System appearance and terminal defaults in NorthMan Analytics.',
     crumb: 'Settings',
   },
+  '/economia': {
+    title: 'NorthMan Economia — Understand the World Through Economics',
+    description:
+      'Global economic observatory powered by official World Bank, IMF, ILOSTAT, WHO, UN Statistics, Eurostat, and OECD data. Explore countries, indicators, comparisons, and rankings.',
+    crumb: 'Economia',
+  },
+  '/economia/intro': {
+    title: 'Entering NorthMan Economia — Global Economic Observatory',
+    description: 'Branded transition into NorthMan Economia global macroeconomic intelligence.',
+    crumb: 'Economia Intro',
+  },
+  '/economia/countries': {
+    title: 'World Economies & Countries Directory | NorthMan Economia',
+    description:
+      'Browse sovereign countries, territories, and regional economic aggregates with GDP, population, and indicator coverage.',
+    crumb: 'Countries',
+    parentCrumb: { name: 'Economia', path: '/economia' },
+  },
+  '/economia/indicators': {
+    title: 'Global Economic Indicator Explorer | NorthMan Economia',
+    description:
+      'Search 35,000+ official macroeconomic, labour, inflation, trade, demographic, energy, and health indicators across global statistical providers.',
+    crumb: 'Indicators',
+    parentCrumb: { name: 'Economia', path: '/economia' },
+  },
+  '/economia/compare': {
+    title: 'Compare Economies Side by Side | NorthMan Economia',
+    description:
+      'Compare historical and projected economic indicators across multiple countries with comparability warnings and source attribution.',
+    crumb: 'Compare',
+    parentCrumb: { name: 'Economia', path: '/economia' },
+  },
+  '/economia/rankings': {
+    title: 'Global Economic Rankings | NorthMan Economia',
+    description:
+      'Explore country-level rankings with transparent reference period checks, region filters, and aggregate exclusion.',
+    crumb: 'Rankings',
+    parentCrumb: { name: 'Economia', path: '/economia' },
+  },
+  '/economia/developments': {
+    title: 'Economic Statistical Releases & Updates | NorthMan Economia',
+    description:
+      'Track recent official dataset updates and statistical catalogue synchronizations inside NorthMan Economia.',
+    crumb: 'Developments',
+    parentCrumb: { name: 'Economia', path: '/economia' },
+  },
+  '/economia/sources': {
+    title: 'Official Data Sources, Licenses & Health | NorthMan Economia',
+    description:
+      'Inspect live provider status, licensing classifications, attribution requirements, and real ingested coverage across NorthMan Economia.',
+    crumb: 'Sources',
+    parentCrumb: { name: 'Economia', path: '/economia' },
+  },
 };
 
 export function buildRouteSeoMetadata(
@@ -747,6 +802,21 @@ export function buildRouteSeoMetadata(
       overrides?.description ??
       `Source-backed Indian IPO research dossier for ${readable}: business model, Fresh vs OFS split, disclosed financials, valuation checks, risks, and official filings.`;
     breadcrumbs.push({ name: 'IPO Centre', path: '/ipo' }, { name: readable, path: canonicalPath });
+  } else if (canonicalPath.startsWith('/economia/countries/')) {
+    const slug = decodeURIComponent(canonicalPath.replace('/economia/countries/', ''));
+    const readable = slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    title = overrides?.title ?? `${readable} Economic Profile — GDP, Inflation & Labour | NorthMan Economia`;
+    description =
+      overrides?.description ??
+      `Explore ${readable} macroeconomic indicators, historical trends, coverage matrix, and official World Bank & IMF statistics on NorthMan Economia.`;
+    breadcrumbs.push({ name: 'Economia', path: '/economia' }, { name: 'Countries', path: '/economia/countries' }, { name: readable, path: canonicalPath });
+  } else if (canonicalPath.startsWith('/economia/indicators/')) {
+    const id = decodeURIComponent(canonicalPath.replace('/economia/indicators/', ''));
+    title = overrides?.title ?? `Indicator ${id} — Global Series & Attribution | NorthMan Economia`;
+    description =
+      overrides?.description ??
+      `Inspect definitions, methodology, country series, and historical data for economic indicator ${id} on NorthMan Economia.`;
+    breadcrumbs.push({ name: 'Economia', path: '/economia' }, { name: 'Indicators', path: '/economia/indicators' }, { name: id, path: canonicalPath });
   } else if (noindex) {
     title = overrides?.title ?? 'NorthMan Paper Trading Workspace | NorthMan Analytics';
     description =

@@ -247,7 +247,7 @@ export function FinancialAreaChart({
       </div>
       <div
         ref={containerRef}
-        className="w-full overflow-hidden rounded-md border border-nm-border-subtle bg-nm-bg-card"
+        className="nm-chart-reveal w-full overflow-hidden rounded-md border border-nm-border-subtle bg-nm-bg-card"
         style={{ height }}
       />
     </div>

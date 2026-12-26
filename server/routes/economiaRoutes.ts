@@ -1,0 +1,384 @@
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import { requireFirebaseAuth } from '../middleware/firebaseAuth.ts';
+import {
+  checkAllProvidersHealth,
+  checkSingleProviderHealth,
+  compareCountries,
+  ensureEconomiaInitialized,
+  exportSeriesCsv,
+  getCountriesDirectory,
+  getCountryDetail,
+  getCountrySeries,
+  getIndicatorDetailWithLazyFetch,
+  getOverviewPayload,
+  getRankingsPayload,
+  getSeriesById,
+  getSeriesObservations,
+  getSourcesPayload,
+  getWorldMapPayload,
+  listDevelopments,
+  listRecentJobs,
+  runPriorityObservationIngestion,
+  runProviderDiscovery,
+  searchIndicators,
+  setProviderEnabled,
+} from '../services/economia/economiaService.ts';
+import { getCountryCoverage, getEntityBySlugOrId } from '../services/economia/economiaStore.ts';
+
+const router = Router();
+
+const DEFAULT_ECONOMIA_ADMIN_EMAIL = 'northmananalytics@gmail.com';
+const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function parseEconomiaAdminEmails(raw?: string): Set<string> {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) {
+    return new Set([DEFAULT_ECONOMIA_ADMIN_EMAIL]);
+  }
+  const emails = trimmed
+    .split(/[,;\n]+/)
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => SIMPLE_EMAIL_RE.test(entry));
+  if (emails.length === 0) {
+    console.warn(
+      '[Economia] ECONOMIA_ADMIN_EMAILS is set but contains no valid email addresses. Denying admin access until corrected.'
+    );
+  }
+  return new Set(emails);
+}
+
+function getAdminEmails(): Set<string> {
+  return parseEconomiaAdminEmails(process.env.ECONOMIA_ADMIN_EMAILS);
+}
+
+function requireEconomiaAdmin(req: Request, res: Response, next: NextFunction) {
+  requireFirebaseAuth(req, res, () => {
+    const email = req.auth?.email?.trim().toLowerCase() ?? '';
+    if (!email || !req.auth?.emailVerified || !getAdminEmails().has(email)) {
+      res.status(403).json({ error: 'Administrator privileges required for Economia operations.' });
+      return;
+    }
+    next();
+  });
+}
+
+function sanitizeParam(val: unknown, maxLen = 120): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+router.use((_req, _res, next) => {
+  ensureEconomiaInitialized();
+  next();
+});
+
+// ---------------------------------------------------------------------------
+// Public Read-Only Endpoints
+// ---------------------------------------------------------------------------
+
+router.get('/overview', (_req, res) => {
+  try {
+    res.json(getOverviewPayload());
+  } catch {
+    res.status(500).json({ error: 'Unable to load Economia overview.' });
+  }
+});
+
+router.get('/world-map', (req, res) => {
+  try {
+    const indicatorId = sanitizeParam(req.query.indicator, 140) || undefined;
+    res.json(getWorldMapPayload(indicatorId));
+  } catch {
+    res.status(500).json({ error: 'Unable to load world map data.' });
+  }
+});
+
+router.get('/countries', (req, res) => {
+  try {
+    const q = sanitizeParam(req.query.q, 80) || undefined;
+    const region = sanitizeParam(req.query.region, 80) || undefined;
+    const incomeLevel = sanitizeParam(req.query.incomeLevel, 80) || undefined;
+    const rawType = sanitizeParam(req.query.entityType, 20);
+    const entityType =
+      rawType === 'territories' || rawType === 'aggregates' || rawType === 'all'
+        ? rawType
+        : 'countries';
+    const rawSort = sanitizeParam(req.query.sortBy, 20);
+    const sortBy =
+      rawSort === 'gdp' || rawSort === 'population' || rawSort === 'series' ? rawSort : 'name';
+
+    res.json(getCountriesDirectory({ q, region, incomeLevel, entityType, sortBy }));
+  } catch {
+    res.status(500).json({ error: 'Unable to load countries directory.' });
+  }
+});
+
+router.get('/countries/:slug', (req, res) => {
+  try {
+    const slug = sanitizeParam(req.params.slug, 100);
+    if (!/^[a-z0-9-]+$/i.test(slug)) {
+      res.status(400).json({ error: 'Invalid country identifier.' });
+      return;
+    }
+    const detail = getCountryDetail(slug);
+    if (!detail) {
+      res.status(404).json({ error: 'Country or economy not found.' });
+      return;
+    }
+    res.json(detail);
+  } catch {
+    res.status(500).json({ error: 'Unable to load country profile.' });
+  }
+});
+
+router.get('/countries/:slug/coverage', (req, res) => {
+  try {
+    const slug = sanitizeParam(req.params.slug, 100);
+    const entity = getEntityBySlugOrId(slug);
+    if (!entity) {
+      res.status(404).json({ error: 'Country or economy not found.' });
+      return;
+    }
+    res.json(getCountryCoverage(entity.id));
+  } catch {
+    res.status(500).json({ error: 'Unable to load country coverage.' });
+  }
+});
+
+router.get('/countries/:slug/series', (req, res) => {
+  try {
+    const slug = sanitizeParam(req.params.slug, 100);
+    const entity = getEntityBySlugOrId(slug);
+    if (!entity) {
+      res.status(404).json({ error: 'Country or economy not found.' });
+      return;
+    }
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const pageSize = Math.min(Math.max(1, Number(req.query.pageSize) || 40), 100);
+    res.json(
+      getCountrySeries(entity.id, {
+        q: sanitizeParam(req.query.q, 80) || undefined,
+        categoryId: sanitizeParam(req.query.category, 50) || undefined,
+        providerId: sanitizeParam(req.query.provider, 50) || undefined,
+        frequency: sanitizeParam(req.query.frequency, 30) || undefined,
+        page,
+        pageSize,
+      })
+    );
+  } catch {
+    res.status(500).json({ error: 'Unable to load country series.' });
+  }
+});
+
+router.get('/indicators/search', (req, res) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const pageSize = Math.min(Math.max(1, Number(req.query.pageSize) || 25), 60);
+    const hasDataOnly = req.query.hasDataOnly === 'true' || req.query.hasDataOnly === '1';
+    res.json(
+      searchIndicators({
+        q: sanitizeParam(req.query.q, 120),
+        categoryId: sanitizeParam(req.query.category, 50) || undefined,
+        providerId: sanitizeParam(req.query.provider, 50) || undefined,
+        frequency: sanitizeParam(req.query.frequency, 30) || undefined,
+        hasDataOnly,
+        page,
+        pageSize,
+      })
+    );
+  } catch {
+    res.status(500).json({ error: 'Indicator search failed.' });
+  }
+});
+
+router.get('/indicators/:indicatorId', async (req, res) => {
+  try {
+    const indicatorId = sanitizeParam(decodeURIComponent(req.params.indicatorId), 140);
+    if (!indicatorId) {
+      res.status(400).json({ error: 'Invalid indicator identifier.' });
+      return;
+    }
+    const entitySlug = sanitizeParam(req.query.entity, 80) || undefined;
+    const payload = await getIndicatorDetailWithLazyFetch(indicatorId, entitySlug);
+    if (!payload) {
+      res.status(404).json({ error: 'Indicator not found.' });
+      return;
+    }
+    res.json(payload);
+  } catch {
+    res.status(500).json({ error: 'Unable to load indicator details.' });
+  }
+});
+
+router.get('/series/:seriesId/observations', (req, res) => {
+  try {
+    const seriesId = sanitizeParam(decodeURIComponent(req.params.seriesId), 200);
+    const series = getSeriesById(seriesId);
+    if (!series) {
+      res.status(404).json({ error: 'Series not found.' });
+      return;
+    }
+    const limit = Math.min(Math.max(1, Number(req.query.limit) || 200), 500);
+    res.json({
+      series,
+      observations: getSeriesObservations(series.id, limit),
+    });
+  } catch {
+    res.status(500).json({ error: 'Unable to load series observations.' });
+  }
+});
+
+router.get('/compare', async (req, res) => {
+  try {
+    const indicatorId =
+      sanitizeParam(req.query.indicator, 140) || 'world_bank:NY.GDP.MKTP.KD.ZG';
+    const rawEntities = sanitizeParam(req.query.entities, 300) || 'india,south-africa';
+    const slugs = rawEntities.split(',').map((s) => s.trim()).filter(Boolean);
+    const result = await compareCountries(indicatorId, slugs);
+    if (!result) {
+      res.status(404).json({ error: 'Indicator not found for comparison.' });
+      return;
+    }
+    res.json(result);
+  } catch {
+    res.status(500).json({ error: 'Unable to compare economies.' });
+  }
+});
+
+router.get('/rankings', (req, res) => {
+  try {
+    const indicatorId =
+      sanitizeParam(req.query.indicator, 140) || 'world_bank:NY.GDP.MKTP.CD';
+    const direction = req.query.direction === 'asc' ? 'asc' : 'desc';
+    const region = sanitizeParam(req.query.region, 80) || 'all';
+    const period = sanitizeParam(req.query.period, 30) || null;
+    const limit = Math.min(Math.max(1, Number(req.query.limit) || 100), 250);
+    res.json(getRankingsPayload(indicatorId, { direction, region, period, limit }));
+  } catch {
+    res.status(500).json({ error: 'Unable to load rankings.' });
+  }
+});
+
+router.get('/developments', (req, res) => {
+  try {
+    const limit = Math.min(Math.max(1, Number(req.query.limit) || 40), 100);
+    res.json({ items: listDevelopments(limit) });
+  } catch {
+    res.status(500).json({ error: 'Unable to load statistical developments.' });
+  }
+});
+
+router.get('/sources', (_req, res) => {
+  try {
+    res.json(getSourcesPayload());
+  } catch {
+    res.status(500).json({ error: 'Unable to load data sources registry.' });
+  }
+});
+
+router.get('/sources/health', (_req, res) => {
+  try {
+    const { providers } = getSourcesPayload();
+    res.json({
+      providers: providers.map((p) => ({
+        id: p.id,
+        name: p.shortName,
+        status: p.status,
+        lastHealthCheckAt: p.lastHealthCheckAt,
+        lastHealthOk: p.lastHealthOk,
+        lastHealthLatencyMs: p.lastHealthLatencyMs,
+        lastHealthMessage: p.lastHealthMessage,
+        enabled: p.enabled,
+      })),
+    });
+  } catch {
+    res.status(500).json({ error: 'Unable to load provider health.' });
+  }
+});
+
+router.get('/export', (req, res) => {
+  try {
+    const seriesId = sanitizeParam(req.query.seriesId, 200);
+    if (!seriesId) {
+      res.status(400).json({ error: 'seriesId query parameter is required.' });
+      return;
+    }
+    const result = exportSeriesCsv(seriesId);
+    if (!result.allowed || !result.csv) {
+      res.status(403).json({ error: result.reason ?? 'Export not permitted for this series.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.send(result.csv);
+  } catch {
+    res.status(500).json({ error: 'Unable to export series CSV.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Admin-Only Operational Endpoints (Firebase Auth + Email Allowlist)
+// ---------------------------------------------------------------------------
+
+router.post('/admin/health/check-all', requireEconomiaAdmin, async (_req, res) => {
+  try {
+    res.json(await checkAllProvidersHealth());
+  } catch {
+    res.status(500).json({ error: 'Provider health check failed.' });
+  }
+});
+
+router.post('/admin/providers/:id/health', requireEconomiaAdmin, async (req, res) => {
+  try {
+    const id = sanitizeParam(req.params.id, 60);
+    const result = await checkSingleProviderHealth(id);
+    if (!result) {
+      res.status(404).json({ error: 'No live health adapter for this provider.' });
+      return;
+    }
+    res.json(result);
+  } catch {
+    res.status(500).json({ error: 'Provider health check failed.' });
+  }
+});
+
+router.post('/admin/providers/:id/discover', requireEconomiaAdmin, async (req, res) => {
+  try {
+    const id = sanitizeParam(req.params.id, 60);
+    const result = await runProviderDiscovery(id, { maxPages: 35, pageSize: 1000 });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/admin/providers/:id/ingest', requireEconomiaAdmin, async (req, res) => {
+  try {
+    const id = sanitizeParam(req.params.id, 60);
+    const result = await runPriorityObservationIngestion(id);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/admin/providers/:id/toggle', requireEconomiaAdmin, (req, res) => {
+  try {
+    const id = sanitizeParam(req.params.id, 60);
+    const enabled = Boolean(req.body?.enabled);
+    setProviderEnabled(id, enabled);
+    res.json({ id, enabled });
+  } catch {
+    res.status(500).json({ error: 'Failed to update provider state.' });
+  }
+});
+
+router.get('/admin/jobs', requireEconomiaAdmin, (_req, res) => {
+  try {
+    res.json({ jobs: listRecentJobs(50) });
+  } catch {
+    res.status(500).json({ error: 'Failed to load ingestion jobs.' });
+  }
+});
+
+export default router;

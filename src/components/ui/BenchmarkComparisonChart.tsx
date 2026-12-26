@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { BenchmarkSeriesPoint } from '../../types/terminal';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { formatSignedPercent } from '../../utils/formatters';
+import { NM_MOTION_EASE, useNmReducedMotion } from '../../motion';
 
 interface BenchmarkComparisonChartProps {
   series: BenchmarkSeriesPoint[];
@@ -23,6 +25,7 @@ export function BenchmarkComparisonChart({
   accentColor = 'green',
 }: BenchmarkComparisonChartProps) {
   const { chartPalette } = useResolvedTheme();
+  const reduced = useNmReducedMotion();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const width = 320;
   const height = 140;
@@ -117,8 +120,33 @@ export function BenchmarkComparisonChart({
             );
           })}
 
-          <path d={benchPath} fill="none" stroke={chartPalette.textMuted} strokeWidth="1.5" />
-          <path d={idxPath} fill="none" stroke={accentHex} strokeWidth="2" />
+          {reduced ? (
+            <>
+              <path d={benchPath} fill="none" stroke={chartPalette.textMuted} strokeWidth="1.5" />
+              <path d={idxPath} fill="none" stroke={accentHex} strokeWidth="2" />
+            </>
+          ) : (
+            <>
+              <motion.path
+                d={benchPath}
+                fill="none"
+                stroke={chartPalette.textMuted}
+                strokeWidth="1.5"
+                initial={{ pathLength: 0, opacity: 0.35 }}
+                animate={{ pathLength: 1, opacity: 1 }}
+                transition={{ duration: 0.62, ease: NM_MOTION_EASE.out }}
+              />
+              <motion.path
+                d={idxPath}
+                fill="none"
+                stroke={accentHex}
+                strokeWidth="2"
+                initial={{ pathLength: 0, opacity: 0.4 }}
+                animate={{ pathLength: 1, opacity: 1 }}
+                transition={{ duration: 0.72, delay: 0.06, ease: NM_MOTION_EASE.out }}
+              />
+            </>
+          )}
 
           {series.map((p, i) => {
             const { x, y } = toCoord(i, p.indexReturn);
@@ -165,17 +193,25 @@ export function BenchmarkComparisonChart({
           })}
         </svg>
 
-        {activePoint && (
-          <div className="mt-1 flex items-center justify-between text-[11px] font-mono tabular-nums text-nm-text-secondary bg-nm-bg-elevated border border-nm-border rounded px-2.5 py-1">
-            <span>{activePoint.label}</span>
-            <span>
-              Index {(activePoint.indexReturn - 100 >= 0 ? '+' : '')}
-              {(activePoint.indexReturn - 100).toFixed(1)}% · Bench{' '}
-              {(activePoint.benchmarkReturn - 100 >= 0 ? '+' : '')}
-              {(activePoint.benchmarkReturn - 100).toFixed(1)}%
-            </span>
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {activePoint && (
+            <motion.div
+              key="bench-tooltip"
+              initial={{ opacity: 0, y: 3 }}
+              animate={{ opacity: 1, y: 0, transition: { duration: 0.14, ease: NM_MOTION_EASE.out } }}
+              exit={{ opacity: 0, y: 2, transition: { duration: 0.1, ease: NM_MOTION_EASE.exit } }}
+              className="mt-1 flex items-center justify-between text-[11px] font-mono tabular-nums text-nm-text-secondary bg-nm-bg-elevated border border-nm-border rounded px-2.5 py-1"
+            >
+              <span>{activePoint.label}</span>
+              <span>
+                Index {(activePoint.indexReturn - 100 >= 0 ? '+' : '')}
+                {(activePoint.indexReturn - 100).toFixed(1)}% · Bench{' '}
+                {(activePoint.benchmarkReturn - 100 >= 0 ? '+' : '')}
+                {(activePoint.benchmarkReturn - 100).toFixed(1)}%
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

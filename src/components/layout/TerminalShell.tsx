@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   BarChart3,
@@ -50,6 +51,13 @@ import { LiveMarketTicker } from '../ui/LiveMarketTicker';
 import { DesktopFooter } from './DesktopFooter';
 import { AppInstallModal } from './AppInstallModal';
 import { OfflineIndicator } from './OfflineIndicator';
+import {
+  NM_MOTION_SPRING,
+  PageTransition,
+  backdropVariants,
+  drawerVariants,
+  popoverVariants,
+} from '../../motion';
 
 interface NavItem {
   label: string;
@@ -68,6 +76,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Overview',
     items: [
       { label: 'Terminal Overview', to: '/', icon: <Activity className="h-[17px] w-[17px]" /> },
+      { label: 'NorthMan Economia', to: '/economia/intro?next=/economia', icon: <Globe className="h-[17px] w-[17px]" />, badge: 'New' },
     ],
   },
   {
@@ -417,7 +426,11 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
     await Promise.all([refreshMarketData(), refreshNews()]);
   };
 
-  const renderNavGroups = (isCompactCollapsed: boolean, onItemClick?: () => void) => (
+  const renderNavGroups = (
+    isCompactCollapsed: boolean,
+    navScope: 'sidebar' | 'drawer',
+    onItemClick?: () => void
+  ) => (
     <nav
       aria-label="Terminal navigation"
       className="flex-1 min-h-0 overflow-y-auto px-2.5 py-3 space-y-4"
@@ -447,7 +460,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                     )}
                   >
                     {active && !isCompactCollapsed && (
-                      <span
+                      <motion.span
+                        layoutId={`nm-nav-indicator-${navScope}`}
+                        transition={NM_MOTION_SPRING.nav}
                         aria-hidden="true"
                         className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-nm-green"
                       />
@@ -531,7 +546,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          {renderNavGroups(collapsed)}
+          {renderNavGroups(collapsed, 'sidebar')}
 
           {!collapsed && (
             <div className="shrink-0 border-t border-nm-border-subtle px-4 py-3">
@@ -627,60 +642,72 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Mobile Notifications Popover */}
-        {notifOpen && (
-          <div
-            className="lg:hidden fixed inset-0 z-50 flex items-start justify-center bg-slate-950/55 dark:bg-black/65 pt-14 px-3"
-            onClick={() => setNotifOpen(false)}
-          >
-            <div
-              className="w-full max-w-md rounded-lg border border-nm-border bg-nm-bg-card p-3.5 shadow-2xl"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Terminal notifications"
-              onClick={(e) => e.stopPropagation()}
+        <AnimatePresence>
+          {notifOpen && (
+            <motion.div
+              key="mobile-notif-backdrop"
+              variants={backdropVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="lg:hidden fixed inset-0 z-50 flex items-start justify-center bg-slate-950/55 dark:bg-black/65 pt-14 px-3"
+              onClick={() => setNotifOpen(false)}
             >
-              <div className="flex items-center justify-between border-b border-nm-border-subtle pb-2.5 mb-2.5">
-                <span className="text-xs font-semibold text-nm-text-primary">
-                  Terminal Feed Log
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleRefreshAll()}
-                    aria-label="Refresh market and news feeds"
-                    className="inline-flex min-h-[36px] items-center gap-1 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-[11px] text-nm-text-secondary hover:text-nm-text-primary"
-                  >
-                    <RefreshCw className={cn('h-3 w-3', indicesLoading && 'animate-spin')} />
-                    <span>Sync</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNotifOpen(false)}
-                    className="inline-flex min-h-[36px] items-center px-2 text-xs text-nm-text-secondary hover:text-nm-text-primary"
-                  >
-                    Close
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-2.5">
-                {notifications.map((n, i) => (
-                  <div
-                    key={i}
-                    className="text-xs border-b border-nm-border-subtle last:border-b-0 pb-2.5 last:pb-0"
-                  >
-                    <div className="font-medium text-nm-text-primary">{n.title}</div>
-                    <div className="mt-0.5 text-[11px] text-nm-text-secondary line-clamp-2">
-                      {n.detail}
-                    </div>
-                    <div className="mt-1 font-mono text-[10px] text-nm-text-muted">
-                      {n.time}
-                    </div>
+              <motion.div
+                key="mobile-notif-panel"
+                variants={popoverVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="w-full max-w-md rounded-lg border border-nm-border bg-nm-bg-card p-3.5 shadow-2xl"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Terminal notifications"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-nm-border-subtle pb-2.5 mb-2.5">
+                  <span className="text-xs font-semibold text-nm-text-primary">
+                    Terminal Feed Log
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshAll()}
+                      aria-label="Refresh market and news feeds"
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded border border-nm-border bg-nm-bg-secondary px-2.5 text-[11px] text-nm-text-secondary hover:text-nm-text-primary"
+                    >
+                      <RefreshCw className={cn('h-3 w-3', indicesLoading && 'animate-spin')} />
+                      <span>Sync</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="inline-flex min-h-[36px] items-center px-2 text-xs text-nm-text-secondary hover:text-nm-text-primary"
+                    >
+                      Close
+                    </button>
                   </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+                </div>
+                <div className="space-y-2.5">
+                  {notifications.map((n, i) => (
+                    <div
+                      key={i}
+                      className="text-xs border-b border-nm-border-subtle last:border-b-0 pb-2.5 last:pb-0"
+                    >
+                      <div className="font-medium text-nm-text-primary">{n.title}</div>
+                      <div className="mt-0.5 text-[11px] text-nm-text-secondary line-clamp-2">
+                        {n.detail}
+                      </div>
+                      <div className="mt-1 font-mono text-[10px] text-nm-text-muted">
+                        {n.time}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Desktop Header (>= lg) */}
         <header className="hidden lg:flex sticky top-0 z-30 h-14 items-center justify-between gap-4 border-b border-nm-border-subtle bg-nm-bg-sidebar/95 px-6 backdrop-blur-md">
@@ -708,8 +735,18 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          {/* Right: NorthMan AI + Global Search + Get App + Feed Status + Refresh + Notifications + Profile */}
+          {/* Right: Economia + NorthMan AI + Global Search + Get App + Feed Status + Refresh + Notifications + Profile */}
           <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to="/economia/intro?next=/economia"
+              aria-label="Open NorthMan Economia"
+              data-testid="desktop-header-economia-btn"
+              className="nm-interactive inline-flex h-8 items-center gap-1.5 rounded-md border border-nm-blue/30 bg-nm-blue/[0.06] px-2.5 text-xs font-medium text-nm-blue hover:bg-nm-blue/[0.12] whitespace-nowrap"
+            >
+              <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Economia</span>
+            </Link>
+
             <Link
               to="/ai"
               aria-label="Open NorthMan AI"
@@ -784,38 +821,47 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 <Bell className="h-3.5 w-3.5" />
               </button>
 
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-lg border border-nm-border bg-nm-bg-card p-3 shadow-xl z-40">
-                  <div className="flex items-center justify-between border-b border-nm-border-subtle pb-2 mb-2">
-                    <span className="text-xs font-semibold text-nm-text-primary">
-                      Terminal Feed Log
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      className="text-[11px] text-nm-text-muted hover:text-nm-text-primary cursor-pointer"
-                    >
-                      Close
-                    </button>
-                  </div>
-                  <div className="space-y-2.5">
-                    {notifications.map((n, i) => (
-                      <div
-                        key={i}
-                        className="text-xs border-b border-nm-border-subtle last:border-b-0 pb-2 last:pb-0"
+              <AnimatePresence>
+                {notifOpen && (
+                  <motion.div
+                    key="desktop-notif-popover"
+                    variants={popoverVariants}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="absolute right-0 mt-2 w-80 origin-top-right rounded-lg border border-nm-border bg-nm-bg-card p-3 shadow-xl z-40"
+                  >
+                    <div className="flex items-center justify-between border-b border-nm-border-subtle pb-2 mb-2">
+                      <span className="text-xs font-semibold text-nm-text-primary">
+                        Terminal Feed Log
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-[11px] text-nm-text-muted hover:text-nm-text-primary cursor-pointer"
                       >
-                        <div className="font-medium text-nm-text-primary">{n.title}</div>
-                        <div className="mt-0.5 text-[11px] text-nm-text-secondary line-clamp-2">
-                          {n.detail}
+                        Close
+                      </button>
+                    </div>
+                    <div className="space-y-2.5">
+                      {notifications.map((n, i) => (
+                        <div
+                          key={i}
+                          className="text-xs border-b border-nm-border-subtle last:border-b-0 pb-2 last:pb-0"
+                        >
+                          <div className="font-medium text-nm-text-primary">{n.title}</div>
+                          <div className="mt-0.5 text-[11px] text-nm-text-secondary line-clamp-2">
+                            {n.detail}
+                          </div>
+                          <div className="mt-1 font-mono text-[10px] text-nm-text-muted">
+                            {n.time}
+                          </div>
                         </div>
-                        <div className="mt-1 font-mono text-[10px] text-nm-text-muted">
-                          {n.time}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Profile Menu */}
@@ -843,73 +889,82 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
                 )}
               </button>
 
-              {profileOpen && (
-                <div className="absolute right-0 mt-2 w-60 rounded-lg border border-nm-border bg-nm-bg-card p-2 shadow-xl z-40">
-                  <div className="border-b border-nm-border-subtle px-2.5 py-2 mb-1">
-                    <div className="text-xs font-semibold text-nm-text-primary truncate">
-                      {user ? user.displayName : 'NorthMan Workspace'}
+              <AnimatePresence>
+                {profileOpen && (
+                  <motion.div
+                    key="desktop-profile-popover"
+                    variants={popoverVariants}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="absolute right-0 mt-2 w-60 origin-top-right rounded-lg border border-nm-border bg-nm-bg-card p-2 shadow-xl z-40"
+                  >
+                    <div className="border-b border-nm-border-subtle px-2.5 py-2 mb-1">
+                      <div className="text-xs font-semibold text-nm-text-primary truncate">
+                        {user ? user.displayName : 'NorthMan Workspace'}
+                      </div>
+                      <div className="text-[11px] text-nm-text-muted truncate">
+                        {user ? user.email : 'Public Research Guest Mode'}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-nm-text-muted truncate">
-                      {user ? user.email : 'Public Research Guest Mode'}
+                    <Link
+                      to="/portfolio"
+                      onClick={() => setProfileOpen(false)}
+                      className="block rounded px-2.5 py-1.5 text-xs text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary"
+                    >
+                      Portfolio Holdings
+                    </Link>
+                    <Link
+                      to="/watchlist"
+                      onClick={() => setProfileOpen(false)}
+                      className="block rounded px-2.5 py-1.5 text-xs text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary"
+                    >
+                      Watchlists
+                    </Link>
+                    <Link
+                      to="/paper/terminal"
+                      onClick={() => setProfileOpen(false)}
+                      className="block rounded px-2.5 py-1.5 text-xs text-nm-green hover:bg-nm-bg-elevated"
+                    >
+                      Paper Trading Workspace
+                    </Link>
+                    <Link
+                      to="/settings"
+                      onClick={() => setProfileOpen(false)}
+                      className="block rounded px-2.5 py-1.5 text-xs text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary"
+                    >
+                      Terminal Settings
+                    </Link>
+                    <div className="mt-1 border-t border-nm-border-subtle pt-1">
+                      {user ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
+                            void logout();
+                          }}
+                          className="flex w-full items-center gap-1.5 rounded px-2.5 py-1.5 text-xs text-nm-red hover:bg-nm-bg-elevated cursor-pointer"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                          <span>Sign Out of Paper Trading</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
+                            void signInWithGoogle();
+                          }}
+                          className="flex w-full items-center gap-1.5 rounded px-2.5 py-1.5 text-xs text-nm-blue hover:bg-nm-bg-elevated cursor-pointer"
+                        >
+                          <LogIn className="h-3.5 w-3.5" />
+                          <span>Sign In for Paper Trading</span>
+                        </button>
+                      )}
                     </div>
-                  </div>
-                  <Link
-                    to="/portfolio"
-                    onClick={() => setProfileOpen(false)}
-                    className="block rounded px-2.5 py-1.5 text-xs text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary"
-                  >
-                    Portfolio Holdings
-                  </Link>
-                  <Link
-                    to="/watchlist"
-                    onClick={() => setProfileOpen(false)}
-                    className="block rounded px-2.5 py-1.5 text-xs text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary"
-                  >
-                    Watchlists
-                  </Link>
-                  <Link
-                    to="/paper/terminal"
-                    onClick={() => setProfileOpen(false)}
-                    className="block rounded px-2.5 py-1.5 text-xs text-nm-green hover:bg-nm-bg-elevated"
-                  >
-                    Paper Trading Workspace
-                  </Link>
-                  <Link
-                    to="/settings"
-                    onClick={() => setProfileOpen(false)}
-                    className="block rounded px-2.5 py-1.5 text-xs text-nm-text-secondary hover:bg-nm-bg-elevated hover:text-nm-text-primary"
-                  >
-                    Terminal Settings
-                  </Link>
-                  <div className="mt-1 border-t border-nm-border-subtle pt-1">
-                    {user ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProfileOpen(false);
-                          void logout();
-                        }}
-                        className="flex w-full items-center gap-1.5 rounded px-2.5 py-1.5 text-xs text-nm-red hover:bg-nm-bg-elevated cursor-pointer"
-                      >
-                        <LogOut className="h-3.5 w-3.5" />
-                        <span>Sign Out of Paper Trading</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProfileOpen(false);
-                          void signInWithGoogle();
-                        }}
-                        className="flex w-full items-center gap-1.5 rounded px-2.5 py-1.5 text-xs text-nm-blue hover:bg-nm-bg-elevated cursor-pointer"
-                      >
-                        <LogIn className="h-3.5 w-3.5" />
-                        <span>Sign In for Paper Trading</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
         </header>
@@ -927,9 +982,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
           {isAiRoute ? (
             <React.Fragment key={location.pathname}>{children}</React.Fragment>
           ) : (
-            <div key={location.pathname} className="nm-route-enter">
-              {children}
-            </div>
+            <PageTransition routeKey={location.pathname}>{children}</PageTransition>
           )}
         </main>
 
@@ -953,7 +1006,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             )}
           >
             {isBottomHomeActive && !drawerOpen && (
-              <span
+              <motion.span
+                layoutId="mobile-bottom-active-indicator"
+                transition={NM_MOTION_SPRING.nav}
                 className="absolute top-0 h-[2px] w-7 rounded-full bg-nm-green"
                 aria-hidden="true"
               />
@@ -971,7 +1026,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             )}
           >
             {isBottomMarketsActive && !drawerOpen && (
-              <span
+              <motion.span
+                layoutId="mobile-bottom-active-indicator"
+                transition={NM_MOTION_SPRING.nav}
                 className="absolute top-0 h-[2px] w-7 rounded-full bg-nm-green"
                 aria-hidden="true"
               />
@@ -989,7 +1046,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             )}
           >
             {isBottomResearchActive && !drawerOpen && (
-              <span
+              <motion.span
+                layoutId="mobile-bottom-active-indicator"
+                transition={NM_MOTION_SPRING.nav}
                 className="absolute top-0 h-[2px] w-7 rounded-full bg-nm-green"
                 aria-hidden="true"
               />
@@ -1007,7 +1066,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             )}
           >
             {isBottomNewsActive && !drawerOpen && (
-              <span
+              <motion.span
+                layoutId="mobile-bottom-active-indicator"
+                transition={NM_MOTION_SPRING.nav}
                 className="absolute top-0 h-[2px] w-7 rounded-full bg-nm-green"
                 aria-hidden="true"
               />
@@ -1026,7 +1087,9 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             )}
           >
             {isBottomLearningActive && !drawerOpen && (
-              <span
+              <motion.span
+                layoutId="mobile-bottom-active-indicator"
+                transition={NM_MOTION_SPRING.nav}
                 className="absolute top-0 h-[2px] w-7 rounded-full bg-nm-green"
                 aria-hidden="true"
               />
@@ -1039,94 +1102,106 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Mobile Slide-In Left Sidebar Drawer (< lg) */}
-      {drawerOpen && (
-        <div
-          className="nm-backdrop-in lg:hidden fixed inset-0 z-50 flex bg-slate-950/60 dark:bg-black/70 backdrop-blur-[2px]"
-          onClick={() => setDrawerOpen(false)}
-        >
-          <aside
-            id="mobile-navigation-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label="NorthMan navigation menu"
-            data-testid="mobile-sidebar-drawer"
-            onClick={(e) => e.stopPropagation()}
-            className="nm-drawer-in flex h-[100dvh] w-[84vw] max-w-[304px] flex-col border-r border-nm-border bg-nm-bg-sidebar shadow-2xl"
+      <AnimatePresence>
+        {drawerOpen && (
+          <motion.div
+            key="mobile-drawer-backdrop"
+            variants={backdropVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="lg:hidden fixed inset-0 z-50 flex bg-slate-950/60 dark:bg-black/70 backdrop-blur-[2px]"
+            onClick={() => setDrawerOpen(false)}
           >
-            {/* Drawer Header */}
-            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-nm-border-subtle px-3.5">
-              <Link
-                to="/"
-                onClick={() => setDrawerOpen(false)}
-                className="flex items-center min-w-0 rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
-              >
-                <BrandMark compact />
-              </Link>
-              <button
-                ref={drawerCloseRef}
-                type="button"
-                onClick={() => setDrawerOpen(false)}
-                aria-label="Close navigation menu"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-nm-text-secondary hover:bg-nm-bg-hover hover:text-nm-text-primary transition-colors cursor-pointer"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-
-            {/* Market status line inside drawer */}
-            <div className="flex items-center justify-between border-b border-nm-border-subtle bg-nm-bg-secondary/60 px-4 py-2">
-              <FeedStatusLabel status={feedStatus} compact className="text-[11px]" />
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[10.5px] tabular-nums text-nm-text-muted">
-                  {formatTimestampIST(lastUpdated)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleRefreshAll()}
-                  aria-label="Refresh market data"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
+            <motion.aside
+              key="mobile-drawer-aside"
+              variants={drawerVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              id="mobile-navigation-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="NorthMan navigation menu"
+              data-testid="mobile-sidebar-drawer"
+              onClick={(e) => e.stopPropagation()}
+              className="flex h-[100dvh] w-[84vw] max-w-[304px] flex-col border-r border-nm-border bg-nm-bg-sidebar shadow-2xl"
+            >
+              {/* Drawer Header */}
+              <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-nm-border-subtle px-3.5">
+                <Link
+                  to="/"
+                  onClick={() => setDrawerOpen(false)}
+                  className="flex items-center min-w-0 rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nm-green"
                 >
-                  <RefreshCw className={cn('h-3.5 w-3.5', indicesLoading && 'animate-spin')} />
+                  <BrandMark compact />
+                </Link>
+                <button
+                  ref={drawerCloseRef}
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-md text-nm-text-secondary hover:bg-nm-bg-hover hover:text-nm-text-primary transition-colors cursor-pointer"
+                >
+                  <X className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
-            </div>
 
-            {/* Unified Grouped Navigation */}
-            {renderNavGroups(false, () => setDrawerOpen(false))}
-
-            {/* Drawer Footer */}
-            <div className="shrink-0 border-t border-nm-border-subtle bg-nm-bg-sidebar px-3.5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] space-y-2.5">
-              {!isNativeAndroid && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    setInstallModalOpen(true);
-                  }}
-                  data-testid="mobile-drawer-get-app-btn"
-                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-md border border-nm-green/35 bg-nm-green/[0.08] px-3 text-xs font-medium text-nm-green hover:bg-nm-green/[0.14] transition-colors cursor-pointer"
-                >
-                  <Smartphone className="h-4 w-4" aria-hidden="true" />
-                  <span>Get Android App</span>
-                </button>
-              )}
-
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-nm-text-muted">
-                {DRAWER_LEGAL_LINKS.map((link) => (
-                  <Link
-                    key={link.to}
-                    to={link.to}
-                    onClick={() => setDrawerOpen(false)}
-                    className="py-0.5 hover:text-nm-text-primary transition-colors"
+              {/* Market status line inside drawer */}
+              <div className="flex items-center justify-between border-b border-nm-border-subtle bg-nm-bg-secondary/60 px-4 py-2">
+                <FeedStatusLabel status={feedStatus} compact className="text-[11px]" />
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10.5px] tabular-nums text-nm-text-muted">
+                    {formatTimestampIST(lastUpdated)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshAll()}
+                    aria-label="Refresh market data"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
                   >
-                    {link.label}
-                  </Link>
-                ))}
+                    <RefreshCw className={cn('h-3.5 w-3.5', indicesLoading && 'animate-spin')} />
+                  </button>
+                </div>
               </div>
-            </div>
-          </aside>
-        </div>
-      )}
+
+              {/* Unified Grouped Navigation */}
+              {renderNavGroups(false, 'drawer', () => setDrawerOpen(false))}
+
+              {/* Drawer Footer */}
+              <div className="shrink-0 border-t border-nm-border-subtle bg-nm-bg-sidebar px-3.5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] space-y-2.5">
+                {!isNativeAndroid && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      setInstallModalOpen(true);
+                    }}
+                    data-testid="mobile-drawer-get-app-btn"
+                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-md border border-nm-green/35 bg-nm-green/[0.08] px-3 text-xs font-medium text-nm-green hover:bg-nm-green/[0.14] transition-colors cursor-pointer"
+                  >
+                    <Smartphone className="h-4 w-4" aria-hidden="true" />
+                    <span>Get Android App</span>
+                  </button>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-nm-text-muted">
+                  {DRAWER_LEGAL_LINKS.map((link) => (
+                    <Link
+                      key={link.to}
+                      to={link.to}
+                      onClick={() => setDrawerOpen(false)}
+                      className="py-0.5 hover:text-nm-text-primary transition-colors"
+                    >
+                      {link.label}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </motion.aside>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AppInstallModal open={installModalOpen} onClose={() => setInstallModalOpen(false)} />
       <OfflineIndicator />

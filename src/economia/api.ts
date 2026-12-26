@@ -1,0 +1,197 @@
+import type {
+  EconomiaCategoryId,
+  EconomiaComparisonPayload,
+  EconomiaCountryDetailPayload,
+  EconomiaCountrySummary,
+  EconomiaDatasetRecord,
+  EconomiaDevelopmentItem,
+  EconomiaGlobalTotals,
+  EconomiaIndicatorRecord,
+  EconomiaIngestionJobRecord,
+  EconomiaObservationRecord,
+  EconomiaOverviewPayload,
+  EconomiaProviderRecord,
+  EconomiaRankingPayload,
+  EconomiaSearchResponse,
+  EconomiaSeriesRecord,
+  EconomiaWorldMapPayload,
+} from '../types/economia';
+
+const API_BASE =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL
+    ? String(import.meta.env.VITE_API_BASE_URL).replace(/\/$/, '')
+    : '') + '/api/economia';
+
+async function ecoGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    signal,
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body?.error) msg = body.error;
+    } catch {
+      // keep default msg
+    }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export function getEconomiaOverview(signal?: AbortSignal) {
+  return ecoGet<EconomiaOverviewPayload>('/overview', signal);
+}
+
+export function getEconomiaWorldMap(indicatorId?: string, signal?: AbortSignal) {
+  const qs = indicatorId ? `?indicator=${encodeURIComponent(indicatorId)}` : '';
+  return ecoGet<EconomiaWorldMapPayload>(`/world-map${qs}`, signal);
+}
+
+export function getEconomiaCountries(
+  params: {
+    q?: string;
+    region?: string;
+    incomeLevel?: string;
+    entityType?: 'countries' | 'territories' | 'aggregates' | 'all';
+    sortBy?: 'name' | 'gdp' | 'population' | 'series';
+  },
+  signal?: AbortSignal
+) {
+  const sp = new URLSearchParams();
+  if (params.q) sp.set('q', params.q);
+  if (params.region && params.region !== 'all') sp.set('region', params.region);
+  if (params.incomeLevel && params.incomeLevel !== 'all') sp.set('incomeLevel', params.incomeLevel);
+  if (params.entityType) sp.set('entityType', params.entityType);
+  if (params.sortBy) sp.set('sortBy', params.sortBy);
+  return ecoGet<{
+    items: EconomiaCountrySummary[];
+    regions: string[];
+    incomeLevels: string[];
+    totals: EconomiaGlobalTotals;
+  }>(`/countries?${sp.toString()}`, signal);
+}
+
+export function getEconomiaCountryDetail(slug: string, signal?: AbortSignal) {
+  return ecoGet<EconomiaCountryDetailPayload>(`/countries/${encodeURIComponent(slug)}`, signal);
+}
+
+export function getEconomiaCountrySeries(
+  slug: string,
+  params: {
+    q?: string;
+    category?: string;
+    provider?: string;
+    frequency?: string;
+    page?: number;
+    pageSize?: number;
+  },
+  signal?: AbortSignal
+) {
+  const sp = new URLSearchParams();
+  if (params.q) sp.set('q', params.q);
+  if (params.category && params.category !== 'all') sp.set('category', params.category);
+  if (params.provider && params.provider !== 'all') sp.set('provider', params.provider);
+  if (params.frequency && params.frequency !== 'all') sp.set('frequency', params.frequency);
+  if (params.page) sp.set('page', String(params.page));
+  if (params.pageSize) sp.set('pageSize', String(params.pageSize));
+  return ecoGet<{
+    total: number;
+    items: Array<EconomiaSeriesRecord & { indicatorTitle: string; categoryId: EconomiaCategoryId }>;
+    availableProviders: Array<{ id: string; name: string; seriesCount: number }>;
+    availableFrequencies: string[];
+  }>(`/countries/${encodeURIComponent(slug)}/series?${sp.toString()}`, signal);
+}
+
+export function searchEconomiaIndicators(
+  params: {
+    q?: string;
+    category?: string;
+    provider?: string;
+    frequency?: string;
+    hasDataOnly?: boolean;
+    page?: number;
+    pageSize?: number;
+  },
+  signal?: AbortSignal
+) {
+  const sp = new URLSearchParams();
+  if (params.q) sp.set('q', params.q);
+  if (params.category && params.category !== 'all') sp.set('category', params.category);
+  if (params.provider && params.provider !== 'all') sp.set('provider', params.provider);
+  if (params.frequency && params.frequency !== 'all') sp.set('frequency', params.frequency);
+  if (params.hasDataOnly) sp.set('hasDataOnly', 'true');
+  if (params.page) sp.set('page', String(params.page));
+  if (params.pageSize) sp.set('pageSize', String(params.pageSize));
+  return ecoGet<EconomiaSearchResponse>(`/indicators/search?${sp.toString()}`, signal);
+}
+
+export function getEconomiaIndicatorDetail(
+  indicatorId: string,
+  entitySlug?: string,
+  signal?: AbortSignal
+) {
+  const qs = entitySlug ? `?entity=${encodeURIComponent(entitySlug)}` : '';
+  return ecoGet<{
+    indicator: EconomiaIndicatorRecord;
+    seriesList: EconomiaSeriesRecord[];
+    selectedSeries: EconomiaSeriesRecord | null;
+    observations: EconomiaObservationRecord[];
+    lazyFetched: boolean;
+  }>(`/indicators/${encodeURIComponent(indicatorId)}${qs}`, signal);
+}
+
+export function getEconomiaSeriesObservations(seriesId: string, signal?: AbortSignal) {
+  return ecoGet<{
+    series: EconomiaSeriesRecord;
+    observations: EconomiaObservationRecord[];
+  }>(`/series/${encodeURIComponent(seriesId)}/observations`, signal);
+}
+
+export function compareEconomiaCountries(
+  indicatorId: string,
+  entitySlugs: string[],
+  signal?: AbortSignal
+) {
+  const sp = new URLSearchParams({
+    indicator: indicatorId,
+    entities: entitySlugs.join(','),
+  });
+  return ecoGet<EconomiaComparisonPayload>(`/compare?${sp.toString()}`, signal);
+}
+
+export function getEconomiaRankings(
+  params: {
+    indicator: string;
+    direction?: 'desc' | 'asc';
+    region?: string;
+    period?: string;
+    limit?: number;
+  },
+  signal?: AbortSignal
+) {
+  const sp = new URLSearchParams({ indicator: params.indicator });
+  if (params.direction) sp.set('direction', params.direction);
+  if (params.region && params.region !== 'all') sp.set('region', params.region);
+  if (params.period && params.period !== 'latest') sp.set('period', params.period);
+  if (params.limit) sp.set('limit', String(params.limit));
+  return ecoGet<EconomiaRankingPayload>(`/rankings?${sp.toString()}`, signal);
+}
+
+export function getEconomiaDevelopments(limit = 40, signal?: AbortSignal) {
+  return ecoGet<{ items: EconomiaDevelopmentItem[] }>(`/developments?limit=${limit}`, signal);
+}
+
+export function getEconomiaSources(signal?: AbortSignal) {
+  return ecoGet<{
+    totals: EconomiaGlobalTotals;
+    providers: EconomiaProviderRecord[];
+    datasets: EconomiaDatasetRecord[];
+    recentJobs: EconomiaIngestionJobRecord[];
+  }>('/sources', signal);
+}
+
+export function getEconomiaExportUrl(seriesId: string): string {
+  return `${API_BASE}/export?seriesId=${encodeURIComponent(seriesId)}`;
+}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   LayoutGrid,
@@ -10,6 +11,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { NM_MOTION_EASE, backdropVariants, sheetVariants } from '../../motion';
 import type { NorthManIndexData } from '../../types/terminal';
 import type {
   HeatmapApiResponse,
@@ -1251,8 +1253,15 @@ export function SectorHeatmap({
       </div>
 
       {/* Mobile Tap-to-Inspect Drawer Strip (renders when a tile is tapped on compact screens) */}
-      {compact && hovered && (
-        <div className="rounded border border-nm-border bg-nm-bg-secondary p-3 flex items-center justify-between gap-3">
+      <AnimatePresence initial={false}>
+        {compact && hovered && (
+          <motion.div
+            key="heatmap-inspect-strip"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0, transition: { duration: 0.18, ease: NM_MOTION_EASE.settle } }}
+            exit={{ opacity: 0, y: 4, transition: { duration: 0.12, ease: NM_MOTION_EASE.exit } }}
+            className="rounded border border-nm-border bg-nm-bg-secondary p-3 flex items-center justify-between gap-3"
+          >
           {hovered.kind === 'stock' ? (
             <>
               <div className="min-w-0">
@@ -1312,8 +1321,9 @@ export function SectorHeatmap({
               </Link>
             </>
           )}
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Bottom Dynamic Return Scale Legend + Market Breadth */}
       <div
@@ -1391,19 +1401,30 @@ export function SectorHeatmap({
       )}
 
       {/* Mobile Advanced Filters Bottom Sheet */}
-      {compact && filtersOpen && (
-        <div
-          className="nm-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-[2px]"
-          onClick={() => setFiltersOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Heatmap filters"
-            data-testid="heatmap-filters-sheet"
-            onClick={(e) => e.stopPropagation()}
-            className="nm-sheet-in w-full max-w-lg rounded-t-xl border-t border-nm-border bg-nm-bg-card px-4 pt-3.5 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl space-y-4 max-h-[85dvh] overflow-y-auto"
+      <AnimatePresence>
+        {compact && filtersOpen && (
+          <motion.div
+            key="heatmap-filters-backdrop"
+            variants={backdropVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setFiltersOpen(false)}
           >
+            <motion.div
+              key="heatmap-filters-sheet"
+              variants={sheetVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Heatmap filters"
+              data-testid="heatmap-filters-sheet"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-t-xl border-t border-nm-border bg-nm-bg-card px-4 pt-3.5 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl space-y-4 max-h-[85dvh] overflow-y-auto"
+            >
             <div className="flex items-center justify-between border-b border-nm-border-subtle pb-2.5">
               <div>
                 <h3 className="text-sm font-semibold text-nm-text-primary">Heatmap Filters</h3>
@@ -1571,9 +1592,10 @@ export function SectorHeatmap({
                 Apply &amp; Close
               </button>
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }

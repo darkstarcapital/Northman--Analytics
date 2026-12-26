@@ -279,6 +279,283 @@
   background-image: none !important;
 }
 
+/* =========================================================================
+   Signature Border Light Sweep (single-shot on hover/focus/active — never idle)
+   ========================================================================= */
+.nm-border-sweep {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.nm-border-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transform: translate3d(-135%, 0, 0) skewX(-20deg);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(5, 150, 105, 0.08) 38%,
+    rgba(5, 150, 105, 0.2) 50%,
+    rgba(5, 150, 105, 0.08) 62%,
+    transparent 100%
+  );
+}
+
+.dark .nm-border-sweep::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 208, 132, 0.09) 38%,
+    rgba(0, 208, 132, 0.22) 50%,
+    rgba(0, 208, 132, 0.09) 62%,
+    transparent 100%
+  );
+}
+
+.nm-border-sweep-blue::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(37, 99, 235, 0.08) 38%,
+    rgba(37, 99, 235, 0.18) 50%,
+    rgba(37, 99, 235, 0.08) 62%,
+    transparent 100%
+  );
+}
+
+.dark .nm-border-sweep-blue::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(59, 130, 246, 0.09) 38%,
+    rgba(59, 130, 246, 0.22) 50%,
+    rgba(59, 130, 246, 0.09) 62%,
+    transparent 100%
+  );
+}
+
+.nm-border-sweep-amber::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(217, 119, 6, 0.08) 38%,
+    rgba(217, 119, 6, 0.18) 50%,
+    rgba(217, 119, 6, 0.08) 62%,
+    transparent 100%
+  );
+}
+
+.dark .nm-border-sweep-amber::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(234, 179, 72, 0.09) 38%,
+    rgba(234, 179, 72, 0.22) 50%,
+    rgba(234, 179, 72, 0.09) 62%,
+    transparent 100%
+  );
+}
+
+@keyframes nm-sweep-once {
+  0% {
+    opacity: 0;
+    transform: translate3d(-135%, 0, 0) skewX(-20deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(145%, 0, 0) skewX(-20deg);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nm-border-sweep:not(:disabled):not([aria-disabled="true"]):hover::after {
+    animation: nm-sweep-once 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+.nm-border-sweep:not(:disabled):not([aria-disabled="true"]):focus-visible::after,
+.nm-border-sweep:not(:disabled):not([aria-disabled="true"]):active::after {
+  animation: nm-sweep-once 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* =========================================================================
+   Launcher Icon Micro-Interactions (single-shot on hover/focus/active)
+   ========================================================================= */
+@keyframes nm-icon-lift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  45% { transform: translate3d(0, -2px, 0) scale(1.06); }
+  100% { transform: translate3d(0, -1px, 0) scale(1.03); }
+}
+
+@keyframes nm-icon-turn {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(12deg) scale(1.05); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+@keyframes nm-icon-glide-up {
+  0% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(1.5px, -2px, 0); }
+  100% { transform: translate3d(0.5px, -0.5px, 0); }
+}
+
+@keyframes nm-icon-tilt {
+  0% { transform: rotate(0deg); }
+  35% { transform: rotate(-6deg) translate3d(0, -1px, 0); }
+  70% { transform: rotate(4deg); }
+  100% { transform: rotate(0deg); }
+}
+
+@keyframes nm-icon-radar {
+  0% { transform: rotate(0deg) scale(1); }
+  55% { transform: rotate(22deg) scale(1.05); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+@keyframes nm-icon-beat {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes nm-icon-globe-nudge {
+  0% { transform: rotate(0deg); }
+  55% { transform: rotate(18deg) scale(1.04); }
+  100% { transform: rotate(0deg); }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .nm-icon-stocks { animation: nm-icon-lift 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-pie { animation: nm-icon-turn 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-bars { animation: nm-icon-lift 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-landmark { animation: nm-icon-lift 250ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-trend { animation: nm-icon-glide-up 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-risk { animation: nm-icon-tilt 300ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-scan { animation: nm-icon-radar 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-ipo { animation: nm-icon-lift 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-globe { animation: nm-icon-globe-nudge 340ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-news { animation: nm-icon-tilt 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-activity { animation: nm-icon-beat 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-learn { animation: nm-icon-tilt 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .group:hover .nm-icon-portfolio { animation: nm-icon-lift 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+}
+
+.group:focus-visible .nm-icon-stocks,
+.group:active .nm-icon-stocks { animation: nm-icon-lift 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-pie,
+.group:active .nm-icon-pie { animation: nm-icon-turn 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-bars,
+.group:active .nm-icon-bars { animation: nm-icon-lift 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-landmark,
+.group:active .nm-icon-landmark { animation: nm-icon-lift 230ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-trend,
+.group:active .nm-icon-trend { animation: nm-icon-glide-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-risk,
+.group:active .nm-icon-risk { animation: nm-icon-tilt 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-scan,
+.group:active .nm-icon-scan { animation: nm-icon-radar 280ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-ipo,
+.group:active .nm-icon-ipo { animation: nm-icon-lift 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-globe,
+.group:active .nm-icon-globe { animation: nm-icon-globe-nudge 300ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-news,
+.group:active .nm-icon-news { animation: nm-icon-tilt 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-activity,
+.group:active .nm-icon-activity { animation: nm-icon-beat 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-learn,
+.group:active .nm-icon-learn { animation: nm-icon-tilt 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.group:focus-visible .nm-icon-portfolio,
+.group:active .nm-icon-portfolio { animation: nm-icon-lift 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+/* =========================================================================
+   Genuine Price-Change Illumination (numeric value only, never fake ticks)
+   ========================================================================= */
+@keyframes nm-price-flash-up {
+  0% {
+    background-color: rgba(5, 150, 105, 0.22);
+    color: var(--nm-green);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes nm-price-flash-down {
+  0% {
+    background-color: rgba(220, 38, 38, 0.2);
+    color: var(--nm-red);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.dark .nm-price-flash-up {
+  animation: nm-price-flash-up-dark 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dark .nm-price-flash-down {
+  animation: nm-price-flash-down-dark 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes nm-price-flash-up-dark {
+  0% {
+    background-color: rgba(0, 208, 132, 0.24);
+    color: var(--nm-green);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes nm-price-flash-down-dark {
+  0% {
+    background-color: rgba(240, 79, 110, 0.24);
+    color: var(--nm-red);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.nm-price-flash-up {
+  animation: nm-price-flash-up 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nm-price-flash-down {
+  animation: nm-price-flash-down 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* =========================================================================
+   Chart Initial Left-to-Right Reveal (GPU clip-path, zero value distortion)
+   ========================================================================= */
+@keyframes nm-chart-reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.5;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+.nm-chart-reveal {
+  animation: nm-chart-reveal 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+
 /* Seamless optical blending for the actual NorthMan logo mark (no white box) */
 .nm-brand-logo {
   mix-blend-mode: multiply;
@@ -631,8 +908,16 @@
   .nm-msg-enter,
   .nm-menu-in,
   .nm-sheet-in,
-  .nm-working-dot {
+  .nm-working-dot,
+  .nm-chart-reveal,
+  .nm-price-flash-up,
+  .nm-price-flash-down,
+  .nm-border-sweep::after {
     animation: none !important;
+  }
+
+  .nm-border-sweep::after {
+    display: none !important;
   }
 
   .nm-interactive:active,
@@ -662,8 +947,16 @@ html[data-reduced-motion="true"] .nm-interactive-subtle:active {
 }
 
 html[data-reduced-motion="true"] .nm-ticker-track,
-html[data-reduced-motion="true"] .nm-working-dot {
+html[data-reduced-motion="true"] .nm-working-dot,
+html[data-reduced-motion="true"] .nm-chart-reveal,
+html[data-reduced-motion="true"] .nm-price-flash-up,
+html[data-reduced-motion="true"] .nm-price-flash-down,
+html[data-reduced-motion="true"] .nm-border-sweep::after {
   animation: none !important;
+}
+
+html[data-reduced-motion="true"] .nm-border-sweep::after {
+  display: none !important;
 }
 
 html[data-reduced-motion="true"] .nm-ticker-container {

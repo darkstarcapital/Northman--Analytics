@@ -26,6 +26,7 @@ export interface QuickAccessItem {
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   accentClass: string;
   glowVariant?: 'emerald' | 'blue' | 'amber';
+  iconMotionClass?: string;
   featured?: boolean;
 }
 
@@ -38,6 +39,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: CandlestickChart,
     accentClass: 'text-nm-green',
     glowVariant: 'emerald',
+    iconMotionClass: 'nm-icon-stocks',
     featured: true,
   },
   {
@@ -47,6 +49,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: PieChart,
     accentClass: 'text-nm-green',
     glowVariant: 'emerald',
+    iconMotionClass: 'nm-icon-pie',
   },
   {
     id: 'etfs',
@@ -55,6 +58,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: BarChart3,
     accentClass: 'text-nm-blue',
     glowVariant: 'blue',
+    iconMotionClass: 'nm-icon-bars',
   },
   {
     id: 'debt-securities',
@@ -63,6 +67,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: Landmark,
     accentClass: 'text-nm-text-secondary',
     glowVariant: 'emerald',
+    iconMotionClass: 'nm-icon-landmark',
   },
   {
     id: 'fixed-income',
@@ -71,6 +76,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: TrendingUp,
     accentClass: 'text-nm-green',
     glowVariant: 'emerald',
+    iconMotionClass: 'nm-icon-trend',
   },
   {
     id: 'riskray',
@@ -79,6 +85,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: ShieldAlert,
     accentClass: 'text-nm-amber',
     glowVariant: 'amber',
+    iconMotionClass: 'nm-icon-risk',
   },
   {
     id: 'shark-lens',
@@ -87,6 +94,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: Radar,
     accentClass: 'text-nm-green',
     glowVariant: 'emerald',
+    iconMotionClass: 'nm-icon-scan',
   },
   {
     id: 'ipo-centre',
@@ -95,6 +103,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: Building2,
     accentClass: 'text-nm-blue',
     glowVariant: 'blue',
+    iconMotionClass: 'nm-icon-ipo',
   },
   {
     id: 'global-markets',
@@ -103,6 +112,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: Globe,
     accentClass: 'text-nm-text-secondary',
     glowVariant: 'blue',
+    iconMotionClass: 'nm-icon-globe',
   },
   {
     id: 'news',
@@ -111,6 +121,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: Newspaper,
     accentClass: 'text-nm-blue',
     glowVariant: 'blue',
+    iconMotionClass: 'nm-icon-news',
   },
   {
     id: 'paper-trading',
@@ -119,6 +130,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: Activity,
     accentClass: 'text-nm-green',
     glowVariant: 'emerald',
+    iconMotionClass: 'nm-icon-activity',
   },
   {
     id: 'learning',
@@ -127,6 +139,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: GraduationCap,
     accentClass: 'text-nm-green',
     glowVariant: 'emerald',
+    iconMotionClass: 'nm-icon-learn',
   },
   {
     id: 'portfolio',
@@ -135,6 +148,7 @@ export const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
     icon: Briefcase,
     accentClass: 'text-nm-amber',
     glowVariant: 'amber',
+    iconMotionClass: 'nm-icon-portfolio',
   },
 ];
 
@@ -156,6 +170,13 @@ export function QuickAccessLauncher({ className }: { className?: string }) {
                 ? 'nm-interactive-amber'
                 : 'nm-interactive';
 
+          const sweepClass =
+            item.glowVariant === 'blue'
+              ? 'nm-border-sweep nm-border-sweep-blue'
+              : item.glowVariant === 'amber'
+                ? 'nm-border-sweep nm-border-sweep-amber'
+                : 'nm-border-sweep';
+
           if (item.featured) {
             return (
               <Link
@@ -164,21 +185,28 @@ export function QuickAccessLauncher({ className }: { className?: string }) {
                 data-testid={`quick-access-${item.id}`}
                 aria-label={`${item.label} — ${item.subtitle ?? 'Open module'}`}
                 className={cn(
-                  'group nm-interactive-featured col-span-2 row-span-2 flex min-w-0 flex-col justify-between rounded-xl border border-nm-green/35 p-3 min-[380px]:p-3.5 md:p-4',
+                  'group nm-interactive-featured nm-border-sweep col-span-2 row-span-2 flex min-w-0 flex-col justify-between rounded-xl border border-nm-green/35 p-3 min-[380px]:p-3.5 md:p-4',
                   'bg-gradient-to-br from-nm-green/[0.11] via-nm-bg-card to-nm-bg-card dark:from-nm-green/[0.13] dark:via-nm-bg-card dark:to-nm-bg-elevated/90',
+                  'hover:-translate-y-0.5 motion-reduce:hover:translate-y-0',
                   'shadow-[0_1px_2px_rgba(15,23,42,0.06),0_8px_20px_-14px_rgba(5,150,105,0.45)] dark:shadow-[0_10px_28px_-16px_rgba(0,208,132,0.42)]'
                 )}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="inline-flex h-10 w-10 min-[380px]:h-11 min-[380px]:w-11 shrink-0 items-center justify-center rounded-lg border border-nm-green/25 bg-nm-green/[0.12] text-nm-green">
-                    <Icon className="h-[22px] w-[22px] min-[380px]:h-6 min-[380px]:w-6" aria-hidden={true} />
+                <div className="relative z-10 flex items-start justify-between gap-2">
+                  <span className="inline-flex h-10 w-10 min-[380px]:h-11 min-[380px]:w-11 shrink-0 items-center justify-center rounded-lg border border-nm-green/25 bg-nm-green/[0.12] text-nm-green transition-colors duration-200 group-hover:border-nm-green/45 group-hover:bg-nm-green/[0.18]">
+                    <Icon
+                      className={cn(
+                        'h-[22px] w-[22px] min-[380px]:h-6 min-[380px]:w-6',
+                        item.iconMotionClass
+                      )}
+                      aria-hidden={true}
+                    />
                   </span>
-                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-nm-green/80 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-nm-green">
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-nm-green/80 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-nm-green motion-reduce:transform-none">
                     <ArrowUpRight className="h-4 w-4" aria-hidden={true} />
                   </span>
                 </div>
 
-                <div className="mt-2 min-w-0 space-y-0.5">
+                <div className="relative z-10 mt-2 min-w-0 space-y-0.5">
                   <div className="text-[15px] min-[380px]:text-base md:text-[17px] font-semibold tracking-tight text-nm-text-primary leading-tight">
                     {item.label}
                   </div>
@@ -200,18 +228,22 @@ export function QuickAccessLauncher({ className }: { className?: string }) {
               className={cn(
                 'group flex min-w-0 min-h-[60px] flex-col items-center justify-center gap-1 rounded-lg border border-nm-border-subtle bg-nm-bg-card px-1 py-2 text-center',
                 glowClass,
+                sweepClass,
                 'md:min-h-[48px] md:flex-row md:justify-start md:gap-2 md:rounded-md md:px-2.5 md:py-2 md:text-left'
               )}
             >
               <span
                 className={cn(
-                  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-nm-bg-secondary/90 transition-colors duration-150 group-hover:bg-nm-bg-elevated md:h-6 md:w-6',
+                  'relative z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-nm-bg-secondary/90 transition-colors duration-150 group-hover:bg-nm-bg-elevated md:h-6 md:w-6',
                   item.accentClass
                 )}
               >
-                <Icon className="h-[17px] w-[17px] md:h-[15px] md:w-[15px]" aria-hidden={true} />
+                <Icon
+                  className={cn('h-[17px] w-[17px] md:h-[15px] md:w-[15px]', item.iconMotionClass)}
+                  aria-hidden={true}
+                />
               </span>
-              <span className="max-w-full break-words text-[9.5px] min-[360px]:text-[10px] min-[390px]:text-[10.5px] font-medium leading-[1.15] text-nm-text-primary md:text-[11.5px] md:leading-tight md:truncate">
+              <span className="relative z-10 max-w-full break-words text-[9.5px] min-[360px]:text-[10px] min-[390px]:text-[10.5px] font-medium leading-[1.15] text-nm-text-primary md:text-[11.5px] md:leading-tight md:truncate">
                 {item.label}
               </span>
             </Link>
