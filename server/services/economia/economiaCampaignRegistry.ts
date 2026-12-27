@@ -1,0 +1,469 @@
+import type {
+  EconomiaCampaignProfile,
+  EconomiaCategoryId,
+} from '../../../src/types/economia.ts';
+import { CURATED_EUROSTAT_INDICATORS } from './providers/eurostatAdapter.ts';
+import { CURATED_ILOSTAT_SERIES } from './providers/ilostatAdapter.ts';
+import { CURATED_UN_SDG_SERIES } from './providers/unStatsAdapter.ts';
+import { CURATED_WHO_INDICATORS } from './providers/whoAdapter.ts';
+
+export interface CampaignTaskSpec {
+  seq: number;
+  priorityScore: number;
+  providerId: string;
+  taskType: 'health' | 'discovery' | 'observations';
+  categoryId: EconomiaCategoryId | null;
+  indicatorCode: string | null;
+  entityFilter: string[] | null;
+  startYear: number | null;
+  endYear: number | null;
+  maxAttempts: number;
+  importance: number; // 1..10
+  countryBreadth: number; // 1..10
+  openLicense: boolean;
+  quotaCost: number; // 1..5
+  note?: string;
+}
+
+export interface UnavailableProviderEntry {
+  providerId: string;
+  category: 'upstream_outage' | 'metadata_only' | 'requires_credentials' | 'planned';
+  reason: string;
+}
+
+/**
+ * Profile C (on-demand lazy fetch) operational policy.
+ */
+export const ON_DEMAND_POLICY = {
+  maxLiveCallsPerMinute: 12,
+  negativeCacheTtlMs: 15 * 60_000,
+  defaultStartYear: 2005,
+  inFlightDeduplication: true,
+} as const;
+
+export const UNAVAILABLE_PROVIDERS: UnavailableProviderEntry[] = [
+  {
+    providerId: 'bis',
+    category: 'upstream_outage',
+    reason: 'BIS SDMX v2 API returned HTTP 503 (temporarily unavailable) during live verification.',
+  },
+  {
+    providerId: 'oecd',
+    category: 'metadata_only',
+    reason: 'OECD SDMX metadata/dataflow discovery works; sample observation query returned HTTP 404 NoResultsFound. No bulk observation fetch enabled.',
+  },
+  {
+    providerId: 'un_comtrade',
+    category: 'requires_credentials',
+    reason: 'Requires free-tier UN_COMTRADE_API_KEY (500 calls/day limit; bulk/async strictly disabled).',
+  },
+  {
+    providerId: 'wto',
+    category: 'requires_credentials',
+    reason: 'Requires free-tier WTO_API_KEY (1 req/sec on /data).',
+  },
+  {
+    providerId: 'faostat',
+    category: 'requires_credentials',
+    reason: 'Requires FAOSTAT_USERNAME + FAOSTAT_PASSWORD (or FAOSTAT_API_TOKEN) for authenticated access.',
+  },
+  {
+    providerId: 'national_offices',
+    category: 'planned',
+    reason: 'Framework placeholder for future direct national statistical office connectors.',
+  },
+];
+
+interface IndicatorSeed {
+  providerId: string;
+  code: string;
+  categoryId: EconomiaCategoryId;
+  importance: number; // 1..10
+  countryBreadth: number; // 1..10
+  defaultStartYear: number;
+  openLicense: boolean;
+  quotaCost: number;
+  tier: 'core' | 'extended';
+  note?: string;
+}
+
+/**
+ * Core Global Macroeconomic Catalogue (Categories 1–7) across verified live providers.
+ * Regression baseline GDP / GDP growth / GDP-per-capita stay first.
+ */
+const CORE_INDICATORS: IndicatorSeed[] = [
+  // Category 1 — National Accounts (World Bank baseline first)
+  { providerId: 'world_bank', code: 'NY.GDP.MKTP.CD', categoryId: 'national-accounts', importance: 10, countryBreadth: 10, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core', note: 'Baseline GDP (current US$)' },
+  { providerId: 'world_bank', code: 'NY.GDP.MKTP.KD.ZG', categoryId: 'national-accounts', importance: 10, countryBreadth: 10, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core', note: 'Baseline GDP growth (annual %)' },
+  { providerId: 'world_bank', code: 'NY.GDP.PCAP.CD', categoryId: 'national-accounts', importance: 10, countryBreadth: 10, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core', note: 'Baseline GDP per capita (current US$)' },
+  { providerId: 'world_bank', code: 'NY.GDP.MKTP.PP.CD', categoryId: 'national-accounts', importance: 9, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'NY.GNP.PCAP.PP.CD', categoryId: 'national-accounts', importance: 8, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+
+  // Category 2 — Inflation & Prices
+  { providerId: 'world_bank', code: 'FP.CPI.TOTL.ZG', categoryId: 'inflation-prices', importance: 10, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+
+  // Category 3 — Labour Markets
+  { providerId: 'world_bank', code: 'SL.UEM.TOTL.ZS', categoryId: 'labour-markets', importance: 9, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'SL.UEM.1524.ZS', categoryId: 'labour-markets', importance: 8, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'SL.TLF.CACT.ZS', categoryId: 'labour-markets', importance: 8, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+
+  // Category 4 — Public Finance
+  { providerId: 'world_bank', code: 'GC.DOD.TOTL.GD.ZS', categoryId: 'public-finance', importance: 9, countryBreadth: 8, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'GC.TAX.TOTL.GD.ZS', categoryId: 'public-finance', importance: 8, countryBreadth: 8, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+
+  // Category 5 — External Trade & Balance of Payments
+  { providerId: 'world_bank', code: 'NE.EXP.GNFS.ZS', categoryId: 'external-trade', importance: 9, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'NE.IMP.GNFS.ZS', categoryId: 'external-trade', importance: 9, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'BN.CAB.XOKA.GD.ZS', categoryId: 'external-trade', importance: 9, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'BX.KLT.DINV.WD.GD.ZS', categoryId: 'external-trade', importance: 8, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'FI.RES.TOTL.CD', categoryId: 'external-trade', importance: 8, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+
+  // Category 6 — Demographics & Social Health
+  { providerId: 'world_bank', code: 'SP.POP.TOTL', categoryId: 'demographics', importance: 10, countryBreadth: 10, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'SP.POP.GROW', categoryId: 'demographics', importance: 8, countryBreadth: 10, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'SP.URB.TOTL.IN.ZS', categoryId: 'demographics', importance: 7, countryBreadth: 10, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+  { providerId: 'world_bank', code: 'SP.DYN.LE00.IN', categoryId: 'social-development', importance: 9, countryBreadth: 10, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'core' },
+
+  // Category 7 — Monetary & Core Macro Forecasts (IMF DataMapper)
+  { providerId: 'imf', code: 'NGDP_RPCH', categoryId: 'national-accounts', importance: 10, countryBreadth: 10, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'core' },
+  { providerId: 'imf', code: 'NGDPD', categoryId: 'national-accounts', importance: 9, countryBreadth: 10, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'core' },
+  { providerId: 'imf', code: 'NGDPDPC', categoryId: 'national-accounts', importance: 9, countryBreadth: 10, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'core' },
+  { providerId: 'imf', code: 'PCPIPCH', categoryId: 'inflation-prices', importance: 10, countryBreadth: 10, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'core' },
+  { providerId: 'imf', code: 'LUR', categoryId: 'labour-markets', importance: 9, countryBreadth: 8, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'core' },
+  { providerId: 'imf', code: 'GGXWDG_NGDP', categoryId: 'public-finance', importance: 9, countryBreadth: 9, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'core' },
+  { providerId: 'imf', code: 'GGXCNL_NGDP', categoryId: 'public-finance', importance: 9, countryBreadth: 9, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'core' },
+  { providerId: 'imf', code: 'BCA_NGDPD', categoryId: 'external-trade', importance: 9, countryBreadth: 9, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'core' },
+
+  // Eurostat core EU/EEA harmonized macro indicators
+  ...CURATED_EUROSTAT_INDICATORS.slice(0, 4).map((e) => ({
+    providerId: 'eurostat',
+    code: e.code,
+    categoryId:
+      e.code === 'nama_10_gdp'
+        ? ('national-accounts' as EconomiaCategoryId)
+        : e.code === 'prc_hicp_aind'
+          ? ('inflation-prices' as EconomiaCategoryId)
+          : e.code === 'une_rt_a'
+            ? ('labour-markets' as EconomiaCategoryId)
+            : ('public-finance' as EconomiaCategoryId),
+    importance: 8,
+    countryBreadth: 6,
+    defaultStartYear: 2015,
+    openLicense: true,
+    quotaCost: 2,
+    tier: 'core' as const,
+  })),
+
+  // WHO GHO core health indicators
+  ...CURATED_WHO_INDICATORS.slice(0, 3).map((w) => ({
+    providerId: 'who_gho',
+    code: w.code,
+    categoryId: 'social-development' as EconomiaCategoryId,
+    importance: 8,
+    countryBreadth: 9,
+    defaultStartYear: 2000,
+    openLicense: true,
+    quotaCost: 2,
+    tier: 'core' as const,
+  })),
+
+  // ILOSTAT core labour series (filtered CSV API)
+  ...CURATED_ILOSTAT_SERIES.slice(0, 3).map((s) => ({
+    providerId: 'ilostat',
+    code: s.code,
+    categoryId: 'labour-markets' as EconomiaCategoryId,
+    importance: 8,
+    countryBreadth: 8,
+    defaultStartYear: 2005,
+    openLicense: true,
+    quotaCost: 3,
+    tier: 'core' as const,
+  })),
+
+  // UN SDG core series (bounded M49 total slices)
+  ...CURATED_UN_SDG_SERIES.slice(0, 2).map((s) => ({
+    providerId: 'un_sdg',
+    code: s.code,
+    categoryId:
+      s.code === 'EG_ACS_ELEC'
+        ? ('infrastructure-energy' as EconomiaCategoryId)
+        : ('social-development' as EconomiaCategoryId),
+    importance: 7,
+    countryBreadth: 8,
+    defaultStartYear: 2005,
+    openLicense: true,
+    quotaCost: 3,
+    tier: 'core' as const,
+  })),
+];
+
+/**
+ * Extended Global Catalogue — banking, industry, agriculture, energy,
+ * environment, digital/telecom, health expenditure, and deeper EU/IMF/ILO series.
+ */
+const EXTENDED_INDICATORS: IndicatorSeed[] = [
+  // Monetary & Banking
+  { providerId: 'world_bank', code: 'FR.INR.LEND', categoryId: 'monetary-banking-policy', importance: 7, countryBreadth: 7, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'FM.LBL.BMNY.GD.ZS', categoryId: 'monetary-banking-policy', importance: 7, countryBreadth: 8, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'FS.AST.PRVT.GD.ZS', categoryId: 'financial-system', importance: 7, countryBreadth: 8, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  // Labour gender breakdown
+  { providerId: 'world_bank', code: 'SL.UEM.TOTL.MA.ZS', categoryId: 'labour-markets', importance: 6, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'SL.UEM.TOTL.FE.ZS', categoryId: 'labour-markets', importance: 6, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  // Industry, Agriculture & Services
+  { providerId: 'world_bank', code: 'NV.AGR.TOTL.ZS', categoryId: 'industry-production', importance: 7, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'NV.IND.MANF.ZS', categoryId: 'industry-production', importance: 7, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'NV.SRV.TOTL.ZS', categoryId: 'industry-production', importance: 6, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  // Energy, Renewables & Environment
+  { providerId: 'world_bank', code: 'EG.ELC.ACCS.ZS', categoryId: 'infrastructure-energy', importance: 7, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'EG.FEC.RNEW.ZS', categoryId: 'infrastructure-energy', importance: 8, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'EN.GHG.CO2.PC.CE.AR5', categoryId: 'environment-resources', importance: 8, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  // Social Development & Technology
+  { providerId: 'world_bank', code: 'SE.ADT.LITR.ZS', categoryId: 'social-development', importance: 6, countryBreadth: 7, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'SI.POV.DDAY', categoryId: 'social-development', importance: 7, countryBreadth: 7, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'IT.NET.USER.ZS', categoryId: 'technology-innovation', importance: 7, countryBreadth: 9, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+  { providerId: 'world_bank', code: 'GB.XPD.RSDV.GD.ZS', categoryId: 'technology-innovation', importance: 7, countryBreadth: 6, defaultStartYear: 2000, openLicense: true, quotaCost: 1, tier: 'extended' },
+
+  // Expanded IMF DataMapper series
+  { providerId: 'imf', code: 'PPPGDP', categoryId: 'national-accounts', importance: 7, countryBreadth: 10, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'extended' },
+  { providerId: 'imf', code: 'PCPIEPCH', categoryId: 'inflation-prices', importance: 7, countryBreadth: 10, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'extended' },
+  { providerId: 'imf', code: 'BCA', categoryId: 'external-trade', importance: 7, countryBreadth: 9, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'extended' },
+  { providerId: 'imf', code: 'GGX_GDP', categoryId: 'public-finance', importance: 7, countryBreadth: 9, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'extended' },
+  { providerId: 'imf', code: 'NGDPRPC_PCH', categoryId: 'national-accounts', importance: 6, countryBreadth: 9, defaultStartYear: 2000, openLicense: false, quotaCost: 1, tier: 'extended' },
+
+  // Expanded Eurostat series
+  ...CURATED_EUROSTAT_INDICATORS.slice(4).map((e) => ({
+    providerId: 'eurostat',
+    code: e.code,
+    categoryId:
+      e.code === 'demo_pjan'
+        ? ('demographics' as EconomiaCategoryId)
+        : e.code === 'nrg_ind_ren'
+          ? ('infrastructure-energy' as EconomiaCategoryId)
+          : e.code === 'nama_10_exi_p6'
+            ? ('external-trade' as EconomiaCategoryId)
+            : ('public-finance' as EconomiaCategoryId),
+    importance: 7,
+    countryBreadth: 6,
+    defaultStartYear: 2015,
+    openLicense: true,
+    quotaCost: 2,
+    tier: 'extended' as const,
+  })),
+
+  // Remaining WHO / ILOSTAT / UN SDG curated series
+  ...CURATED_WHO_INDICATORS.slice(3).map((w) => ({
+    providerId: 'who_gho',
+    code: w.code,
+    categoryId: 'social-development' as EconomiaCategoryId,
+    importance: 7,
+    countryBreadth: 9,
+    defaultStartYear: 2000,
+    openLicense: true,
+    quotaCost: 2,
+    tier: 'extended' as const,
+  })),
+  ...CURATED_ILOSTAT_SERIES.slice(3).map((s) => ({
+    providerId: 'ilostat',
+    code: s.code,
+    categoryId: 'labour-markets' as EconomiaCategoryId,
+    importance: 6,
+    countryBreadth: 8,
+    defaultStartYear: 2005,
+    openLicense: true,
+    quotaCost: 3,
+    tier: 'extended' as const,
+  })),
+  ...CURATED_UN_SDG_SERIES.slice(2).map((s) => ({
+    providerId: 'un_sdg',
+    code: s.code,
+    categoryId: 'social-development' as EconomiaCategoryId,
+    importance: 6,
+    countryBreadth: 8,
+    defaultStartYear: 2005,
+    openLicense: true,
+    quotaCost: 3,
+    tier: 'extended' as const,
+  })),
+];
+
+const BASELINE_REGRESSION_IDS = new Set([
+  'world_bank:NY.GDP.MKTP.CD',
+  'world_bank:NY.GDP.MKTP.KD.ZG',
+  'world_bank:NY.GDP.PCAP.CD',
+]);
+
+export function computeTaskPriorityScore(input: {
+  importance: number;
+  countryBreadth: number;
+  openLicense: boolean;
+  quotaCost: number;
+  alreadyPopulated: boolean;
+  isBaseline: boolean;
+  taskType: 'health' | 'discovery' | 'observations';
+}): number {
+  if (input.taskType === 'health') return 1000;
+  if (input.taskType === 'discovery') return 850;
+  let score = input.importance * 20 + input.countryBreadth * 12;
+  if (input.openLicense) score += 15;
+  score -= input.quotaCost * 6;
+  if (input.isBaseline) score += 200;
+  if (input.alreadyPopulated && !input.isBaseline) score -= 45;
+  return score;
+}
+
+export function buildCampaignTasks(
+  profile: EconomiaCampaignProfile,
+  options: {
+    providerFilter?: string[];
+    entityFilter?: string[];
+    startYear?: number;
+    endYear?: number;
+    populatedIds?: Set<string>;
+    includeDiscovery?: boolean;
+  } = {}
+): CampaignTaskSpec[] {
+  const allowedProviders =
+    options.providerFilter && options.providerFilter.length > 0
+      ? new Set(options.providerFilter.map((p) => p.trim().toLowerCase()))
+      : null;
+  const populatedIds = options.populatedIds ?? new Set<string>();
+  const includeDiscovery = options.includeDiscovery !== false;
+
+  const seeds: IndicatorSeed[] =
+    profile === 'extended'
+      ? [...CORE_INDICATORS, ...EXTENDED_INDICATORS]
+      : profile === 'core'
+        ? [...CORE_INDICATORS]
+        : [];
+
+  const filteredSeeds = seeds.filter(
+    (s) => !allowedProviders || allowedProviders.has(s.providerId)
+  );
+
+  // Determine which live observation providers are included in this plan
+  const activeProviders = new Set<string>(filteredSeeds.map((s) => s.providerId));
+  // Keep metadata-only OECD discovery in plan when no narrower filter excludes it
+  const discoveryProviders = new Set<string>(activeProviders);
+  if (includeDiscovery && (!allowedProviders || allowedProviders.has('oecd'))) {
+    discoveryProviders.add('oecd');
+  }
+
+  const healthProviders = Array.from(
+    new Set([...activeProviders, ...discoveryProviders])
+  ).sort();
+
+  const tasks: CampaignTaskSpec[] = [];
+  let seq = 1;
+
+  for (const pid of healthProviders) {
+    tasks.push({
+      seq: seq++,
+      priorityScore: computeTaskPriorityScore({
+        importance: 10,
+        countryBreadth: 10,
+        openLicense: true,
+        quotaCost: 1,
+        alreadyPopulated: false,
+        isBaseline: false,
+        taskType: 'health',
+      }),
+      providerId: pid,
+      taskType: 'health',
+      categoryId: null,
+      indicatorCode: null,
+      entityFilter: null,
+      startYear: null,
+      endYear: null,
+      maxAttempts: 2,
+      importance: 10,
+      countryBreadth: 10,
+      openLicense: true,
+      quotaCost: 1,
+    });
+  }
+
+  if (includeDiscovery) {
+    for (const pid of Array.from(discoveryProviders).sort()) {
+      tasks.push({
+        seq: seq++,
+        priorityScore: computeTaskPriorityScore({
+          importance: 8,
+          countryBreadth: 10,
+          openLicense: true,
+          quotaCost: 1,
+          alreadyPopulated: false,
+          isBaseline: false,
+          taskType: 'discovery',
+        }),
+        providerId: pid,
+        taskType: 'discovery',
+        categoryId: null,
+        indicatorCode: null,
+        entityFilter: null,
+        startYear: null,
+        endYear: null,
+        maxAttempts: 2,
+        importance: 8,
+        countryBreadth: 10,
+        openLicense: true,
+        quotaCost: 1,
+        note: pid === 'oecd' ? 'Metadata/dataflow discovery only' : 'Catalogue sync',
+      });
+    }
+  }
+
+  const obsTasks = filteredSeeds.map((seed) => {
+    const id = `${seed.providerId}:${seed.code}`;
+    const isBaseline = BASELINE_REGRESSION_IDS.has(id);
+    const alreadyPopulated = populatedIds.has(id);
+    const priorityScore = computeTaskPriorityScore({
+      importance: seed.importance,
+      countryBreadth: seed.countryBreadth,
+      openLicense: seed.openLicense,
+      quotaCost: seed.quotaCost,
+      alreadyPopulated,
+      isBaseline,
+      taskType: 'observations',
+    });
+    return {
+      priorityScore,
+      seed,
+    };
+  });
+
+  // Sort observation tasks descending by priority score, preserving declaration order on ties
+  obsTasks.sort((a, b) => b.priorityScore - a.priorityScore);
+
+  for (const { seed, priorityScore } of obsTasks) {
+    tasks.push({
+      seq: seq++,
+      priorityScore,
+      providerId: seed.providerId,
+      taskType: 'observations',
+      categoryId: seed.categoryId,
+      indicatorCode: seed.code,
+      entityFilter:
+        options.entityFilter && options.entityFilter.length > 0
+          ? [...options.entityFilter]
+          : null,
+      startYear: options.startYear ?? seed.defaultStartYear,
+      endYear: options.endYear ?? null,
+      maxAttempts: 2,
+      importance: seed.importance,
+      countryBreadth: seed.countryBreadth,
+      openLicense: seed.openLicense,
+      quotaCost: seed.quotaCost,
+      note: seed.note,
+    });
+  }
+
+  return tasks;
+}
+
+export function getRegisteredCatalogIndicators(profile: EconomiaCampaignProfile): string[] {
+  const seeds =
+    profile === 'extended'
+      ? [...CORE_INDICATORS, ...EXTENDED_INDICATORS]
+      : [...CORE_INDICATORS];
+  return seeds.map((s) => `${s.providerId}:${s.code}`);
+}

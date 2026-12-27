@@ -39,6 +39,8 @@ export const IMF_META: EconomiaProviderMeta = {
   },
 };
 
+let imfIndicatorCache: Record<string, DiscoveredIndicator> | null = null;
+
 export const imfAdapter: EconomiaProviderAdapter = {
   meta: IMF_META,
 
@@ -88,6 +90,17 @@ export const imfAdapter: EconomiaProviderAdapter = {
     ];
   },
 
+  async fetchIndicatorMetadata(sourceIndicatorId: string): Promise<DiscoveredIndicator | null> {
+    if (!imfIndicatorCache) {
+      const res = await this.discoverIndicators!();
+      imfIndicatorCache = {};
+      for (const ind of res.indicators) {
+        imfIndicatorCache[ind.sourceIndicatorId] = ind;
+      }
+    }
+    return imfIndicatorCache[sourceIndicatorId] ?? null;
+  },
+
   async discoverIndicators() {
     const res = await economiaFetch(IMF_META.id, `${IMF_DM_BASE}/indicators`, { timeoutMs: 12_000 });
     const json = (await res.json()) as {
@@ -98,13 +111,14 @@ export const imfAdapter: EconomiaProviderAdapter = {
     };
     const entries = Object.entries(json?.indicators ?? {});
     const indicators: DiscoveredIndicator[] = [];
+    const cache: Record<string, DiscoveredIndicator> = {};
 
     for (const [code, meta] of entries) {
       const title = meta?.label?.trim() || code;
       const desc = meta?.description?.trim() || null;
       const unit = meta?.unit?.trim() || null;
       const sourceNote = meta?.source?.trim() || null;
-      indicators.push({
+      const item: DiscoveredIndicator = {
         id: `imf:${code}`,
         providerId: IMF_META.id,
         datasetId: 'imf:datamapper_weo',
@@ -130,8 +144,12 @@ export const imfAdapter: EconomiaProviderAdapter = {
           : IMF_META.attributionText,
         aliases: meta?.dataset ? [meta.dataset, code] : [code],
         dimensionsAvailable: [],
-      });
+      };
+      indicators.push(item);
+      cache[code] = item;
     }
+
+    imfIndicatorCache = cache;
 
     return {
       indicators,
@@ -142,6 +160,9 @@ export const imfAdapter: EconomiaProviderAdapter = {
   },
 
   async fetchObservations({ sourceIndicatorId, entityIds, startYear = 2000, endYear = new Date().getFullYear() + 2 }) {
+    const meta = await this.fetchIndicatorMetadata?.(sourceIndicatorId).catch(() => null);
+    const unit = meta?.unit ?? null;
+    const currency = unit && /US\s?\$|USD|dollar/i.test(unit) ? 'USD' : null;
     const res = await economiaFetch(
       IMF_META.id,
       `${IMF_DM_BASE}/${encodeURIComponent(sourceIndicatorId)}`,
@@ -163,7 +184,6 @@ export const imfAdapter: EconomiaProviderAdapter = {
       const code = countryCodeRaw.toUpperCase();
       if (filterSet && !filterSet.has(code)) continue;
       if (!yearMap || typeof yearMap !== 'object') continue;
-      // Keep clean ISO3 codes + WLD
       if (!/^[A-Z]{3}$/.test(code)) continue;
 
       const entityId = code.toLowerCase();
@@ -173,17 +193,21 @@ export const imfAdapter: EconomiaProviderAdapter = {
       for (const [yrStr, rawVal] of Object.entries(yearMap)) {
         const yr = Number(yrStr);
         if (!Number.isFinite(yr) || yr < startYear || yr > endYear) continue;
-        if (rawVal === null || rawVal === undefined || rawVal === '') continue;
-        const val = Number(rawVal);
-        if (!Number.isFinite(val)) continue;
+        let val: number | null = null;
+        if (rawVal === null || rawVal === undefined || rawVal === '') {
+          val = null;
+        } else {
+          const parsed = Number(rawVal);
+          val = Number.isFinite(parsed) ? parsed : Number.NaN;
+        }
 
         obs.push({
           period: String(yr),
           periodSort: computePeriodSortKey(String(yr)),
           valueNum: val,
           valueText: null,
-          unit: null,
-          currency: null,
+          unit,
+          currency,
           statusFlag: yr > currentYear ? 'projection' : yr === currentYear ? 'estimate' : 'official',
           obsFlags: yr > currentYear ? 'IMF WEO Projection' : null,
           publicationDate: null,
@@ -199,16 +223,16 @@ export const imfAdapter: EconomiaProviderAdapter = {
           entityId,
           providerId: IMF_META.id,
           sourceSeriesId: `${sourceIndicatorId}.${code}`,
-          title: `${sourceIndicatorId} — ${code}`,
+          title: `${meta?.title ?? sourceIndicatorId} — ${code}`,
           frequency: 'Annual',
-          unit: null,
-          currency: null,
+          unit,
+          currency,
           seasonalAdjustment: null,
           methodology: 'IMF DataMapper v1',
           dimensions: {},
           rightsClassification: IMF_META.rightsClassification,
           canExport: false,
-          attributionText: IMF_META.attributionText,
+          attributionText: meta?.attributionText ?? IMF_META.attributionText,
         },
         observations: obs,
       });

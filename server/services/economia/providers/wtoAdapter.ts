@@ -18,6 +18,10 @@ const MIN_REQUEST_INTERVAL_MS = 1_100;
 
 const quotaGuard = new ProviderQuotaGuard('wto', MIN_REQUEST_INTERVAL_MS);
 
+export function getWtoQuotaStatus() {
+  return quotaGuard.getQuotaSnapshot();
+}
+
 function readWtoApiKey(): string | null {
   const key = process.env.WTO_API_KEY?.trim() ?? '';
   return key || null;

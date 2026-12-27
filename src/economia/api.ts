@@ -1,4 +1,8 @@
 import type {
+  EconomiaCampaignPlanSummary,
+  EconomiaCampaignProfile,
+  EconomiaCampaignRecord,
+  EconomiaCampaignStatusPayload,
   EconomiaCategoryId,
   EconomiaComparisonPayload,
   EconomiaCountryDetailPayload,
@@ -194,4 +198,86 @@ export function getEconomiaSources(signal?: AbortSignal) {
 
 export function getEconomiaExportUrl(seriesId: string): string {
   return `${API_BASE}/export?seriesId=${encodeURIComponent(seriesId)}`;
+}
+
+async function ecoAdminFetch<T>(
+  path: string,
+  token: string,
+  init: { method?: 'GET' | 'POST'; body?: Record<string, unknown>; signal?: AbortSignal } = {}
+): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: init.method ?? 'GET',
+    signal: init.signal,
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(init.body ? { body: JSON.stringify(init.body) } : {}),
+  });
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body?.error) msg = body.error;
+    } catch {
+      // keep default msg
+    }
+    const err = new Error(msg) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return (await res.json()) as T;
+}
+
+export function getEconomiaCampaignStatus(token: string, campaignId?: string, signal?: AbortSignal) {
+  const qs = campaignId ? `?campaignId=${encodeURIComponent(campaignId)}` : '';
+  return ecoAdminFetch<EconomiaCampaignStatusPayload>(`/admin/campaign/status${qs}`, token, { signal });
+}
+
+export function getEconomiaCampaignPlan(
+  token: string,
+  profile: EconomiaCampaignProfile = 'core',
+  signal?: AbortSignal
+) {
+  return ecoAdminFetch<EconomiaCampaignPlanSummary>(
+    `/admin/campaign/plan?profile=${encodeURIComponent(profile)}`,
+    token,
+    { signal }
+  );
+}
+
+export function startEconomiaCampaign(
+  token: string,
+  options: { profile: EconomiaCampaignProfile; maxTasks?: number }
+) {
+  return ecoAdminFetch<{ accepted: boolean; campaignId?: string | null }>(
+    '/admin/campaign/start',
+    token,
+    { method: 'POST', body: options }
+  );
+}
+
+export function resumeEconomiaCampaign(token: string, campaignId?: string) {
+  return ecoAdminFetch<{ accepted: boolean; campaignId?: string | null }>(
+    '/admin/campaign/resume',
+    token,
+    { method: 'POST', body: campaignId ? { campaignId } : {} }
+  );
+}
+
+export function pauseEconomiaCampaign(token: string, campaignId?: string) {
+  return ecoAdminFetch<{ campaign: EconomiaCampaignRecord }>(
+    '/admin/campaign/pause',
+    token,
+    { method: 'POST', body: campaignId ? { campaignId } : {} }
+  );
+}
+
+export function cancelEconomiaCampaign(token: string, campaignId?: string) {
+  return ecoAdminFetch<{ campaign: EconomiaCampaignRecord }>(
+    '/admin/campaign/cancel',
+    token,
+    { method: 'POST', body: campaignId ? { campaignId } : {} }
+  );
 }

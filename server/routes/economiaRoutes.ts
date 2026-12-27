@@ -23,7 +23,20 @@ import {
   searchIndicators,
   setProviderEnabled,
 } from '../services/economia/economiaService.ts';
-import { getCountryCoverage, getEntityBySlugOrId } from '../services/economia/economiaStore.ts';
+import {
+  cancelCampaign,
+  getCampaignStatus,
+  pauseCampaign,
+  planCampaign,
+  resumeCampaign,
+  startCampaign,
+} from '../services/economia/economiaCampaign.ts';
+import {
+  getActiveCampaignLock,
+  getCountryCoverage,
+  getEntityBySlugOrId,
+} from '../services/economia/economiaStore.ts';
+import type { EconomiaCampaignProfile } from '../../src/types/economia.ts';
 
 const router = Router();
 
@@ -378,6 +391,191 @@ router.get('/admin/jobs', requireEconomiaAdmin, (_req, res) => {
     res.json({ jobs: listRecentJobs(50) });
   } catch {
     res.status(500).json({ error: 'Failed to load ingestion jobs.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Admin-Only Master Campaign Orchestration Endpoints
+// ---------------------------------------------------------------------------
+
+const adminMutationCooldownMs = 2_000;
+const lastAdminMutationAt = new Map<string, number>();
+
+function checkAdminMutationCooldown(req: Request, res: Response): boolean {
+  const key = req.auth?.email?.toLowerCase() ?? 'unknown';
+  const now = Date.now();
+  const prev = lastAdminMutationAt.get(key) ?? 0;
+  if (now - prev < adminMutationCooldownMs) {
+    res.status(429).json({ error: 'Please wait a moment before issuing another campaign command.' });
+    return false;
+  }
+  lastAdminMutationAt.set(key, now);
+  return true;
+}
+
+function parseCampaignBodyOptions(body: Record<string, unknown> | undefined) {
+  const profile: EconomiaCampaignProfile =
+    body?.profile === 'extended' ? 'extended' : 'core';
+  const providerFilter = Array.isArray(body?.providerFilter)
+    ? body.providerFilter
+        .map((p) => (typeof p === 'string' ? p.trim().toLowerCase() : ''))
+        .filter((p) => /^[a-z0-9_]+$/.test(p))
+        .slice(0, 12)
+    : undefined;
+  const maxTasks =
+    typeof body?.maxTasks === 'number' && Number.isFinite(body.maxTasks)
+      ? Math.min(Math.max(1, Math.floor(body.maxTasks)), 200)
+      : undefined;
+  const maxSeconds =
+    typeof body?.maxSeconds === 'number' && Number.isFinite(body.maxSeconds)
+      ? Math.min(Math.max(10, Math.floor(body.maxSeconds)), 3600)
+      : undefined;
+  const startYear =
+    typeof body?.startYear === 'number' &&
+    Number.isFinite(body.startYear) &&
+    body.startYear >= 1960 &&
+    body.startYear <= new Date().getFullYear()
+      ? Math.floor(body.startYear)
+      : undefined;
+  const endYear =
+    typeof body?.endYear === 'number' &&
+    Number.isFinite(body.endYear) &&
+    body.endYear >= 1960 &&
+    body.endYear <= new Date().getFullYear() + 5
+      ? Math.floor(body.endYear)
+      : undefined;
+  const includeDiscovery =
+    typeof body?.includeDiscovery === 'boolean' ? body.includeDiscovery : true;
+  const campaignId =
+    typeof body?.campaignId === 'string' && /^cmp_[a-z0-9_]+$/i.test(body.campaignId.trim())
+      ? body.campaignId.trim()
+      : undefined;
+
+  return {
+    profile,
+    providerFilter: providerFilter && providerFilter.length > 0 ? providerFilter : undefined,
+    maxTasks,
+    maxSeconds,
+    startYear,
+    endYear,
+    includeDiscovery,
+    campaignId,
+  };
+}
+
+router.get('/admin/campaign/status', requireEconomiaAdmin, (req, res) => {
+  try {
+    const campaignId = sanitizeParam(req.query.campaignId, 80) || undefined;
+    res.json(getCampaignStatus(campaignId));
+  } catch {
+    res.status(500).json({ error: 'Unable to load campaign status.' });
+  }
+});
+
+router.get('/admin/campaign/plan', requireEconomiaAdmin, (req, res) => {
+  try {
+    const rawProfile = sanitizeParam(req.query.profile, 20);
+    const profile: EconomiaCampaignProfile = rawProfile === 'extended' ? 'extended' : 'core';
+    res.json(planCampaign(profile));
+  } catch {
+    res.status(500).json({ error: 'Unable to compute campaign plan.' });
+  }
+});
+
+router.post('/admin/campaign/start', requireEconomiaAdmin, (req, res) => {
+  if (!checkAdminMutationCooldown(req, res)) return;
+  try {
+    const lock = getActiveCampaignLock();
+    if (lock.active) {
+      res.status(409).json({
+        error: `A campaign (${lock.campaignId}) is already running.`,
+        lock,
+      });
+      return;
+    }
+    const opts = parseCampaignBodyOptions(req.body as Record<string, unknown> | undefined);
+    // Start asynchronously in-process so HTTP responds immediately with 202
+    const execution = startCampaign(opts);
+    execution.catch((err) => {
+      console.error('[Economia] Async campaign execution error:', (err as Error).message);
+    });
+    // Wait briefly so DB campaign record/lock is created before replying
+    setTimeout(() => {
+      try {
+        const status = getCampaignStatus();
+        res.status(202).json({
+          accepted: true,
+          campaignId: status.activeCampaign?.id ?? status.latestCampaign?.id ?? null,
+          profile: opts.profile,
+        });
+      } catch {
+        res.status(202).json({ accepted: true, profile: opts.profile });
+      }
+    }, 60);
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/admin/campaign/resume', requireEconomiaAdmin, (req, res) => {
+  if (!checkAdminMutationCooldown(req, res)) return;
+  try {
+    const lock = getActiveCampaignLock();
+    if (lock.active) {
+      res.status(409).json({
+        error: `A campaign (${lock.campaignId}) is already running.`,
+        lock,
+      });
+      return;
+    }
+    const opts = parseCampaignBodyOptions(req.body as Record<string, unknown> | undefined);
+    const execution = resumeCampaign(opts);
+    execution.catch((err) => {
+      console.error('[Economia] Async campaign resume error:', (err as Error).message);
+    });
+    setTimeout(() => {
+      try {
+        const status = getCampaignStatus(opts.campaignId);
+        res.status(202).json({
+          accepted: true,
+          campaignId: status.activeCampaign?.id ?? status.latestCampaign?.id ?? opts.campaignId ?? null,
+        });
+      } catch {
+        res.status(202).json({ accepted: true });
+      }
+    }, 60);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/admin/campaign/pause', requireEconomiaAdmin, (req, res) => {
+  if (!checkAdminMutationCooldown(req, res)) return;
+  try {
+    const opts = parseCampaignBodyOptions(req.body as Record<string, unknown> | undefined);
+    const updated = pauseCampaign(opts.campaignId);
+    if (!updated) {
+      res.status(404).json({ error: 'No active or resumable campaign found.' });
+      return;
+    }
+    res.json({ campaign: updated });
+  } catch {
+    res.status(500).json({ error: 'Failed to pause campaign.' });
+  }
+});
+
+router.post('/admin/campaign/cancel', requireEconomiaAdmin, (req, res) => {
+  if (!checkAdminMutationCooldown(req, res)) return;
+  try {
+    const opts = parseCampaignBodyOptions(req.body as Record<string, unknown> | undefined);
+    const updated = cancelCampaign(opts.campaignId);
+    if (!updated) {
+      res.status(404).json({ error: 'No active or resumable campaign found.' });
+      return;
+    }
+    res.json({ campaign: updated });
+  } catch {
+    res.status(500).json({ error: 'Failed to cancel campaign.' });
   }
 });
 

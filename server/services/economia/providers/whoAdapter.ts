@@ -38,6 +38,18 @@ export const WHO_META: EconomiaProviderMeta = {
   },
 };
 
+export const CURATED_WHO_INDICATORS: Array<{
+  code: string;
+  title: string;
+  unit: string;
+  categoryHint: string;
+}> = [
+  { code: 'WHOSIS_000001', title: 'Life expectancy at birth (years)', unit: 'years', categoryHint: 'life expectancy demographics health' },
+  { code: 'MDG_0000000001', title: 'Infant mortality rate (per 1,000 live births)', unit: 'per 1,000 live births', categoryHint: 'infant mortality health development' },
+  { code: 'MDG_0000000007', title: 'Under-five mortality rate (per 1,000 live births)', unit: 'per 1,000 live births', categoryHint: 'mortality health development' },
+  { code: 'GHED_CHEGDP_SHA2011', title: 'Current health expenditure (% of GDP)', unit: '% of GDP', categoryHint: 'health expenditure development' },
+];
+
 export const whoAdapter: EconomiaProviderAdapter = {
   meta: WHO_META,
 
@@ -84,6 +96,36 @@ export const whoAdapter: EconomiaProviderAdapter = {
         sourceUrl: 'https://www.who.int/data/gho',
       },
     ];
+  },
+
+  async fetchIndicatorMetadata(sourceIndicatorId: string): Promise<DiscoveredIndicator | null> {
+    const curated = CURATED_WHO_INDICATORS.find((i) => i.code === sourceIndicatorId);
+    if (!curated) return null;
+    return {
+      id: `who_gho:${curated.code}`,
+      providerId: WHO_META.id,
+      datasetId: 'who_gho:gho_odata',
+      sourceIndicatorId: curated.code,
+      title: curated.title,
+      description: `WHO Global Health Observatory indicator (${curated.code}).`,
+      unit: curated.unit,
+      unitConcept: curated.unit,
+      categoryId: classifyEconomiaIndicator(curated.title, curated.categoryHint, 'WHO', curated.code),
+      subcategory: 'Global Health',
+      frequency: 'Annual',
+      comparabilityGroup: curated.code.toLowerCase(),
+      methodology: 'WHO GHO OData v4',
+      limitations: 'Headline series filtered to both sexes (SEX_BTSX) where sex disaggregation is published.',
+      isModelledEstimate: false,
+      sourceUrl: `https://www.who.int/data/gho/data/indicators/indicator-details/GHO/${encodeURIComponent(curated.code)}`,
+      rightsClassification: WHO_META.rightsClassification,
+      canPublicDisplay: true,
+      canExport: true,
+      licenseLabel: WHO_META.licenseLabel,
+      attributionText: WHO_META.attributionText,
+      aliases: ['who', 'health', curated.code],
+      dimensionsAvailable: [],
+    };
   },
 
   async discoverIndicators() {
@@ -137,15 +179,17 @@ export const whoAdapter: EconomiaProviderAdapter = {
     };
   },
 
-  async fetchObservations({ sourceIndicatorId, entityIds, startYear = 2000 }) {
-    const isoFilter =
-      entityIds && entityIds.length === 1 && /^[A-Za-z]{3}$/.test(entityIds[0])
-        ? `?$filter=${encodeURIComponent(`SpatialDim eq '${entityIds[0].toUpperCase()}'`)}&$top=300`
-        : '?$top=500';
+  async fetchObservations({ sourceIndicatorId, entityIds, startYear = 2000, endYear = new Date().getFullYear() }) {
+    const curated = CURATED_WHO_INDICATORS.find((i) => i.code === sourceIndicatorId);
+    const clauses: string[] = [`TimeDim ge ${startYear}`, `TimeDim le ${endYear}`];
+    if (entityIds && entityIds.length === 1 && /^[A-Za-z]{3}$/.test(entityIds[0])) {
+      clauses.push(`SpatialDim eq '${entityIds[0].toUpperCase()}'`);
+    }
+    const qs = `?$filter=${encodeURIComponent(clauses.join(' and '))}&$top=4000`;
     const res = await economiaFetch(
       WHO_META.id,
-      `${WHO_BASE}/${encodeURIComponent(sourceIndicatorId)}${isoFilter}`,
-      { timeoutMs: 15_000 }
+      `${WHO_BASE}/${encodeURIComponent(sourceIndicatorId)}${qs}`,
+      { timeoutMs: 20_000 }
     );
     const json = (await res.json()) as {
       value?: Array<{
@@ -154,27 +198,46 @@ export const whoAdapter: EconomiaProviderAdapter = {
         TimeDim?: number | string;
         NumericValue?: number | null;
         Dim1?: string | null;
+        Dim1Type?: string | null;
         Date?: string | null;
       }>;
     };
     const rows = Array.isArray(json?.value) ? json.value : [];
+    const filterSet =
+      entityIds && entityIds.length > 0 ? new Set(entityIds.map((e) => e.toUpperCase())) : null;
     const grouped = new Map<string, DiscoveredObservationBatch>();
+    const seenPeriods = new Map<string, Set<string>>();
 
     for (const r of rows) {
       if (r.SpatialDimType && r.SpatialDimType !== 'COUNTRY') continue;
       const iso3 = r.SpatialDim?.trim().toUpperCase();
       if (!iso3 || !/^[A-Z]{3}$/.test(iso3)) continue;
+      if (filterSet && !filterSet.has(iso3)) continue;
+      // Keep only headline both-sexes slice when sex dimension is present
+      if (r.Dim1Type === 'SEX' && r.Dim1 && !/BTSX|BOTH/i.test(r.Dim1)) continue;
+
       const yr = Number(r.TimeDim);
-      if (!Number.isFinite(yr) || yr < startYear) continue;
-      if (r.NumericValue === null || r.NumericValue === undefined || !Number.isFinite(Number(r.NumericValue))) {
-        continue;
-      }
-      // Prefer total / BTSX dimension when mixed
-      if (r.Dim1 && !/BTSX|TOTL|BOTH/i.test(r.Dim1) && grouped.has(`who_gho:${sourceIndicatorId}:${iso3.toLowerCase()}`)) {
-        continue;
-      }
+      if (!Number.isFinite(yr) || yr < startYear || yr > endYear) continue;
+      const period = String(yr);
+
       const entityId = iso3.toLowerCase();
       const seriesId = `who_gho:${sourceIndicatorId}:${entityId}`;
+      let periodSet = seenPeriods.get(seriesId);
+      if (!periodSet) {
+        periodSet = new Set();
+        seenPeriods.set(seriesId, periodSet);
+      }
+      if (periodSet.has(period)) continue;
+      periodSet.add(period);
+
+      let valueNum: number | null = null;
+      if (r.NumericValue === null || r.NumericValue === undefined) {
+        valueNum = null;
+      } else {
+        const parsed = Number(r.NumericValue);
+        valueNum = Number.isFinite(parsed) ? parsed : Number.NaN;
+      }
+
       let batch = grouped.get(seriesId);
       if (!batch) {
         batch = {
@@ -184,9 +247,9 @@ export const whoAdapter: EconomiaProviderAdapter = {
             entityId,
             providerId: WHO_META.id,
             sourceSeriesId: `${sourceIndicatorId}.${iso3}`,
-            title: `${sourceIndicatorId} — ${iso3}`,
+            title: `${curated?.title ?? sourceIndicatorId} — ${iso3}`,
             frequency: 'Annual',
-            unit: null,
+            unit: curated?.unit ?? null,
             currency: null,
             seasonalAdjustment: null,
             methodology: 'WHO GHO OData API',
@@ -201,11 +264,11 @@ export const whoAdapter: EconomiaProviderAdapter = {
       }
 
       batch.observations.push({
-        period: String(yr),
-        periodSort: computePeriodSortKey(String(yr)),
-        valueNum: Number(r.NumericValue),
+        period,
+        periodSort: computePeriodSortKey(period),
+        valueNum,
         valueText: null,
-        unit: null,
+        unit: curated?.unit ?? null,
         currency: null,
         statusFlag: 'official',
         obsFlags: r.Dim1 ?? null,

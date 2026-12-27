@@ -455,3 +455,187 @@ export interface EconomiaRankingPayload {
   totalRanked: number;
   excludedAggregates: number;
 }
+
+export type EconomiaCampaignProfile = 'core' | 'extended' | 'on_demand';
+
+export type EconomiaCampaignStatus =
+  | 'queued'
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'partial'
+  | 'failed'
+  | 'cancelled';
+
+export type EconomiaCampaignTaskStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'partial'
+  | 'paused'
+  | 'failed'
+  | 'cancelled'
+  | 'skipped';
+
+export interface EconomiaCampaignStorageSnapshot {
+  dbPath: string;
+  directory: string;
+  dbBytes: number;
+  walBytes: number;
+  shmBytes: number;
+  totalEconomiaBytes: number;
+  dataDirTotalBytes: number;
+  otherDataDirBytes: number;
+  freeBytes: number | null;
+  maxDbBytes: number;
+  minFreeBytes: number;
+  utilizationPctOfCap: number;
+  status: 'ok' | 'warning' | 'critical';
+  canIngest: boolean;
+  reason: string | null;
+  estimatedBytesPerObservation: number | null;
+  estimatedRemainingObservations: number | null;
+}
+
+export interface EconomiaProviderQuotaSnapshot {
+  providerId: string;
+  day: string;
+  used: number;
+  limit: number | null;
+  remaining: number | null;
+  credentialsConfigured: boolean;
+  authRequirement: 'none' | 'optional_free_key' | 'required_free_key' | 'token_or_portal';
+  status: EconomiaProviderStatus;
+  observationFetchSupported: boolean;
+}
+
+export interface EconomiaCampaignProviderSummary {
+  providerId: string;
+  status: 'completed' | 'in_progress' | 'queued' | 'partial' | 'failed' | 'skipped';
+  totalTasks: number;
+  completedTasks: number;
+  failedTasks: number;
+  skippedTasks: number;
+  recordsReceived: number;
+  recordsInserted: number;
+  recordsUpdated: number;
+  recordsRejected: number;
+  missingOrNull: number;
+}
+
+export interface EconomiaCampaignRecord {
+  id: string;
+  profile: EconomiaCampaignProfile;
+  status: EconomiaCampaignStatus;
+  startedAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  currentProviderId: string | null;
+  currentCategoryId: string | null;
+  currentIndicatorCode: string | null;
+  currentCountry: string | null;
+  currentPeriod: string | null;
+  totalTasks: number;
+  completedTasks: number;
+  failedTasks: number;
+  skippedTasks: number;
+  recordsReceived: number;
+  recordsInserted: number;
+  recordsUpdated: number;
+  recordsRejected: number;
+  missingOrNull: number;
+  bytesAdded: number;
+  lastSuccessAt: string | null;
+  errorDetails: string | null;
+  stopReason: string | null;
+  options: Record<string, unknown>;
+}
+
+export interface EconomiaCampaignTaskRecord {
+  id: string;
+  campaignId: string;
+  seq: number;
+  priorityScore: number;
+  providerId: string;
+  taskType: 'health' | 'discovery' | 'observations';
+  categoryId: string | null;
+  indicatorCode: string | null;
+  entityFilter: string[] | null;
+  startYear: number | null;
+  endYear: number | null;
+  status: EconomiaCampaignTaskStatus;
+  attempts: number;
+  maxAttempts: number;
+  recordsReceived: number;
+  recordsInserted: number;
+  recordsUpdated: number;
+  recordsRejected: number;
+  missingOrNull: number;
+  bytesAdded: number;
+  startedAt: string | null;
+  completedAt: string | null;
+  errorDetails: string | null;
+}
+
+export interface EconomiaCampaignPlanSummary {
+  profile: EconomiaCampaignProfile;
+  totalTasks: number;
+  byTaskType: Record<string, number>;
+  byProvider: Array<{
+    providerId: string;
+    tasks: number;
+    observationTasks: number;
+    alreadyPopulated: number;
+    eligible: boolean;
+    skipReason: string | null;
+  }>;
+  byCategory: Array<{
+    categoryId: string;
+    tasks: number;
+  }>;
+  unavailableProviders: Array<{
+    providerId: string;
+    reason: string;
+  }>;
+  storage: EconomiaCampaignStorageSnapshot;
+}
+
+export interface EconomiaCampaignStatusPayload {
+  activeCampaign: EconomiaCampaignRecord | null;
+  latestCampaign: EconomiaCampaignRecord | null;
+  lock: {
+    active: boolean;
+    campaignId: string | null;
+    ownerId: string | null;
+    pid: number | null;
+    heartbeatAt: string | null;
+    expiresAt: string | null;
+  };
+  providers: EconomiaCampaignProviderSummary[];
+  completedProviders: string[];
+  pendingProviders: string[];
+  coverage: {
+    countriesWithMetadata: number;
+    countriesWithObservations: number;
+    territoriesCount: number;
+    aggregatesCount: number;
+    datasetsCount: number;
+    indicatorsCount: number;
+    indicatorsWithObservations: number;
+    seriesCount: number;
+    observationsCount: number;
+    historicalPeriodsCount: number;
+    earliestPeriod: string | null;
+    latestPeriod: string | null;
+  };
+  storage: EconomiaCampaignStorageSnapshot;
+  quotas: EconomiaProviderQuotaSnapshot[];
+  memory: {
+    rssBytes: number;
+    heapUsedBytes: number;
+    maxRssBytes: number;
+  };
+  nextTask: EconomiaCampaignTaskRecord | null;
+  recentTasks: EconomiaCampaignTaskRecord[];
+  recentCampaigns: EconomiaCampaignRecord[];
+}

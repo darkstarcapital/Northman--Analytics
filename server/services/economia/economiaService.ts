@@ -6,11 +6,13 @@ import type {
   EconomiaLeaderGroup,
   EconomiaObservationRecord,
   EconomiaOverviewPayload,
+  EconomiaProviderQuotaSnapshot,
   EconomiaRankingPayload,
   EconomiaSeriesRecord,
   EconomiaSnapshotMetric,
   EconomiaWorldMapPayload,
 } from '../../../src/types/economia.ts';
+import { ON_DEMAND_POLICY } from './economiaCampaignRegistry.ts';
 import {
   createIngestionJob,
   finishIngestionJob,
@@ -60,6 +62,12 @@ import {
   type DiscoveredIndicator,
   type ObservationRejectionBreakdown,
 } from './providers/types.ts';
+import { CURATED_WHO_INDICATORS } from './providers/whoAdapter.ts';
+import { CURATED_ILOSTAT_SERIES } from './providers/ilostatAdapter.ts';
+import { CURATED_UN_SDG_SERIES } from './providers/unStatsAdapter.ts';
+import { getUnComtradeQuotaStatus } from './providers/unComtradeAdapter.ts';
+import { getWtoQuotaStatus } from './providers/wtoAdapter.ts';
+import { getFaostatAuthMode } from './providers/faostatAdapter.ts';
 
 let initialized = false;
 
@@ -130,7 +138,46 @@ export function getPriorityIndicatorCodes(providerId: string): string[] {
   if (providerId === 'world_bank') return [...PRIORITY_WORLD_BANK_INDICATORS];
   if (providerId === 'imf') return [...PRIORITY_IMF_INDICATORS];
   if (providerId === 'eurostat') return [...PRIORITY_EUROSTAT_INDICATORS];
+  if (providerId === 'who_gho') return CURATED_WHO_INDICATORS.map((i) => i.code);
+  if (providerId === 'ilostat') return CURATED_ILOSTAT_SERIES.map((i) => i.code);
+  if (providerId === 'un_sdg') return CURATED_UN_SDG_SERIES.map((i) => i.code);
   return [];
+}
+
+export function getProviderQuotaSnapshots(): EconomiaProviderQuotaSnapshot[] {
+  ensureEconomiaInitialized();
+  const providers = listProviders();
+  const comtrade = getUnComtradeQuotaStatus();
+  const wto = getWtoQuotaStatus();
+  const faoMode = getFaostatAuthMode();
+  const today = new Date().toISOString().slice(0, 10);
+
+  return providers.map((p) => {
+    let day = today;
+    let used = 0;
+    let limit: number | null = null;
+    if (p.id === 'un_comtrade') {
+      day = comtrade.day;
+      used = comtrade.used;
+      limit = comtrade.limit;
+    } else if (p.id === 'wto') {
+      day = wto.day;
+      used = wto.used;
+      limit = wto.limit;
+    }
+    const creds = p.id === 'faostat' ? faoMode !== 'none' : p.credentialsConfigured;
+    return {
+      providerId: p.id,
+      day,
+      used,
+      limit,
+      remaining: limit !== null ? Math.max(0, limit - used) : null,
+      credentialsConfigured: creds,
+      authRequirement: p.authRequirement,
+      status: p.status,
+      observationFetchSupported: p.capabilities.observationFetch,
+    };
+  });
 }
 
 export const MAP_INDICATORS: Array<{
@@ -830,29 +877,88 @@ export async function runPriorityObservationIngestion(
   };
 }
 
+const lazyFetchTimestamps: number[] = [];
+const lazyFetchInFlight = new Map<string, Promise<{ fetched: boolean; observationsAdded: number }>>();
+const lazyFetchNegativeCache = new Map<string, number>();
+
+export function _resetLazyFetchStateForTests(): void {
+  lazyFetchTimestamps.length = 0;
+  lazyFetchInFlight.clear();
+  lazyFetchNegativeCache.clear();
+}
+
 export async function lazyFetchIndicatorIfMissing(
   indicatorId: string,
-  entityIds?: string[]
-): Promise<{ fetched: boolean; observationsAdded: number }> {
+  entityIds?: string[],
+  options: {
+    _fetchOverride?: (params: {
+      sourceIndicatorId: string;
+      entityIds?: string[];
+      startYear?: number;
+    }) => ReturnType<NonNullable<NonNullable<ReturnType<typeof getProviderAdapter>>['fetchObservations']>>;
+  } = {}
+): Promise<{ fetched: boolean; observationsAdded: number; rateLimited?: boolean; cachedNegative?: boolean }> {
   ensureEconomiaInitialized();
   const indicator = getIndicatorById(indicatorId);
   if (!indicator) return { fetched: false, observationsAdded: 0 };
 
   const adapter = getProviderAdapter(indicator.providerId);
-  if (!adapter || !adapter.fetchObservations) return { fetched: false, observationsAdded: 0 };
-
-  try {
-    const batches = await adapter.fetchObservations({
-      sourceIndicatorId: indicator.sourceIndicatorId,
-      entityIds,
-      startYear: 2005,
-    });
-    if (!batches.length) return { fetched: true, observationsAdded: 0 };
-    const stats = upsertObservationBatches(batches);
-    return { fetched: true, observationsAdded: stats.observationsUpserted };
-  } catch {
+  if (!options._fetchOverride && (!adapter || !adapter.fetchObservations)) {
     return { fetched: false, observationsAdded: 0 };
   }
+
+  const dedupKey = `${indicatorId}:${(entityIds ?? ['all']).slice().sort().join(',')}`;
+  const now = Date.now();
+  const negExpiry = lazyFetchNegativeCache.get(dedupKey);
+  if (negExpiry && negExpiry > now) {
+    return { fetched: false, observationsAdded: 0, cachedNegative: true };
+  }
+  if (negExpiry) {
+    lazyFetchNegativeCache.delete(dedupKey);
+  }
+
+  const existing = lazyFetchInFlight.get(dedupKey);
+  if (existing) {
+    return existing;
+  }
+
+  // Enforce rolling 60-second global budget for Profile C on-demand calls
+  const cutoff = now - 60_000;
+  while (lazyFetchTimestamps.length > 0 && lazyFetchTimestamps[0] < cutoff) {
+    lazyFetchTimestamps.shift();
+  }
+  if (lazyFetchTimestamps.length >= ON_DEMAND_POLICY.maxLiveCallsPerMinute) {
+    return { fetched: false, observationsAdded: 0, rateLimited: true };
+  }
+  lazyFetchTimestamps.push(now);
+
+  const task = (async () => {
+    try {
+      const fetchFn = options._fetchOverride ?? adapter!.fetchObservations!.bind(adapter);
+      const batches = await fetchFn({
+        sourceIndicatorId: indicator.sourceIndicatorId,
+        entityIds,
+        startYear: ON_DEMAND_POLICY.defaultStartYear,
+      });
+      if (!batches.length) {
+        lazyFetchNegativeCache.set(dedupKey, Date.now() + ON_DEMAND_POLICY.negativeCacheTtlMs);
+        return { fetched: true, observationsAdded: 0 };
+      }
+      const stats = upsertObservationBatches(batches);
+      if (stats.observationsUpserted === 0) {
+        lazyFetchNegativeCache.set(dedupKey, Date.now() + ON_DEMAND_POLICY.negativeCacheTtlMs);
+      }
+      return { fetched: true, observationsAdded: stats.observationsUpserted };
+    } catch {
+      lazyFetchNegativeCache.set(dedupKey, Date.now() + ON_DEMAND_POLICY.negativeCacheTtlMs);
+      return { fetched: false, observationsAdded: 0 };
+    } finally {
+      lazyFetchInFlight.delete(dedupKey);
+    }
+  })();
+
+  lazyFetchInFlight.set(dedupKey, task);
+  return task;
 }
 
 export function getOverviewPayload(): EconomiaOverviewPayload {

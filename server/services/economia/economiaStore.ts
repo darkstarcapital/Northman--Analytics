@@ -5,6 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import type {
   DataRightsClassification,
+  EconomiaCampaignProfile,
+  EconomiaCampaignRecord,
+  EconomiaCampaignStatus,
+  EconomiaCampaignTaskRecord,
+  EconomiaCampaignTaskStatus,
   EconomiaCategoryCoverage,
   EconomiaCategoryId,
   EconomiaCountryCoverage,
@@ -130,6 +135,8 @@ export interface EconomiaStorageStats {
   walBytes: number;
   shmBytes: number;
   totalEconomiaBytes: number;
+  dataDirTotalBytes: number;
+  otherDataDirBytes: number;
   freeBytes: number | null;
   maxDbBytes: number;
   minFreeBytes: number;
@@ -176,6 +183,20 @@ export function getEconomiaStorageStats(options: {
   const shmBytes = safeFileSize(`${dbPath}-shm`);
   const totalEconomiaBytes = dbBytes + walBytes + shmBytes;
 
+  let dataDirTotalBytes = totalEconomiaBytes;
+  try {
+    if (fs.existsSync(directory)) {
+      let sum = 0;
+      for (const entry of fs.readdirSync(directory)) {
+        sum += safeFileSize(path.join(directory, entry));
+      }
+      dataDirTotalBytes = Math.max(sum, totalEconomiaBytes);
+    }
+  } catch {
+    dataDirTotalBytes = totalEconomiaBytes;
+  }
+  const otherDataDirBytes = Math.max(0, dataDirTotalBytes - totalEconomiaBytes);
+
   let freeBytes: number | null = null;
   try {
     fs.mkdirSync(directory, { recursive: true });
@@ -215,6 +236,8 @@ export function getEconomiaStorageStats(options: {
     walBytes,
     shmBytes,
     totalEconomiaBytes,
+    dataDirTotalBytes,
+    otherDataDirBytes,
     freeBytes,
     maxDbBytes,
     minFreeBytes,
@@ -223,6 +246,31 @@ export function getEconomiaStorageStats(options: {
     canIngest,
     reason,
   };
+}
+
+/**
+ * Safe passive WAL checkpoint — never blocks active readers/writers and never truncates or VACUUMs.
+ */
+export function runSafePassiveWalCheckpoint(): {
+  ok: boolean;
+  busy: number;
+  logFrames: number;
+  checkpointedFrames: number;
+} {
+  try {
+    const db = getEconomiaDb();
+    const row = db.prepare('PRAGMA wal_checkpoint(PASSIVE)').get() as
+      | { busy?: number; log?: number; checkpointed?: number }
+      | undefined;
+    return {
+      ok: true,
+      busy: Number(row?.busy ?? 0),
+      logFrames: Number(row?.log ?? 0),
+      checkpointedFrames: Number(row?.checkpointed ?? 0),
+    };
+  } catch {
+    return { ok: false, busy: 0, logFrames: 0, checkpointedFrames: 0 };
+  }
 }
 
 export function areProviderEnvVarsConfigured(envVarSpec: string | null | undefined): boolean {
@@ -498,6 +546,79 @@ function initSchema(db: DatabaseSync): void {
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
       expires_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS economia_campaigns (
+      id TEXT PRIMARY KEY,
+      profile TEXT NOT NULL,
+      status TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      completed_at TEXT,
+      current_provider_id TEXT,
+      current_category_id TEXT,
+      current_indicator_code TEXT,
+      current_country TEXT,
+      current_period TEXT,
+      total_tasks INTEGER NOT NULL DEFAULT 0,
+      completed_tasks INTEGER NOT NULL DEFAULT 0,
+      failed_tasks INTEGER NOT NULL DEFAULT 0,
+      skipped_tasks INTEGER NOT NULL DEFAULT 0,
+      records_received INTEGER NOT NULL DEFAULT 0,
+      records_inserted INTEGER NOT NULL DEFAULT 0,
+      records_updated INTEGER NOT NULL DEFAULT 0,
+      records_rejected INTEGER NOT NULL DEFAULT 0,
+      missing_or_null INTEGER NOT NULL DEFAULT 0,
+      bytes_added INTEGER NOT NULL DEFAULT 0,
+      last_success_at TEXT,
+      error_details TEXT,
+      stop_reason TEXT,
+      options_json TEXT NOT NULL DEFAULT '{}'
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_campaigns_started ON economia_campaigns(started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_eco_campaigns_status ON economia_campaigns(status);
+
+    CREATE TABLE IF NOT EXISTS economia_campaign_tasks (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      priority_score REAL NOT NULL DEFAULT 0,
+      provider_id TEXT NOT NULL,
+      task_type TEXT NOT NULL,
+      category_id TEXT,
+      indicator_code TEXT,
+      entity_filter_json TEXT,
+      start_year INTEGER,
+      end_year INTEGER,
+      status TEXT NOT NULL DEFAULT 'queued',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 2,
+      records_received INTEGER NOT NULL DEFAULT 0,
+      records_inserted INTEGER NOT NULL DEFAULT 0,
+      records_updated INTEGER NOT NULL DEFAULT 0,
+      records_rejected INTEGER NOT NULL DEFAULT 0,
+      missing_or_null INTEGER NOT NULL DEFAULT 0,
+      bytes_added INTEGER NOT NULL DEFAULT 0,
+      started_at TEXT,
+      completed_at TEXT,
+      error_details TEXT,
+      checkpoint_json TEXT,
+      UNIQUE(campaign_id, provider_id, task_type, indicator_code),
+      FOREIGN KEY(campaign_id) REFERENCES economia_campaigns(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_eco_ctasks_campaign_seq ON economia_campaign_tasks(campaign_id, seq);
+    CREATE INDEX IF NOT EXISTS idx_eco_ctasks_campaign_status ON economia_campaign_tasks(campaign_id, status);
+
+    CREATE TABLE IF NOT EXISTS economia_campaign_lock (
+      lock_name TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      campaign_id TEXT NOT NULL,
+      pid INTEGER NOT NULL,
+      acquired_at TEXT NOT NULL,
+      heartbeat_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
     );
   `);
 
@@ -854,6 +975,9 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
   const entityByIdStmt = db.prepare('SELECT id FROM economia_entities WHERE id = ?');
   const entityByIso3Stmt = db.prepare('SELECT id FROM economia_entities WHERE LOWER(iso3) = ? LIMIT 1');
   const entityByIso2Stmt = db.prepare('SELECT id FROM economia_entities WHERE LOWER(iso2) = ? LIMIT 1');
+  const entityByNumericStmt = db.prepare(
+    'SELECT id FROM economia_entities WHERE iso_numeric = ? OR m49_code = ? LIMIT 1'
+  );
   const indicatorExistsStmt = db.prepare('SELECT id FROM economia_indicators WHERE id = ?');
   const obsExistsStmt = db.prepare(
     'SELECT 1 FROM economia_observations WHERE series_id = ? AND period = ? AND vintage_id = ?'
@@ -878,6 +1002,19 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
     if (byIso2?.id) {
       entityCache.set(key, byIso2.id);
       return byIso2.id;
+    }
+    if (/^\d{1,3}$/.test(key)) {
+      const padded = key.padStart(3, '0');
+      const byNum = entityByNumericStmt.get(padded, padded) as { id: string } | undefined;
+      if (byNum?.id) {
+        entityCache.set(key, byNum.id);
+        return byNum.id;
+      }
+      const byRawNum = entityByNumericStmt.get(key, key) as { id: string } | undefined;
+      if (byRawNum?.id) {
+        entityCache.set(key, byRawNum.id);
+        return byRawNum.id;
+      }
     }
     entityCache.set(key, null);
     return null;
@@ -2507,4 +2644,428 @@ export function getCountryHeadlineMetrics(entityId: string, indicatorIds: string
 
 export function getEntitiesByTypeCount(typeCheck: EconomiaEntityType): boolean {
   return isSovereignOrTerritoryType(typeCheck);
+}
+
+// ---------------------------------------------------------------------------
+// Master Campaign Lock, Lifecycle & Task Persistence
+// ---------------------------------------------------------------------------
+
+const MASTER_LOCK_NAME = 'master_campaign';
+const DEFAULT_LOCK_TTL_MS = 5 * 60_000;
+
+export function getActiveCampaignLock(): {
+  active: boolean;
+  campaignId: string | null;
+  ownerId: string | null;
+  pid: number | null;
+  heartbeatAt: string | null;
+  expiresAt: string | null;
+} {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare('SELECT * FROM economia_campaign_lock WHERE lock_name = ?')
+    .get(MASTER_LOCK_NAME) as Record<string, unknown> | undefined;
+  if (!row) {
+    return { active: false, campaignId: null, ownerId: null, pid: null, heartbeatAt: null, expiresAt: null };
+  }
+  const expiresAt = String(row.expires_at);
+  const active = Date.parse(expiresAt) > Date.now();
+  return {
+    active,
+    campaignId: active ? String(row.campaign_id) : null,
+    ownerId: active ? String(row.owner_id) : null,
+    pid: active ? Number(row.pid) : null,
+    heartbeatAt: active ? String(row.heartbeat_at) : null,
+    expiresAt: active ? expiresAt : null,
+  };
+}
+
+export function acquireCampaignLock(
+  ownerId: string,
+  campaignId: string,
+  ttlMs = DEFAULT_LOCK_TTL_MS
+): { acquired: boolean; holder?: { ownerId: string; campaignId: string; pid: number; expiresAt: string } } {
+  const db = getEconomiaDb();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresIso = new Date(nowMs + ttlMs).toISOString();
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const existing = db
+      .prepare('SELECT * FROM economia_campaign_lock WHERE lock_name = ?')
+      .get(MASTER_LOCK_NAME) as Record<string, unknown> | undefined;
+
+    if (existing) {
+      const existingExp = Date.parse(String(existing.expires_at));
+      if (existingExp > nowMs && String(existing.owner_id) !== ownerId) {
+        db.exec('COMMIT;');
+        return {
+          acquired: false,
+          holder: {
+            ownerId: String(existing.owner_id),
+            campaignId: String(existing.campaign_id),
+            pid: Number(existing.pid),
+            expiresAt: String(existing.expires_at),
+          },
+        };
+      }
+    }
+
+    db.prepare(`
+      INSERT INTO economia_campaign_lock (lock_name, owner_id, campaign_id, pid, acquired_at, heartbeat_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(lock_name) DO UPDATE SET
+        owner_id = excluded.owner_id,
+        campaign_id = excluded.campaign_id,
+        pid = excluded.pid,
+        acquired_at = excluded.acquired_at,
+        heartbeat_at = excluded.heartbeat_at,
+        expires_at = excluded.expires_at
+    `).run(MASTER_LOCK_NAME, ownerId, campaignId, process.pid, nowIso, nowIso, expiresIso);
+
+    db.exec('COMMIT;');
+    return { acquired: true };
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch {}
+    throw err;
+  }
+}
+
+export function renewCampaignLock(ownerId: string, ttlMs = DEFAULT_LOCK_TTL_MS): boolean {
+  const db = getEconomiaDb();
+  const nowMs = Date.now();
+  const res = db
+    .prepare(
+      'UPDATE economia_campaign_lock SET heartbeat_at = ?, expires_at = ? WHERE lock_name = ? AND owner_id = ?'
+    )
+    .run(new Date(nowMs).toISOString(), new Date(nowMs + ttlMs).toISOString(), MASTER_LOCK_NAME, ownerId);
+  return Number(res.changes ?? 0) > 0;
+}
+
+export function releaseCampaignLock(ownerId: string): void {
+  const db = getEconomiaDb();
+  db.prepare('DELETE FROM economia_campaign_lock WHERE lock_name = ? AND owner_id = ?').run(
+    MASTER_LOCK_NAME,
+    ownerId
+  );
+}
+
+function mapCampaignRow(r: Record<string, unknown>): EconomiaCampaignRecord {
+  return {
+    id: String(r.id),
+    profile: String(r.profile) as EconomiaCampaignProfile,
+    status: String(r.status) as EconomiaCampaignStatus,
+    startedAt: String(r.started_at),
+    updatedAt: String(r.updated_at),
+    completedAt: (r.completed_at as string | null) ?? null,
+    currentProviderId: (r.current_provider_id as string | null) ?? null,
+    currentCategoryId: (r.current_category_id as string | null) ?? null,
+    currentIndicatorCode: (r.current_indicator_code as string | null) ?? null,
+    currentCountry: (r.current_country as string | null) ?? null,
+    currentPeriod: (r.current_period as string | null) ?? null,
+    totalTasks: Number(r.total_tasks ?? 0),
+    completedTasks: Number(r.completed_tasks ?? 0),
+    failedTasks: Number(r.failed_tasks ?? 0),
+    skippedTasks: Number(r.skipped_tasks ?? 0),
+    recordsReceived: Number(r.records_received ?? 0),
+    recordsInserted: Number(r.records_inserted ?? 0),
+    recordsUpdated: Number(r.records_updated ?? 0),
+    recordsRejected: Number(r.records_rejected ?? 0),
+    missingOrNull: Number(r.missing_or_null ?? 0),
+    bytesAdded: Number(r.bytes_added ?? 0),
+    lastSuccessAt: (r.last_success_at as string | null) ?? null,
+    errorDetails: (r.error_details as string | null) ?? null,
+    stopReason: (r.stop_reason as string | null) ?? null,
+    options: parseJson<Record<string, unknown>>(r.options_json, {}),
+  };
+}
+
+function mapCampaignTaskRow(r: Record<string, unknown>): EconomiaCampaignTaskRecord {
+  return {
+    id: String(r.id),
+    campaignId: String(r.campaign_id),
+    seq: Number(r.seq ?? 0),
+    priorityScore: Number(r.priority_score ?? 0),
+    providerId: String(r.provider_id),
+    taskType: String(r.task_type) as EconomiaCampaignTaskRecord['taskType'],
+    categoryId: (r.category_id as string | null) ?? null,
+    indicatorCode: (r.indicator_code as string | null) ?? null,
+    entityFilter: parseJson<string[] | null>(r.entity_filter_json, null),
+    startYear: r.start_year === null || r.start_year === undefined ? null : Number(r.start_year),
+    endYear: r.end_year === null || r.end_year === undefined ? null : Number(r.end_year),
+    status: String(r.status) as EconomiaCampaignTaskStatus,
+    attempts: Number(r.attempts ?? 0),
+    maxAttempts: Number(r.max_attempts ?? 2),
+    recordsReceived: Number(r.records_received ?? 0),
+    recordsInserted: Number(r.records_inserted ?? 0),
+    recordsUpdated: Number(r.records_updated ?? 0),
+    recordsRejected: Number(r.records_rejected ?? 0),
+    missingOrNull: Number(r.missing_or_null ?? 0),
+    bytesAdded: Number(r.bytes_added ?? 0),
+    startedAt: (r.started_at as string | null) ?? null,
+    completedAt: (r.completed_at as string | null) ?? null,
+    errorDetails: (r.error_details as string | null) ?? null,
+  };
+}
+
+export function createCampaignRecord(input: {
+  id: string;
+  profile: EconomiaCampaignProfile;
+  totalTasks: number;
+  options: Record<string, unknown>;
+}): EconomiaCampaignRecord {
+  const db = getEconomiaDb();
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO economia_campaigns (
+      id, profile, status, started_at, updated_at, total_tasks, options_json
+    ) VALUES (?, ?, 'running', ?, ?, ?, ?)
+  `).run(input.id, input.profile, now, now, input.totalTasks, JSON.stringify(input.options));
+  return getCampaignById(input.id)!;
+}
+
+export function updateCampaignRecord(
+  id: string,
+  patch: Partial<{
+    status: EconomiaCampaignStatus;
+    completedAt: string | null;
+    currentProviderId: string | null;
+    currentCategoryId: string | null;
+    currentIndicatorCode: string | null;
+    currentCountry: string | null;
+    currentPeriod: string | null;
+    totalTasks: number;
+    completedTasks: number;
+    failedTasks: number;
+    skippedTasks: number;
+    recordsReceived: number;
+    recordsInserted: number;
+    recordsUpdated: number;
+    recordsRejected: number;
+    missingOrNull: number;
+    bytesAdded: number;
+    lastSuccessAt: string | null;
+    errorDetails: string | null;
+    stopReason: string | null;
+  }>
+): void {
+  const db = getEconomiaDb();
+  const sets: string[] = ['updated_at = ?'];
+  const vals: Array<string | number | null> = [new Date().toISOString()];
+
+  const map: Array<[keyof typeof patch, string]> = [
+    ['status', 'status'],
+    ['completedAt', 'completed_at'],
+    ['currentProviderId', 'current_provider_id'],
+    ['currentCategoryId', 'current_category_id'],
+    ['currentIndicatorCode', 'current_indicator_code'],
+    ['currentCountry', 'current_country'],
+    ['currentPeriod', 'current_period'],
+    ['totalTasks', 'total_tasks'],
+    ['completedTasks', 'completed_tasks'],
+    ['failedTasks', 'failed_tasks'],
+    ['skippedTasks', 'skipped_tasks'],
+    ['recordsReceived', 'records_received'],
+    ['recordsInserted', 'records_inserted'],
+    ['recordsUpdated', 'records_updated'],
+    ['recordsRejected', 'records_rejected'],
+    ['missingOrNull', 'missing_or_null'],
+    ['bytesAdded', 'bytes_added'],
+    ['lastSuccessAt', 'last_success_at'],
+    ['errorDetails', 'error_details'],
+    ['stopReason', 'stop_reason'],
+  ];
+
+  for (const [key, col] of map) {
+    if (key in patch) {
+      sets.push(`${col} = ?`);
+      vals.push((patch[key] ?? null) as string | number | null);
+    }
+  }
+
+  vals.push(id);
+  db.prepare(`UPDATE economia_campaigns SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+}
+
+export function getCampaignById(id: string): EconomiaCampaignRecord | null {
+  const db = getEconomiaDb();
+  const row = db.prepare('SELECT * FROM economia_campaigns WHERE id = ?').get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? mapCampaignRow(row) : null;
+}
+
+export function getLatestCampaign(): EconomiaCampaignRecord | null {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare('SELECT * FROM economia_campaigns ORDER BY started_at DESC LIMIT 1')
+    .get() as Record<string, unknown> | undefined;
+  return row ? mapCampaignRow(row) : null;
+}
+
+export function getLatestResumableCampaign(): EconomiaCampaignRecord | null {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare(
+      "SELECT * FROM economia_campaigns WHERE status IN ('paused', 'partial', 'running', 'queued', 'failed') ORDER BY updated_at DESC LIMIT 1"
+    )
+    .get() as Record<string, unknown> | undefined;
+  return row ? mapCampaignRow(row) : null;
+}
+
+export function listCampaigns(limit = 15): EconomiaCampaignRecord[] {
+  const db = getEconomiaDb();
+  const rows = db
+    .prepare('SELECT * FROM economia_campaigns ORDER BY started_at DESC LIMIT ?')
+    .all(Math.min(Math.max(1, limit), 50)) as Array<Record<string, unknown>>;
+  return rows.map(mapCampaignRow);
+}
+
+export function insertCampaignTasks(
+  campaignId: string,
+  tasks: Array<{
+    seq: number;
+    priorityScore: number;
+    providerId: string;
+    taskType: 'health' | 'discovery' | 'observations';
+    categoryId: string | null;
+    indicatorCode: string | null;
+    entityFilter: string[] | null;
+    startYear: number | null;
+    endYear: number | null;
+    maxAttempts?: number;
+  }>
+): void {
+  if (!tasks.length) return;
+  const db = getEconomiaDb();
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO economia_campaign_tasks (
+      id, campaign_id, seq, priority_score, provider_id, task_type,
+      category_id, indicator_code, entity_filter_json, start_year, end_year,
+      status, max_attempts
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
+  `);
+  db.exec('BEGIN;');
+  try {
+    for (const t of tasks) {
+      const id = `${campaignId}:${String(t.seq).padStart(4, '0')}:${t.providerId}:${t.taskType}:${t.indicatorCode ?? 'all'}`;
+      stmt.run(
+        id,
+        campaignId,
+        t.seq,
+        t.priorityScore,
+        t.providerId,
+        t.taskType,
+        t.categoryId,
+        t.indicatorCode ?? '__all__',
+        t.entityFilter ? JSON.stringify(t.entityFilter) : null,
+        t.startYear,
+        t.endYear,
+        t.maxAttempts ?? 2
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch {}
+    throw err;
+  }
+}
+
+export function getCampaignTasks(campaignId: string): EconomiaCampaignTaskRecord[] {
+  const db = getEconomiaDb();
+  const rows = db
+    .prepare('SELECT * FROM economia_campaign_tasks WHERE campaign_id = ? ORDER BY seq ASC')
+    .all(campaignId) as Array<Record<string, unknown>>;
+  return rows.map(mapCampaignTaskRow);
+}
+
+export function updateCampaignTask(
+  taskId: string,
+  patch: Partial<{
+    status: EconomiaCampaignTaskStatus;
+    attempts: number;
+    recordsReceived: number;
+    recordsInserted: number;
+    recordsUpdated: number;
+    recordsRejected: number;
+    missingOrNull: number;
+    bytesAdded: number;
+    startedAt: string | null;
+    completedAt: string | null;
+    errorDetails: string | null;
+    checkpointJson: string | null;
+  }>
+): void {
+  const db = getEconomiaDb();
+  const sets: string[] = [];
+  const vals: Array<string | number | null> = [];
+  const map: Array<[keyof typeof patch, string]> = [
+    ['status', 'status'],
+    ['attempts', 'attempts'],
+    ['recordsReceived', 'records_received'],
+    ['recordsInserted', 'records_inserted'],
+    ['recordsUpdated', 'records_updated'],
+    ['recordsRejected', 'records_rejected'],
+    ['missingOrNull', 'missing_or_null'],
+    ['bytesAdded', 'bytes_added'],
+    ['startedAt', 'started_at'],
+    ['completedAt', 'completed_at'],
+    ['errorDetails', 'error_details'],
+    ['checkpointJson', 'checkpoint_json'],
+  ];
+  for (const [key, col] of map) {
+    if (key in patch) {
+      sets.push(`${col} = ?`);
+      vals.push((patch[key] ?? null) as string | number | null);
+    }
+  }
+  if (!sets.length) return;
+  vals.push(taskId);
+  db.prepare(`UPDATE economia_campaign_tasks SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+}
+
+export function getCampaignCoverageSnapshot(): {
+  countriesWithMetadata: number;
+  countriesWithObservations: number;
+  territoriesCount: number;
+  aggregatesCount: number;
+  datasetsCount: number;
+  indicatorsCount: number;
+  indicatorsWithObservations: number;
+  seriesCount: number;
+  observationsCount: number;
+  historicalPeriodsCount: number;
+  earliestPeriod: string | null;
+  latestPeriod: string | null;
+} {
+  const totals = getGlobalTotals();
+  const db = getEconomiaDb();
+  const periodRow = db
+    .prepare(
+      'SELECT COUNT(DISTINCT period) AS cnt, MIN(period) AS min_p, MAX(period) AS max_p FROM economia_observations'
+    )
+    .get() as { cnt: number; min_p: string | null; max_p: string | null };
+  return {
+    countriesWithMetadata: totals.countriesCount,
+    countriesWithObservations: totals.countriesWithDataCount,
+    territoriesCount: totals.territoriesCount,
+    aggregatesCount: totals.aggregatesCount,
+    datasetsCount: totals.datasetsCount,
+    indicatorsCount: totals.indicatorsCount,
+    indicatorsWithObservations: totals.indicatorsWithObservationsCount,
+    seriesCount: totals.seriesCount,
+    observationsCount: totals.observationsCount,
+    historicalPeriodsCount: Number(periodRow?.cnt ?? 0),
+    earliestPeriod: periodRow?.min_p ?? null,
+    latestPeriod: periodRow?.max_p ?? null,
+  };
+}
+
+export function getPopulatedIndicatorIdsSet(): Set<string> {
+  const db = getEconomiaDb();
+  const rows = db
+    .prepare('SELECT DISTINCT indicator_id FROM economia_observations')
+    .all() as Array<{ indicator_id: string }>;
+  return new Set(rows.map((r) => String(r.indicator_id)));
 }

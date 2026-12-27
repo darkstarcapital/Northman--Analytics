@@ -1,12 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { ExternalLink, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ExternalLink, Pause, Play, RefreshCw, ShieldCheck, Square } from 'lucide-react';
 import type {
+  EconomiaCampaignStatusPayload,
   EconomiaDatasetRecord,
   EconomiaGlobalTotals,
   EconomiaIngestionJobRecord,
   EconomiaProviderRecord,
 } from '../../types/economia';
-import { getEconomiaSources } from '../api';
+import { useAuth } from '../../hooks/useAuth';
+import {
+  cancelEconomiaCampaign,
+  getEconomiaCampaignStatus,
+  getEconomiaSources,
+  pauseEconomiaCampaign,
+  resumeEconomiaCampaign,
+  startEconomiaCampaign,
+} from '../api';
 import { EconomiaShell } from '../components/EconomiaShell';
 import {
   EcoErrorPanel,
@@ -14,6 +23,265 @@ import {
   EcoStatusBadge,
   formatEcoDate,
 } from '../components/EconomiaCommon';
+
+function formatBytesMb(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '—';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function AdminCampaignPanel({ onDataChanged }: { onDataChanged: () => void }) {
+  const { user, getIdToken } = useAuth();
+  const [status, setStatus] = useState<EconomiaCampaignStatusPayload | null>(null);
+  const [authorized, setAuthorized] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const fetchStatus = useCallback(async () => {
+    if (!user) {
+      setAuthorized(false);
+      setStatus(null);
+      return;
+    }
+    const token = await getIdToken();
+    if (!token) return;
+    try {
+      const payload = await getEconomiaCampaignStatus(token);
+      setAuthorized(true);
+      setStatus(payload);
+      setActionError(null);
+    } catch (err) {
+      const code = (err as { status?: number })?.status;
+      if (code === 401 || code === 403) {
+        setAuthorized(false);
+        setStatus(null);
+      } else {
+        setActionError((err as Error).message);
+      }
+    }
+  }, [user, getIdToken]);
+
+  useEffect(() => {
+    void fetchStatus();
+  }, [fetchStatus]);
+
+  useEffect(() => {
+    if (!authorized) return;
+    const isRunning = Boolean(status?.lock.active || status?.activeCampaign?.status === 'running');
+    if (!isRunning) return;
+    const timer = window.setInterval(() => {
+      void fetchStatus();
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [authorized, status?.lock.active, status?.activeCampaign?.status, fetchStatus]);
+
+  if (!user || authorized !== true || !status) return null;
+
+  const campaign = status.activeCampaign ?? status.latestCampaign;
+  const isRunning = Boolean(status.lock.active || campaign?.status === 'running');
+  const canResume = Boolean(
+    campaign && !isRunning && ['paused', 'partial', 'failed', 'queued'].includes(campaign.status)
+  );
+
+  const runAction = async (fn: (token: string) => Promise<unknown>) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const token = await getIdToken(true);
+      if (!token) throw new Error('Unable to verify administrator session.');
+      await fn(token);
+      await fetchStatus();
+      onDataChanged();
+    } catch (err) {
+      setActionError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pct =
+    campaign && campaign.totalTasks > 0
+      ? Math.round(((campaign.completedTasks + campaign.failedTasks + campaign.skippedTasks) / campaign.totalTasks) * 100)
+      : 0;
+
+  return (
+    <section className="eco-card p-5 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-[0.08em]" style={{ color: 'var(--eco-cobalt)' }}>
+            Administrator · Master Global Ingestion Engine
+          </div>
+          <h2 className="text-base font-semibold mt-0.5" style={{ color: 'var(--eco-ink)' }}>
+            Campaign Control &amp; Coverage
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--eco-muted)' }}>
+            {campaign
+              ? `${campaign.profile.toUpperCase()} · ${campaign.status.toUpperCase()} · ${campaign.completedTasks}/${campaign.totalTasks} tasks (${pct}%)`
+              : 'No campaign has been initiated yet.'}
+            {campaign?.currentProviderId
+              ? ` · Running ${campaign.currentProviderId}${campaign.currentIndicatorCode ? `:${campaign.currentIndicatorCode}` : ''}`
+              : ''}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || isRunning}
+            onClick={() => void runAction((t) => startEconomiaCampaign(t, { profile: 'core' }))}
+            className="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            style={{ backgroundColor: 'var(--eco-cobalt)' }}
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span>Start Core</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy || isRunning}
+            onClick={() => void runAction((t) => startEconomiaCampaign(t, { profile: 'extended' }))}
+            className="inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+            style={{ borderColor: 'var(--eco-border)', color: 'var(--eco-ink)' }}
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span>Start Extended</span>
+          </button>
+          {canResume && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runAction((t) => resumeEconomiaCampaign(t, campaign?.id))}
+              className="inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+              style={{ borderColor: 'var(--eco-teal)', color: 'var(--eco-teal)' }}
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span>Resume</span>
+            </button>
+          )}
+          {isRunning && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runAction((t) => pauseEconomiaCampaign(t, campaign?.id))}
+              className="inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+              style={{ borderColor: 'var(--eco-ochre)', color: 'var(--eco-ochre)' }}
+            >
+              <Pause className="h-3.5 w-3.5" />
+              <span>Pause</span>
+            </button>
+          )}
+          {(isRunning || canResume) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runAction((t) => cancelEconomiaCampaign(t, campaign?.id))}
+              className="inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+              style={{ borderColor: 'var(--eco-rose)', color: 'var(--eco-rose)' }}
+            >
+              <Square className="h-3.5 w-3.5" />
+              <span>Cancel</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void fetchStatus()}
+            className="inline-flex items-center gap-1 rounded border px-2.5 py-1.5 text-xs disabled:opacity-50"
+            style={{ borderColor: 'var(--eco-border)', color: 'var(--eco-ink-soft)' }}
+            title="Refresh campaign status"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {actionError && (
+        <div className="rounded px-3 py-2 text-xs" style={{ backgroundColor: 'rgba(180,35,24,0.08)', color: 'var(--eco-rose)' }}>
+          {actionError}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs eco-num pt-2 border-t" style={{ borderColor: 'var(--eco-border)' }}>
+        <div>
+          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Countries (Obs / Meta)</div>
+          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>
+            {status.coverage.countriesWithObservations} / {status.coverage.countriesWithMetadata}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Indicators Populated</div>
+          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>
+            {status.coverage.indicatorsWithObservations} / {status.coverage.indicatorsCount.toLocaleString()}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Observations Stored</div>
+          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>
+            {status.coverage.observationsCount.toLocaleString()}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>DB + WAL / Cap</div>
+          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>
+            {formatBytesMb(status.storage.totalEconomiaBytes)} / {formatBytesMb(status.storage.maxDbBytes)}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Free Disk</div>
+          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>
+            {formatBytesMb(status.storage.freeBytes)}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Est. Remaining Obs</div>
+          <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>
+            {status.storage.estimatedRemainingObservations?.toLocaleString() ?? '—'}
+          </div>
+        </div>
+      </div>
+
+      {campaign && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
+          <div>Inserted: <strong style={{ color: 'var(--eco-ink)' }}>{campaign.recordsInserted.toLocaleString()}</strong></div>
+          <div>Updated: <strong style={{ color: 'var(--eco-ink)' }}>{campaign.recordsUpdated.toLocaleString()}</strong></div>
+          <div>Null / Missing: <strong style={{ color: 'var(--eco-ink)' }}>{campaign.missingOrNull.toLocaleString()}</strong></div>
+          <div>Rejected: <strong style={{ color: campaign.recordsRejected > 0 ? 'var(--eco-rose)' : 'var(--eco-ink)' }}>{campaign.recordsRejected.toLocaleString()}</strong></div>
+        </div>
+      )}
+
+      {status.providers.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {status.completedProviders.length > 0 && (
+            <span style={{ color: 'var(--eco-teal)' }}>
+              Completed: {status.completedProviders.join(', ')}
+            </span>
+          )}
+          {status.pendingProviders.length > 0 && (
+            <span style={{ color: 'var(--eco-muted)' }}>
+              Pending: {status.pendingProviders.join(', ')}
+            </span>
+          )}
+        </div>
+      )}
+
+      {(campaign?.stopReason || campaign?.errorDetails || status.quotas.some((q) => q.limit !== null)) && (
+        <div className="space-y-1 text-[11px]" style={{ color: 'var(--eco-muted)' }}>
+          {campaign?.lastSuccessAt && (
+            <div>Last success: {formatEcoDate(campaign.lastSuccessAt)}</div>
+          )}
+          {campaign?.stopReason && <div>Stop reason: {campaign.stopReason}</div>}
+          {campaign?.errorDetails && (
+            <div style={{ color: 'var(--eco-rose)' }}>Last error: {campaign.errorDetails}</div>
+          )}
+          {status.quotas
+            .filter((q) => q.limit !== null)
+            .map((q) => (
+              <div key={q.providerId}>
+                Quota ({q.providerId}): {q.used} / {q.limit} used today ({q.remaining ?? 0} remaining)
+              </div>
+            ))}
+        </div>
+      )}
+    </section>
+  );
+}
 
 export function EconomiaSourcesPage() {
   const [totals, setTotals] = useState<EconomiaGlobalTotals | null>(null);
@@ -80,6 +348,8 @@ export function EconomiaSourcesPage() {
                 ))}
               </div>
             )}
+
+            <AdminCampaignPanel onDataChanged={() => void load()} />
 
             {/* Provider Registry Cards */}
             <section className="space-y-3">

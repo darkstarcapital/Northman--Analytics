@@ -1,20 +1,82 @@
-import { classifyEconomiaIndicator } from '../economiaCategories.ts';
-import { economiaFetch } from '../httpClient.ts';
+import { classifyEconomiaIndicator, computePeriodSortKey } from '../economiaCategories.ts';
+import { ProviderQuotaGuard, economiaFetch } from '../httpClient.ts';
 import type {
   DiscoveredDataset,
   DiscoveredIndicator,
+  DiscoveredObservationBatch,
   EconomiaProviderAdapter,
   EconomiaProviderMeta,
 } from './types.ts';
 
 const ILO_TOC_URL = 'https://rplumber.ilo.org/metadata/toc/indicator/?lang=en&type=label&format=.csv';
+const ILO_DATA_BASE = 'https://rplumber.ilo.org/data/indicator/';
+const iloQuota = new ProviderQuotaGuard('ilostat', 1_000, undefined, 20);
+
+export interface IlostatSeriesSpec {
+  code: string; // canonical sourceIndicatorId stored in Economia
+  datasetId: string; // ILOSTAT indicator ID passed to rplumber
+  title: string;
+  unit: string;
+  currency: string | null;
+  categoryHint: string;
+  filters: Record<string, string>;
+  isModelledEstimate?: boolean;
+}
+
+export const CURATED_ILOSTAT_SERIES: IlostatSeriesSpec[] = [
+  {
+    code: 'UNE_DEAP_SEX_AGE_RT_A',
+    datasetId: 'UNE_DEAP_SEX_AGE_RT_A',
+    title: 'Unemployment rate, total (15+, annual %)',
+    unit: '%',
+    currency: null,
+    categoryHint: 'unemployment labour',
+    filters: { sex: 'SEX_T', classif1: 'AGE_YTHADULT_YGE15' },
+  },
+  {
+    code: 'UNE_DEAP_SEX_AGE_RT_A__Y15_24',
+    datasetId: 'UNE_DEAP_SEX_AGE_RT_A',
+    title: 'Youth unemployment rate (ages 15-24, annual %)',
+    unit: '%',
+    currency: null,
+    categoryHint: 'youth unemployment labour',
+    filters: { sex: 'SEX_T', classif1: 'AGE_YTHADULT_Y15-24' },
+  },
+  {
+    code: 'EAP_DWAP_SEX_AGE_RT_A',
+    datasetId: 'EAP_DWAP_SEX_AGE_RT_A',
+    title: 'Labour force participation rate (15+, annual %)',
+    unit: '%',
+    currency: null,
+    categoryHint: 'labour force participation employment',
+    filters: { sex: 'SEX_T', classif1: 'AGE_YTHADULT_YGE15' },
+  },
+  {
+    code: 'EMP_DWAP_SEX_AGE_RT_A',
+    datasetId: 'EMP_DWAP_SEX_AGE_RT_A',
+    title: 'Employment-to-population ratio (15+, annual %)',
+    unit: '%',
+    currency: null,
+    categoryHint: 'employment population ratio labour',
+    filters: { sex: 'SEX_T', classif1: 'AGE_YTHADULT_YGE15' },
+  },
+  {
+    code: 'EAR_EMTA_SEX_CUR_NB_A',
+    datasetId: 'EAR_EMTA_SEX_CUR_NB_A',
+    title: 'Mean nominal monthly earnings of employees (USD)',
+    unit: 'USD/month',
+    currency: 'USD',
+    categoryHint: 'wages earnings labour',
+    filters: { sex: 'SEX_T', classif1: 'CUR_TYPE_USD' },
+  },
+];
 
 export const ILOSTAT_META: EconomiaProviderMeta = {
   id: 'ilostat',
   name: 'International Labour Organization (ILOSTAT)',
   shortName: 'ILOSTAT',
   description:
-    'Authoritative global labour statistics catalogue covering employment, unemployment, youth/gender/age/education/occupation/industry breakdowns, wages, working hours, and informal employment.',
+    'Authoritative global labour statistics covering employment, unemployment, youth/gender/age breakdowns, labour-force participation, and wages via ILOSTAT metadata TOC and filtered CSV API.',
   officialUrl: 'https://ilostat.ilo.org/',
   docsUrl: 'https://ilostat.ilo.org/data/bulk/',
   termsUrl: 'https://www.ilo.org/rights-and-permissions',
@@ -26,18 +88,18 @@ export const ILOSTAT_META: EconomiaProviderMeta = {
   canExport: true,
   licenseLabel: 'CC BY 4.0 (ILO Terms)',
   attributionText: 'Source: ILOSTAT, International Labour Organization (CC BY 4.0 where applicable; verify per series).',
-  rateLimitNote: 'Metadata TOC CSV live; bulk indicator observation CSVs are large and fetched selectively.',
+  rateLimitNote: 'Metadata TOC CSV + filtered annual series CSVs (1s polite spacing; skips massive multi-dimensional bulk dumps).',
   capabilities: {
     healthCheck: true,
     datasetDiscovery: true,
     indicatorDiscovery: true,
     countryDiscovery: false,
-    observationFetch: false,
-    incrementalRefresh: false,
+    observationFetch: true,
+    incrementalRefresh: true,
   },
 };
 
-function parseCsvLine(line: string): string[] {
+export function parseIlostatCsvLine(line: string): string[] {
   const out: string[] = [];
   let cur = '';
   let inQuotes = false;
@@ -63,6 +125,94 @@ function parseCsvLine(line: string): string[] {
   }
   out.push(cur);
   return out;
+}
+
+export function parseIlostatObservationCsv(
+  csv: string,
+  spec: IlostatSeriesSpec,
+  options: { entityIds?: string[]; startYear?: number; endYear?: number } = {}
+): DiscoveredObservationBatch[] {
+  const lines = csv.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) return [];
+
+  const headers = parseIlostatCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+  const idxArea = headers.indexOf('ref_area');
+  const idxTime = headers.indexOf('time');
+  const idxVal = headers.indexOf('obs_value');
+  const idxStatus = headers.indexOf('obs_status');
+  const idxSource = headers.indexOf('source');
+  if (idxArea < 0 || idxTime < 0 || idxVal < 0) return [];
+
+  const filterSet =
+    options.entityIds && options.entityIds.length > 0
+      ? new Set(options.entityIds.map((e) => e.toUpperCase()))
+      : null;
+  const startYear = options.startYear ?? 2000;
+  const endYear = options.endYear ?? new Date().getFullYear();
+
+  const grouped = new Map<string, DiscoveredObservationBatch>();
+  for (let i = 1; i < lines.length; i += 1) {
+    const cols = parseIlostatCsvLine(lines[i]);
+    const refArea = (cols[idxArea] ?? '').trim().toUpperCase();
+    const period = (cols[idxTime] ?? '').trim();
+    if (!refArea || !period) continue;
+    if (filterSet && !filterSet.has(refArea)) continue;
+
+    const yr = Number(period.slice(0, 4));
+    if (Number.isFinite(yr) && (yr < startYear || yr > endYear)) continue;
+
+    const rawVal = (cols[idxVal] ?? '').trim();
+    let valueNum: number | null = null;
+    if (rawVal === '' || rawVal.toLowerCase() === 'na') {
+      valueNum = null;
+    } else {
+      const parsed = Number(rawVal);
+      valueNum = Number.isFinite(parsed) ? parsed : Number.NaN;
+    }
+
+    const entityId = refArea.toLowerCase();
+    const seriesId = `ilostat:${spec.code}:${entityId}`;
+    let batch = grouped.get(seriesId);
+    if (!batch) {
+      batch = {
+        series: {
+          id: seriesId,
+          indicatorId: `ilostat:${spec.code}`,
+          entityId,
+          providerId: ILOSTAT_META.id,
+          sourceSeriesId: `${spec.datasetId}.${refArea}`,
+          title: `${spec.title} — ${refArea}`,
+          frequency: 'Annual',
+          unit: spec.unit,
+          currency: spec.currency,
+          seasonalAdjustment: null,
+          methodology: `ILOSTAT rplumber CSV (${idxSource >= 0 && cols[idxSource] ? cols[idxSource].trim() : 'national/harmonised series'})`,
+          dimensions: { ...spec.filters },
+          rightsClassification: ILOSTAT_META.rightsClassification,
+          canExport: true,
+          attributionText: ILOSTAT_META.attributionText,
+        },
+        observations: [],
+      };
+      grouped.set(seriesId, batch);
+    }
+
+    const obsFlag = idxStatus >= 0 ? (cols[idxStatus] ?? '').trim() || null : null;
+    batch.observations.push({
+      period,
+      periodSort: computePeriodSortKey(period),
+      valueNum,
+      valueText: null,
+      unit: spec.unit,
+      currency: spec.currency,
+      statusFlag: spec.isModelledEstimate ? 'estimate' : obsFlag === 'P' ? 'provisional' : 'official',
+      obsFlags: obsFlag,
+      publicationDate: null,
+      vintageId: 'latest',
+    });
+  }
+
+  return [...grouped.values()];
 }
 
 export const ilostatAdapter: EconomiaProviderAdapter = {
@@ -102,7 +252,7 @@ export const ilostatAdapter: EconomiaProviderAdapter = {
         sourceDatasetId: 'ILOSTAT_INDICATORS',
         title: 'ILOSTAT Global Labour Indicator Catalogue',
         description:
-          'Metadata catalogue of ILOSTAT labour market indicators indexed across sex, age, education, occupation, and economic activity.',
+          'Metadata catalogue and filtered annual observation series covering unemployment, youth unemployment, participation, employment ratio, and earnings.',
         updateFrequency: 'Quarterly / Annual',
         sourceUpdatedAt: null,
         rightsClassification: ILOSTAT_META.rightsClassification,
@@ -115,6 +265,36 @@ export const ilostatAdapter: EconomiaProviderAdapter = {
     ];
   },
 
+  async fetchIndicatorMetadata(sourceIndicatorId: string): Promise<DiscoveredIndicator | null> {
+    const spec = CURATED_ILOSTAT_SERIES.find((s) => s.code === sourceIndicatorId);
+    if (!spec) return null;
+    return {
+      id: `ilostat:${spec.code}`,
+      providerId: ILOSTAT_META.id,
+      datasetId: 'ilostat:toc_indicators',
+      sourceIndicatorId: spec.code,
+      title: spec.title,
+      description: `ILOSTAT filtered annual labour statistic (${spec.datasetId}).`,
+      unit: spec.unit,
+      unitConcept: spec.unit,
+      categoryId: classifyEconomiaIndicator(spec.title, spec.categoryHint, 'ILOSTAT', spec.code),
+      subcategory: 'Labour Statistics',
+      frequency: 'Annual',
+      comparabilityGroup: spec.code.toLowerCase(),
+      methodology: `ILOSTAT rplumber CSV (${Object.entries(spec.filters).map(([k, v]) => `${k}=${v}`).join(', ')})`,
+      limitations: 'Filtered to total/standard slice to keep storage compact; full multi-dimensional cubes stay on-demand.',
+      isModelledEstimate: Boolean(spec.isModelledEstimate),
+      sourceUrl: `https://rplumber.ilo.org/data/indicator/?id=${encodeURIComponent(spec.datasetId)}&lang=en&format=.csv`,
+      rightsClassification: ILOSTAT_META.rightsClassification,
+      canPublicDisplay: true,
+      canExport: true,
+      licenseLabel: ILOSTAT_META.licenseLabel,
+      attributionText: ILOSTAT_META.attributionText,
+      aliases: ['ilostat', 'labour', spec.datasetId],
+      dimensionsAvailable: Object.keys(spec.filters),
+    };
+  },
+
   async discoverIndicators() {
     const res = await economiaFetch(ILOSTAT_META.id, ILO_TOC_URL, {
       timeoutMs: 20_000,
@@ -125,7 +305,7 @@ export const ilostatAdapter: EconomiaProviderAdapter = {
     const lines = csv.split(/\r?\n/).filter((l) => l.trim().length > 0);
     if (lines.length < 2) return { indicators: [], totalAvailable: 0, pagesFetched: 1, truncated: false };
 
-    const headers = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+    const headers = parseIlostatCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
     const idxId = headers.findIndex((h) => h === 'id' || h === 'indicator');
     const idxLabel = headers.findIndex((h) => h.includes('indicator.label') || h === 'label');
     const idxFreq = headers.findIndex((h) => h.includes('freq'));
@@ -139,7 +319,7 @@ export const ilostatAdapter: EconomiaProviderAdapter = {
     const indicators: DiscoveredIndicator[] = [];
 
     for (let i = 1; i < lines.length; i += 1) {
-      const cols = parseCsvLine(lines[i]);
+      const cols = parseIlostatCsvLine(lines[i]);
       const id = idxId >= 0 ? (cols[idxId] ?? '').trim() : '';
       const label = idxLabel >= 0 ? (cols[idxLabel] ?? '').trim() : id;
       if (!id || !label || seen.has(id)) continue;
@@ -178,8 +358,8 @@ export const ilostatAdapter: EconomiaProviderAdapter = {
         subcategory: dims.length ? `Breakdowns: ${dims.join(', ')}` : 'Labour Statistics',
         frequency: freq,
         comparabilityGroup: id.toLowerCase(),
-        methodology: 'ILOSTAT metadata catalogue (bulk observation downloads staged separately to protect bandwidth).',
-        limitations: 'Observations are not bulk-mirrored in this build; metadata is live from ILOSTAT.',
+        methodology: 'ILOSTAT metadata catalogue with selective filtered observation ingestion.',
+        limitations: 'Full multi-dimensional CSV archives are not bulk-mirrored to protect Railway volume storage.',
         isModelledEstimate: /modelled|estimate/i.test(`${id} ${label}`),
         sourceUrl: `https://rplumber.ilo.org/data/indicator/?id=${encodeURIComponent(id)}&lang=en&format=.csv`,
         rightsClassification: ILOSTAT_META.rightsClassification,
@@ -198,5 +378,32 @@ export const ilostatAdapter: EconomiaProviderAdapter = {
       pagesFetched: 1,
       truncated: false,
     };
+  },
+
+  async fetchObservations({ sourceIndicatorId, entityIds, startYear = 2005, endYear = new Date().getFullYear() }) {
+    const spec = CURATED_ILOSTAT_SERIES.find((s) => s.code === sourceIndicatorId);
+    if (!spec) return [];
+
+    const qs = new URLSearchParams({
+      id: spec.datasetId,
+      timefrom: String(startYear),
+      timeto: String(endYear),
+      format: '.csv',
+      ...spec.filters,
+    });
+    if (entityIds && entityIds.length > 0 && entityIds.length <= 20) {
+      qs.set('ref_area', entityIds.map((e) => e.toUpperCase()).join('+'));
+    }
+
+    const csv = await iloQuota.run(async () => {
+      const res = await economiaFetch(ILOSTAT_META.id, `${ILO_DATA_BASE}?${qs.toString()}`, {
+        timeoutMs: 22_000,
+        maxRetries: 2,
+        expectJson: false,
+      });
+      return res.text();
+    });
+
+    return parseIlostatObservationCsv(csv, spec, { entityIds, startYear, endYear });
   },
 };
