@@ -30,12 +30,14 @@ import {
   getEconomiaCategoryMeta,
 } from './economiaCategories.ts';
 import { isSovereignOrTerritoryType } from './economiaCountrySeed.ts';
-import type {
-  DiscoveredDataset,
-  DiscoveredEntity,
-  DiscoveredIndicator,
-  DiscoveredObservationBatch,
-  EconomiaProviderMeta,
+import {
+  emptyRejectionBreakdown,
+  type DiscoveredDataset,
+  type DiscoveredEntity,
+  type DiscoveredIndicator,
+  type DiscoveredObservationBatch,
+  type EconomiaProviderMeta,
+  type ObservationRejectionBreakdown,
 } from './providers/types.ts';
 
 const __economiaDir = path.dirname(fileURLToPath(import.meta.url));
@@ -840,18 +842,46 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
   inserted: number;
   updated: number;
   rejected: number;
+  breakdown: ObservationRejectionBreakdown;
 } {
+  const breakdown = emptyRejectionBreakdown();
   if (!batches.length) {
-    return { seriesUpserted: 0, observationsUpserted: 0, inserted: 0, updated: 0, rejected: 0 };
+    return { seriesUpserted: 0, observationsUpserted: 0, inserted: 0, updated: 0, rejected: 0, breakdown };
   }
   const db = getEconomiaDb();
   const now = new Date().toISOString();
 
-  const entityExistsStmt = db.prepare('SELECT id FROM economia_entities WHERE id = ?');
+  const entityByIdStmt = db.prepare('SELECT id FROM economia_entities WHERE id = ?');
+  const entityByIso3Stmt = db.prepare('SELECT id FROM economia_entities WHERE LOWER(iso3) = ? LIMIT 1');
+  const entityByIso2Stmt = db.prepare('SELECT id FROM economia_entities WHERE LOWER(iso2) = ? LIMIT 1');
   const indicatorExistsStmt = db.prepare('SELECT id FROM economia_indicators WHERE id = ?');
   const obsExistsStmt = db.prepare(
     'SELECT 1 FROM economia_observations WHERE series_id = ? AND period = ? AND vintage_id = ?'
   );
+
+  const entityCache = new Map<string, string | null>();
+  const resolveEntityId = (rawId: string): string | null => {
+    const key = rawId.trim().toLowerCase();
+    if (!key) return null;
+    if (entityCache.has(key)) return entityCache.get(key) ?? null;
+    const byId = entityByIdStmt.get(key) as { id: string } | undefined;
+    if (byId?.id) {
+      entityCache.set(key, byId.id);
+      return byId.id;
+    }
+    const byIso3 = entityByIso3Stmt.get(key) as { id: string } | undefined;
+    if (byIso3?.id) {
+      entityCache.set(key, byIso3.id);
+      return byIso3.id;
+    }
+    const byIso2 = entityByIso2Stmt.get(key) as { id: string } | undefined;
+    if (byIso2?.id) {
+      entityCache.set(key, byIso2.id);
+      return byIso2.id;
+    }
+    entityCache.set(key, null);
+    return null;
+  };
 
   const upsertSeriesStmt = db.prepare(`
     INSERT INTO economia_series (
@@ -904,89 +934,124 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
   let observationsUpserted = 0;
   let inserted = 0;
   let updated = 0;
-  let rejected = 0;
   const touchedIndicators = new Set<string>();
 
   db.exec('BEGIN;');
   try {
     for (const batch of batches) {
       const s = batch.series;
-      if (!entityExistsStmt.get(s.entityId) || !indicatorExistsStmt.get(s.indicatorId)) {
-        rejected += batch.observations.length;
+      const obsCount = batch.observations.length;
+      breakdown.recordsReceived += obsCount;
+
+      const resolvedEntityId = resolveEntityId(s.entityId);
+      if (!resolvedEntityId) {
+        breakdown.invalidCountryMapping += obsCount;
         continue;
       }
 
-      const validObs = batch.observations.filter(
-        (o) =>
-          typeof o.period === 'string' &&
-          o.period.length > 0 &&
-          (o.valueNum === null || Number.isFinite(o.valueNum))
-      );
-      if (!validObs.length) {
-        rejected += batch.observations.length;
+      if (!indicatorExistsStmt.get(s.indicatorId)) {
+        breakdown.missingIndicatorMapping += obsCount;
         continue;
       }
-      rejected += batch.observations.length - validObs.length;
 
-      validObs.sort((a, b) => a.periodSort - b.periodSort);
-      const nonNullObs = validObs.filter((o) => o.valueNum !== null || (o.valueText !== null && o.valueText !== ''));
-      const earliest = nonNullObs[0] ?? validObs[0];
-      const latest = nonNullObs[nonNullObs.length - 1] ?? validObs[validObs.length - 1];
-
-      upsertSeriesStmt.run(
-        s.id,
-        s.indicatorId,
-        s.entityId,
-        s.providerId,
-        s.sourceSeriesId,
-        s.title,
-        s.frequency,
-        s.unit,
-        s.currency,
-        s.seasonalAdjustment,
-        s.methodology,
-        JSON.stringify(s.dimensions),
-        earliest?.period ?? null,
-        latest?.period ?? null,
-        latest?.periodSort ?? null,
-        latest?.valueNum ?? null,
-        latest?.valueText ?? null,
-        nonNullObs.length,
-        s.rightsClassification,
-        s.canExport ? 1 : 0,
-        s.attributionText,
-        now
-      );
-      seriesUpserted += 1;
-      touchedIndicators.add(s.indicatorId);
-
-      for (const o of validObs) {
-        // Never coerce missing values to zero
-        if (o.valueNum === null && (o.valueText === null || o.valueText === '')) {
+      const validNonNullObs: DiscoveredObservationBatch['observations'] = [];
+      for (const o of batch.observations) {
+        if (typeof o.period !== 'string' || o.period.trim().length === 0 || !Number.isFinite(o.periodSort) || o.periodSort <= 0) {
+          breakdown.invalidPeriod += 1;
           continue;
         }
-        const vintageId = o.vintageId || 'latest';
-        const alreadyExists = Boolean(obsExistsStmt.get(s.id, o.period, vintageId));
-        upsertObsStmt.run(
-          s.id,
-          s.entityId,
+        if (o.unit !== null && o.unit !== undefined && typeof o.unit !== 'string') {
+          breakdown.invalidUnit += 1;
+          continue;
+        }
+        // Never coerce missing/null values to zero
+        if (o.valueNum === null && (o.valueText === null || o.valueText === '')) {
+          breakdown.missingOrNull += 1;
+          continue;
+        }
+        if (o.valueNum !== null && !Number.isFinite(o.valueNum)) {
+          breakdown.otherValidationFailure += 1;
+          continue;
+        }
+        validNonNullObs.push(o);
+      }
+
+      if (!validNonNullObs.length) {
+        // Do not create an empty series row when all observations are null/missing or invalid
+        continue;
+      }
+
+      validNonNullObs.sort((a, b) => a.periodSort - b.periodSort);
+      const earliest = validNonNullObs[0];
+      const latest = validNonNullObs[validNonNullObs.length - 1];
+      const canonicalSeriesId =
+        resolvedEntityId !== s.entityId ? `${s.indicatorId}:${resolvedEntityId}` : s.id;
+
+      try {
+        upsertSeriesStmt.run(
+          canonicalSeriesId,
           s.indicatorId,
+          resolvedEntityId,
           s.providerId,
-          o.period,
-          o.periodSort,
-          o.valueNum,
-          o.valueText,
-          o.unit,
-          o.currency,
-          o.statusFlag,
-          o.obsFlags,
-          o.publicationDate,
-          now,
-          vintageId
+          s.sourceSeriesId,
+          s.title,
+          s.frequency,
+          s.unit,
+          s.currency,
+          s.seasonalAdjustment,
+          s.methodology,
+          JSON.stringify(s.dimensions),
+          earliest?.period ?? null,
+          latest?.period ?? null,
+          latest?.periodSort ?? null,
+          latest?.valueNum ?? null,
+          latest?.valueText ?? null,
+          validNonNullObs.length,
+          s.rightsClassification,
+          s.canExport ? 1 : 0,
+          s.attributionText,
+          now
         );
-        if (alreadyExists) updated += 1;
-        else inserted += 1;
-        observationsUpserted += 1;
+        seriesUpserted += 1;
+        touchedIndicators.add(s.indicatorId);
+      } catch {
+        breakdown.constraintFailure += validNonNullObs.length;
+        continue;
+      }
+
+      for (const o of validNonNullObs) {
+        try {
+          const vintageId = o.vintageId || 'latest';
+          const alreadyExists = Boolean(obsExistsStmt.get(canonicalSeriesId, o.period, vintageId));
+          upsertObsStmt.run(
+            canonicalSeriesId,
+            resolvedEntityId,
+            s.indicatorId,
+            s.providerId,
+            o.period,
+            o.periodSort,
+            o.valueNum,
+            o.valueText,
+            o.unit,
+            o.currency,
+            o.statusFlag,
+            o.obsFlags,
+            o.publicationDate,
+            now,
+            vintageId
+          );
+          breakdown.validRecords += 1;
+          if (alreadyExists) {
+            updated += 1;
+            breakdown.updated += 1;
+          } else {
+            inserted += 1;
+            breakdown.inserted += 1;
+          }
+          observationsUpserted += 1;
+        } catch {
+          breakdown.constraintFailure += 1;
+        }
       }
     }
 
@@ -1000,7 +1065,15 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
     throw err;
   }
 
-  return { seriesUpserted, observationsUpserted, inserted, updated, rejected };
+  const rejected =
+    breakdown.invalidCountryMapping +
+    breakdown.missingIndicatorMapping +
+    breakdown.invalidUnit +
+    breakdown.invalidPeriod +
+    breakdown.constraintFailure +
+    breakdown.otherValidationFailure;
+
+  return { seriesUpserted, observationsUpserted, inserted, updated, rejected, breakdown };
 }
 
 export function createIngestionJob(providerId: string, taskType: string): string {

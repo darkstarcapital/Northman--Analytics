@@ -63,6 +63,129 @@ function inferFrequencyFromIdOrText(sourceId: string, text: string): string {
   return 'Annual';
 }
 
+export function mapWorldBankIndicatorRow(r: Record<string, unknown>): DiscoveredIndicator | null {
+  const sourceIndicatorId = r?.id ? String(r.id).trim() : '';
+  const title = r?.name ? String(r.name).trim() : '';
+  if (!sourceIndicatorId || !title) return null;
+
+  const sourceObj = r.source as { id?: string; value?: string } | undefined;
+  const topicsArr = Array.isArray(r.topics) ? (r.topics as Array<{ value?: string }>) : [];
+  const topicStr = topicsArr
+    .map((t) => (t?.value ? String(t.value).trim() : ''))
+    .filter(Boolean)
+    .join('; ');
+  const note = r.sourceNote ? String(r.sourceNote).trim() : null;
+  const rawUnit = r.unit ? String(r.unit).trim() : '';
+  const unit = rawUnit || inferUnitFromTitle(title);
+  const categoryId = classifyEconomiaIndicator(title, note, topicStr, sourceIndicatorId);
+
+  return {
+    id: `world_bank:${sourceIndicatorId}`,
+    providerId: WORLD_BANK_META.id,
+    datasetId: sourceObj?.id ? `world_bank:source_${String(sourceObj.id).trim()}` : null,
+    sourceIndicatorId,
+    title,
+    description: note,
+    unit,
+    unitConcept: unit,
+    categoryId,
+    subcategory: topicStr || null,
+    frequency: inferFrequencyFromIdOrText(sourceIndicatorId, title),
+    comparabilityGroup: sourceIndicatorId.toLowerCase(),
+    methodology: r.sourceOrganization ? String(r.sourceOrganization).trim() || null : null,
+    limitations: null,
+    isModelledEstimate: /ilo estimate|modelled/i.test(`${title} ${note ?? ''}`),
+    sourceUrl: `https://data.worldbank.org/indicator/${encodeURIComponent(sourceIndicatorId)}`,
+    rightsClassification: WORLD_BANK_META.rightsClassification,
+    canPublicDisplay: true,
+    canExport: true,
+    licenseLabel: WORLD_BANK_META.licenseLabel,
+    attributionText: r.sourceOrganization
+      ? `Source: World Bank (${String(r.sourceOrganization).trim()}), CC BY 4.0.`
+      : WORLD_BANK_META.attributionText,
+    aliases: topicStr ? [topicStr] : [],
+    dimensionsAvailable: /female/i.test(title)
+      ? ['sex:female']
+      : /male/i.test(title)
+        ? ['sex:male']
+        : /youth|15-24/i.test(title)
+          ? ['age:15-24']
+          : [],
+  };
+}
+
+export function normalizeWorldBankObservationRow(
+  r: Record<string, unknown>,
+  sourceIndicatorId: string,
+  lastUpdated: string | null = null
+): {
+  seriesId: string;
+  entityId: string;
+  indicatorId: string;
+  sourceSeriesId: string;
+  countryName: string;
+  indicatorTitle: string;
+  frequency: string;
+  unit: string | null;
+  currency: string | null;
+  period: string;
+  periodSort: number;
+  valueNum: number | null;
+  isInvalidNumber: boolean;
+  statusFlag: 'official' | 'estimate';
+  obsFlags: string | null;
+  publicationDate: string | null;
+} {
+  const iso3 = r?.countryiso3code ? String(r.countryiso3code).trim().toLowerCase() : '';
+  const rawCountryId = (r?.country as { id?: string } | undefined)?.id?.trim().toLowerCase() ?? '';
+  const entityId = iso3 || rawCountryId;
+  const countryName = (r?.country as { value?: string } | undefined)?.value?.trim() || entityId.toUpperCase();
+
+  const period = r?.date ? String(r.date).trim() : '';
+  const periodSort = period ? computePeriodSortKey(period) : 0;
+
+  const rawVal = r?.value;
+  let valueNum: number | null = null;
+  let isInvalidNumber = false;
+  if (rawVal === null || rawVal === undefined || rawVal === '') {
+    valueNum = null;
+  } else {
+    const parsed = Number(rawVal);
+    if (Number.isFinite(parsed)) {
+      valueNum = parsed;
+    } else {
+      isInvalidNumber = true;
+    }
+  }
+
+  const indicatorTitle =
+    (r?.indicator as { value?: string } | undefined)?.value?.trim() || sourceIndicatorId;
+  const rawUnit = r?.unit ? String(r.unit).trim() : '';
+  const unit = rawUnit || inferUnitFromTitle(indicatorTitle);
+  const currency = unit && /US\$|USD|current US/i.test(unit) ? 'USD' : null;
+  const indicatorCode =
+    (r?.indicator as { id?: string } | undefined)?.id?.trim() || sourceIndicatorId;
+
+  return {
+    seriesId: `world_bank:${indicatorCode}:${entityId}`,
+    entityId,
+    indicatorId: `world_bank:${indicatorCode}`,
+    sourceSeriesId: `${indicatorCode}.${entityId.toUpperCase()}`,
+    countryName,
+    indicatorTitle,
+    frequency: inferFrequencyFromIdOrText(indicatorCode, indicatorTitle),
+    unit,
+    currency,
+    period,
+    periodSort,
+    valueNum,
+    isInvalidNumber,
+    statusFlag: /estimate/i.test(indicatorTitle) ? 'estimate' : 'official',
+    obsFlags: r?.obs_status ? String(r.obs_status).trim() || null : null,
+    publicationDate: lastUpdated,
+  };
+}
+
 export const worldBankAdapter: EconomiaProviderAdapter = {
   meta: WORLD_BANK_META,
 
@@ -163,6 +286,20 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
       });
   },
 
+  async fetchIndicatorMetadata(sourceIndicatorId: string): Promise<DiscoveredIndicator | null> {
+    const clean = sourceIndicatorId.trim();
+    if (!clean) return null;
+    const res = await economiaFetch(
+      WORLD_BANK_META.id,
+      `${WB_BASE}/indicator/${encodeURIComponent(clean)}?format=json`,
+      { timeoutMs: 12_000, maxRetries: 2 }
+    );
+    const json = (await res.json()) as [unknown, Array<Record<string, unknown>>];
+    const row = Array.isArray(json?.[1]) ? json[1][0] : undefined;
+    if (!row) return null;
+    return mapWorldBankIndicatorRow(row);
+  },
+
   async discoverIndicators(options = {}) {
     const pageSize = Math.min(Math.max(100, options.pageSize ?? 1000), 1000);
     const maxPages = Math.min(Math.max(1, options.maxPages ?? 35), 40);
@@ -171,54 +308,10 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
     const mapRawIndicators = (rows: Array<Record<string, unknown>>, seen: Set<string>): DiscoveredIndicator[] => {
       const batch: DiscoveredIndicator[] = [];
       for (const r of rows) {
-        const sourceIndicatorId = r?.id ? String(r.id).trim() : '';
-        const title = r?.name ? String(r.name).trim() : '';
-        if (!sourceIndicatorId || !title || seen.has(sourceIndicatorId)) continue;
-        seen.add(sourceIndicatorId);
-
-        const sourceObj = r.source as { id?: string; value?: string } | undefined;
-        const topicsArr = Array.isArray(r.topics) ? (r.topics as Array<{ value?: string }>) : [];
-        const topicStr = topicsArr
-          .map((t) => (t?.value ? String(t.value).trim() : ''))
-          .filter(Boolean)
-          .join('; ');
-        const note = r.sourceNote ? String(r.sourceNote).trim() : null;
-        const unit = inferUnitFromTitle(title);
-        const categoryId = classifyEconomiaIndicator(title, note, topicStr, sourceIndicatorId);
-
-        batch.push({
-          id: `world_bank:${sourceIndicatorId}`,
-          providerId: WORLD_BANK_META.id,
-          datasetId: sourceObj?.id ? `world_bank:source_${String(sourceObj.id).trim()}` : null,
-          sourceIndicatorId,
-          title,
-          description: note,
-          unit,
-          unitConcept: unit,
-          categoryId,
-          subcategory: topicStr || null,
-          frequency: inferFrequencyFromIdOrText(sourceIndicatorId, title),
-          comparabilityGroup: sourceIndicatorId.toLowerCase(),
-          methodology: r.sourceOrganization ? String(r.sourceOrganization).trim() || null : null,
-          limitations: null,
-          isModelledEstimate: /ilo estimate|modelled/i.test(`${title} ${note ?? ''}`),
-          sourceUrl: `https://data.worldbank.org/indicator/${encodeURIComponent(sourceIndicatorId)}`,
-          rightsClassification: WORLD_BANK_META.rightsClassification,
-          canPublicDisplay: true,
-          canExport: true,
-          licenseLabel: WORLD_BANK_META.licenseLabel,
-          attributionText: r.sourceOrganization
-            ? `Source: World Bank (${String(r.sourceOrganization).trim()}), CC BY 4.0.`
-            : WORLD_BANK_META.attributionText,
-          aliases: topicStr ? [topicStr] : [],
-          dimensionsAvailable: /female/i.test(title)
-            ? ['sex:female']
-            : /male/i.test(title)
-              ? ['sex:male']
-              : /youth|15-24/i.test(title)
-                ? ['age:15-24']
-                : [],
-        });
+        const mapped = mapWorldBankIndicatorRow(r);
+        if (!mapped || seen.has(mapped.sourceIndicatorId)) continue;
+        seen.add(mapped.sourceIndicatorId);
+        batch.push(mapped);
       }
       return batch;
     };
@@ -349,37 +442,20 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
     const grouped = new Map<string, DiscoveredObservationBatch>();
 
     for (const r of rows) {
-      const iso3 = r?.countryiso3code ? String(r.countryiso3code).trim().toLowerCase() : '';
-      const rawCountryId = (r?.country as { id?: string } | undefined)?.id?.trim().toLowerCase() ?? '';
-      const entityId = iso3 || rawCountryId;
-      if (!entityId) continue;
-
-      const period = r?.date ? String(r.date).trim() : '';
-      if (!period) continue;
-
-      const rawVal = r?.value;
-      const valueNum =
-        rawVal === null || rawVal === undefined || rawVal === '' ? null : Number(rawVal);
-      if (valueNum !== null && !Number.isFinite(valueNum)) continue;
-      if (valueNum === null) continue; // Do not store empty rows
-
-      const indTitle = (r?.indicator as { value?: string } | undefined)?.value ?? sourceIndicatorId;
-      const unit = inferUnitFromTitle(indTitle) ?? (r?.unit ? String(r.unit).trim() || null : null);
-      const seriesId = `world_bank:${sourceIndicatorId}:${entityId}`;
-
-      let batch = grouped.get(seriesId);
+      const norm = normalizeWorldBankObservationRow(r, sourceIndicatorId, lastUpdated);
+      let batch = grouped.get(norm.seriesId);
       if (!batch) {
         batch = {
           series: {
-            id: seriesId,
-            indicatorId: `world_bank:${sourceIndicatorId}`,
-            entityId,
+            id: norm.seriesId,
+            indicatorId: norm.indicatorId,
+            entityId: norm.entityId,
             providerId: WORLD_BANK_META.id,
-            sourceSeriesId: `${sourceIndicatorId}.${entityId.toUpperCase()}`,
-            title: `${indTitle} — ${(r?.country as { value?: string } | undefined)?.value ?? entityId.toUpperCase()}`,
-            frequency: inferFrequencyFromIdOrText(sourceIndicatorId, indTitle),
-            unit,
-            currency: unit && /US\$|USD|current US/i.test(unit) ? 'USD' : null,
+            sourceSeriesId: norm.sourceSeriesId,
+            title: `${norm.indicatorTitle} — ${norm.countryName}`,
+            frequency: norm.frequency,
+            unit: norm.unit,
+            currency: norm.currency,
             seasonalAdjustment: null,
             methodology: null,
             dimensions: {},
@@ -389,19 +465,19 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
           },
           observations: [],
         };
-        grouped.set(seriesId, batch);
+        grouped.set(norm.seriesId, batch);
       }
 
       batch.observations.push({
-        period,
-        periodSort: computePeriodSortKey(period),
-        valueNum,
+        period: norm.period,
+        periodSort: norm.periodSort,
+        valueNum: norm.isInvalidNumber ? Number.NaN : norm.valueNum,
         valueText: null,
-        unit,
-        currency: batch.series.currency,
-        statusFlag: /estimate/i.test(indTitle) ? 'estimate' : 'official',
-        obsFlags: r?.obs_status ? String(r.obs_status) : null,
-        publicationDate: lastUpdated,
+        unit: norm.unit,
+        currency: norm.currency,
+        statusFlag: norm.statusFlag,
+        obsFlags: norm.obsFlags,
+        publicationDate: norm.publicationDate,
         vintageId: 'latest',
       });
     }

@@ -134,11 +134,42 @@ export interface EconomiaProviderMeta {
   };
 }
 
+export interface ObservationRejectionBreakdown {
+  recordsReceived: number;
+  validRecords: number;
+  inserted: number;
+  updated: number;
+  missingOrNull: number;
+  invalidCountryMapping: number;
+  missingIndicatorMapping: number;
+  invalidUnit: number;
+  invalidPeriod: number;
+  constraintFailure: number;
+  otherValidationFailure: number;
+}
+
+export function emptyRejectionBreakdown(): ObservationRejectionBreakdown {
+  return {
+    recordsReceived: 0,
+    validRecords: 0,
+    inserted: 0,
+    updated: 0,
+    missingOrNull: 0,
+    invalidCountryMapping: 0,
+    missingIndicatorMapping: 0,
+    invalidUnit: 0,
+    invalidPeriod: 0,
+    constraintFailure: 0,
+    otherValidationFailure: 0,
+  };
+}
+
 export interface EconomiaProviderAdapter {
   meta: EconomiaProviderMeta;
   checkHealth(): Promise<ProviderHealthResult>;
   discoverDatasets?(): Promise<DiscoveredDataset[]>;
   discoverCountries?(): Promise<DiscoveredEntity[]>;
+  fetchIndicatorMetadata?(sourceIndicatorId: string): Promise<DiscoveredIndicator | null>;
   discoverIndicators?(options?: {
     maxPages?: number;
     pageSize?: number;

@@ -55,6 +55,11 @@ import {
   LIVE_PROVIDER_ADAPTERS,
   getProviderAdapter,
 } from './providers/registry.ts';
+import {
+  emptyRejectionBreakdown,
+  type DiscoveredIndicator,
+  type ObservationRejectionBreakdown,
+} from './providers/types.ts';
 
 let initialized = false;
 
@@ -476,10 +481,55 @@ export async function runProviderDiscovery(
   }
 }
 
+function addBreakdown(target: ObservationRejectionBreakdown, delta: ObservationRejectionBreakdown): void {
+  target.recordsReceived += delta.recordsReceived;
+  target.validRecords += delta.validRecords;
+  target.inserted += delta.inserted;
+  target.updated += delta.updated;
+  target.missingOrNull += delta.missingOrNull;
+  target.invalidCountryMapping += delta.invalidCountryMapping;
+  target.missingIndicatorMapping += delta.missingIndicatorMapping;
+  target.invalidUnit += delta.invalidUnit;
+  target.invalidPeriod += delta.invalidPeriod;
+  target.constraintFailure += delta.constraintFailure;
+  target.otherValidationFailure += delta.otherValidationFailure;
+}
+
+export async function ensureIndicatorMetadataExists(
+  providerId: string,
+  sourceIndicatorId: string,
+  metaOverride?: (code: string) => Promise<DiscoveredIndicator | null>
+): Promise<{ status: 'exists' | 'registered' | 'missing'; indicatorId: string }> {
+  const indicatorId = `${providerId}:${sourceIndicatorId}`;
+  const existing = getIndicatorById(indicatorId);
+  if (existing) {
+    return { status: 'exists', indicatorId };
+  }
+
+  const adapter = getProviderAdapter(providerId);
+  const fetcher = metaOverride ?? adapter?.fetchIndicatorMetadata?.bind(adapter);
+  if (!fetcher) {
+    return { status: 'missing', indicatorId };
+  }
+
+  const metadata = await fetcher(sourceIndicatorId);
+  if (!metadata) {
+    return { status: 'missing', indicatorId };
+  }
+
+  upsertIndicators([metadata]);
+  rebuildIndicatorFts();
+  return { status: 'registered', indicatorId: metadata.id };
+}
+
 export async function runPriorityObservationIngestion(
   providerId: string,
   options: {
     limit?: number;
+    indicatorCodes?: string[];
+    entityIds?: string[];
+    startYear?: number;
+    endYear?: number;
     resume?: boolean;
     maxDbMb?: number;
     minFreeMb?: number;
@@ -489,13 +539,21 @@ export async function runPriorityObservationIngestion(
       total: number;
       code: string;
       status: 'ok' | 'skipped_checkpoint' | 'failed' | 'stopped';
+      metadataStatus?: 'exists' | 'registered' | 'missing';
       seriesUpserted: number;
       inserted: number;
       updated: number;
       rejected: number;
+      breakdown: ObservationRejectionBreakdown;
       error?: string;
     }) => void;
-    _fetchOverride?: (params: { sourceIndicatorId: string; startYear?: number }) => ReturnType<NonNullable<NonNullable<ReturnType<typeof getProviderAdapter>>['fetchObservations']>>;
+    _fetchOverride?: (params: {
+      sourceIndicatorId: string;
+      entityIds?: string[];
+      startYear?: number;
+      endYear?: number;
+    }) => ReturnType<NonNullable<NonNullable<ReturnType<typeof getProviderAdapter>>['fetchObservations']>>;
+    _metaOverride?: (code: string) => Promise<DiscoveredIndicator | null>;
   } = {}
 ): Promise<{
   jobId: string;
@@ -508,6 +566,8 @@ export async function runPriorityObservationIngestion(
   inserted: number;
   updated: number;
   rejected: number;
+  breakdown: ObservationRejectionBreakdown;
+  metadataRegistered: string[];
   failedIndicators: string[];
   stoppedEarly: boolean;
   stoppedReason: string | null;
@@ -518,7 +578,10 @@ export async function runPriorityObservationIngestion(
     throw new Error(`Provider '${providerId}' does not support bulk observation ingestion.`);
   }
 
-  const allCodes = getPriorityIndicatorCodes(providerId);
+  const allCodes =
+    options.indicatorCodes && options.indicatorCodes.length > 0
+      ? options.indicatorCodes
+      : getPriorityIndicatorCodes(providerId);
   const codes =
     options.limit !== undefined && options.limit > 0
       ? allCodes.slice(0, Math.min(options.limit, allCodes.length))
@@ -531,6 +594,8 @@ export async function runPriorityObservationIngestion(
   const priorCheckpoint = priorJob ? parseCheckpointJson<ObservationCheckpoint>(priorJob.checkpointJson) : null;
   const completedSet = new Set<string>(priorCheckpoint?.completedCodes ?? []);
   const failedSet = new Set<string>();
+  const metadataRegistered: string[] = [];
+  const totalBreakdown = emptyRejectionBreakdown();
 
   const jobId = createIngestionJob(providerId, 'priority_macro_ingestion');
 
@@ -558,6 +623,7 @@ export async function runPriorityObservationIngestion(
         inserted: 0,
         updated: 0,
         rejected: 0,
+        breakdown: emptyRejectionBreakdown(),
       });
       continue;
     }
@@ -574,6 +640,7 @@ export async function runPriorityObservationIngestion(
         inserted: 0,
         updated: 0,
         rejected: 0,
+        breakdown: emptyRejectionBreakdown(),
         error: stoppedReason,
       });
       break;
@@ -592,16 +659,24 @@ export async function runPriorityObservationIngestion(
         inserted: 0,
         updated: 0,
         rejected: 0,
+        breakdown: emptyRejectionBreakdown(),
         error: stoppedReason ?? 'Storage safeguard triggered',
       });
       break;
     }
 
     try {
+      const metaCheck = await ensureIndicatorMetadataExists(providerId, code, options._metaOverride);
+      if (metaCheck.status === 'registered') {
+        metadataRegistered.push(code);
+      }
+
       const fetchFn = options._fetchOverride ?? adapter!.fetchObservations!.bind(adapter);
       const batches = await fetchFn({
         sourceIndicatorId: code,
-        startYear: providerId === 'eurostat' ? 2015 : 2000,
+        entityIds: options.entityIds,
+        startYear: options.startYear ?? (providerId === 'eurostat' ? 2015 : 2000),
+        endYear: options.endYear,
       });
       const stats = upsertObservationBatches(batches);
       seriesUpserted += stats.seriesUpserted;
@@ -609,20 +684,49 @@ export async function runPriorityObservationIngestion(
       inserted += stats.inserted;
       updated += stats.updated;
       rejected += stats.rejected;
+      addBreakdown(totalBreakdown, stats.breakdown);
       codesProcessed += 1;
-      completedSet.add(code);
-      failedSet.delete(code);
 
-      options.onProgress?.({
-        index: i + 1,
-        total: codes.length,
-        code,
-        status: 'ok',
-        seriesUpserted: stats.seriesUpserted,
-        inserted: stats.inserted,
-        updated: stats.updated,
-        rejected: stats.rejected,
-      });
+      // Never treat a 100% persistence rejection as a successful completion
+      const completeRejection = stats.observationsUpserted === 0 && stats.rejected > 0;
+      if (completeRejection) {
+        failedSet.add(code);
+        const reasons: string[] = [];
+        if (stats.breakdown.missingIndicatorMapping > 0) reasons.push(`missingIndicatorMapping=${stats.breakdown.missingIndicatorMapping}`);
+        if (stats.breakdown.invalidCountryMapping > 0) reasons.push(`invalidCountryMapping=${stats.breakdown.invalidCountryMapping}`);
+        if (stats.breakdown.invalidPeriod > 0) reasons.push(`invalidPeriod=${stats.breakdown.invalidPeriod}`);
+        if (stats.breakdown.invalidUnit > 0) reasons.push(`invalidUnit=${stats.breakdown.invalidUnit}`);
+        if (stats.breakdown.constraintFailure > 0) reasons.push(`constraintFailure=${stats.breakdown.constraintFailure}`);
+        if (stats.breakdown.otherValidationFailure > 0) reasons.push(`otherValidationFailure=${stats.breakdown.otherValidationFailure}`);
+        options.onProgress?.({
+          index: i + 1,
+          total: codes.length,
+          code,
+          status: 'failed',
+          metadataStatus: metaCheck.status,
+          seriesUpserted: 0,
+          inserted: 0,
+          updated: 0,
+          rejected: stats.rejected,
+          breakdown: stats.breakdown,
+          error: `All ${stats.rejected} observations failed validation (${reasons.join(', ')})`,
+        });
+      } else {
+        completedSet.add(code);
+        failedSet.delete(code);
+        options.onProgress?.({
+          index: i + 1,
+          total: codes.length,
+          code,
+          status: 'ok',
+          metadataStatus: metaCheck.status,
+          seriesUpserted: stats.seriesUpserted,
+          inserted: stats.inserted,
+          updated: stats.updated,
+          rejected: stats.rejected,
+          breakdown: stats.breakdown,
+        });
+      }
     } catch (err) {
       failedSet.add(code);
       codesProcessed += 1;
@@ -635,6 +739,7 @@ export async function runPriorityObservationIngestion(
         inserted: 0,
         updated: 0,
         rejected: 0,
+        breakdown: emptyRejectionBreakdown(),
         error: (err as Error).message,
       });
     }
@@ -649,7 +754,7 @@ export async function runPriorityObservationIngestion(
     };
     updateIngestionJobCheckpoint(jobId, {
       recordsDiscovered: codes.length,
-      recordsDownloaded: observationsUpserted,
+      recordsDownloaded: totalBreakdown.recordsReceived,
       recordsValidated: observationsUpserted,
       recordsRejected: rejected,
       errorDetails: failedSet.size ? `Failed indicators: ${Array.from(failedSet).join(', ')}` : null,
@@ -697,7 +802,7 @@ export async function runPriorityObservationIngestion(
   finishIngestionJob(jobId, {
     status: finalStatus,
     recordsDiscovered: codes.length,
-    recordsDownloaded: observationsUpserted,
+    recordsDownloaded: totalBreakdown.recordsReceived,
     recordsValidated: observationsUpserted,
     recordsRejected: rejected,
     errorDetails:
@@ -717,6 +822,8 @@ export async function runPriorityObservationIngestion(
     inserted,
     updated,
     rejected,
+    breakdown: totalBreakdown,
+    metadataRegistered,
     failedIndicators,
     stoppedEarly,
     stoppedReason,

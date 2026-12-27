@@ -17,6 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { assertAllowedProviderUrl } from './httpClient.ts';
 import {
   buildComparisonWarnings,
+  ensureIndicatorMetadataExists,
   neutralizeCsvCell,
   runPriorityObservationIngestion,
 } from './economiaService.ts';
@@ -26,9 +27,12 @@ import {
   closeEconomiaDb,
   getEconomiaStorageStats,
   getGlobalTotals,
+  getSeriesById,
+  getSeriesObservations,
   isTemporaryDirectoryPath,
   upsertEntities,
   upsertIndicators,
+  upsertObservationBatches,
   upsertProviders,
   verifyEconomiaDbWritable,
 } from './economiaStore.ts';
@@ -39,6 +43,11 @@ import { IpoSqliteStore } from '../ipoStore.ts';
 import { faostatAdapter, getFaostatAuthMode, parseJwtExpiryMs } from './providers/faostatAdapter.ts';
 import { assertFreeTierComtradeUrl, unComtradeAdapter } from './providers/unComtradeAdapter.ts';
 import { wtoAdapter } from './providers/wtoAdapter.ts';
+import {
+  mapWorldBankIndicatorRow,
+  normalizeWorldBankObservationRow,
+} from './providers/worldBankAdapter.ts';
+import type { DiscoveredObservationBatch } from './providers/types.ts';
 
 test('classifyEconomiaIndicator maps core macro domains accurately', () => {
   assert.equal(classifyEconomiaIndicator('GDP growth (annual %)'), 'national-accounts');
@@ -687,4 +696,570 @@ test('IpoSqliteStore restores SEBI records cleanly and stays idempotent across r
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Helper for isolated temp Economia SQLite DB for World Bank ingestion regression tests
+function withTempEconomiaDb<T>(fn: (dbPath: string) => T | Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eco-wb-test-'));
+  const dbPath = path.join(dir, 'northman-economia.sqlite');
+  const prevEnv = process.env.ECONOMIA_DB_PATH;
+  process.env.ECONOMIA_DB_PATH = dbPath;
+  closeEconomiaDb();
+  const cleanup = () => {
+    closeEconomiaDb();
+    if (prevEnv === undefined) delete process.env.ECONOMIA_DB_PATH;
+    else process.env.ECONOMIA_DB_PATH = prevEnv;
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
+  return Promise.resolve()
+    .then(() => {
+      upsertProviders(ALL_PROVIDER_METAS);
+      upsertEntities([
+        {
+          id: 'aus',
+          slug: 'australia',
+          name: 'Australia',
+          iso2: 'AU',
+          iso3: 'AUS',
+          isoNumeric: '036',
+          m49Code: null,
+          region: 'East Asia & Pacific',
+          subregion: null,
+          incomeLevel: 'High income',
+          capital: 'Canberra',
+          currencyCode: 'AUD',
+          currencyName: 'Australian dollar',
+          flagEmoji: '🇦🇺',
+          entityType: 'country',
+          alternateNames: [],
+          sourceKey: 'world_bank',
+          sourceCode: 'AUS',
+        },
+      ]);
+      return fn(dbPath);
+    })
+    .finally(cleanup);
+}
+
+function makeWbBatchFromRaw(
+  rows: Array<Record<string, unknown>>,
+  sourceIndicatorId: string,
+  lastUpdated: string | null = '2026-12-16'
+): DiscoveredObservationBatch[] {
+  const grouped = new Map<string, DiscoveredObservationBatch>();
+  for (const r of rows) {
+    const norm = normalizeWorldBankObservationRow(r, sourceIndicatorId, lastUpdated);
+    let batch = grouped.get(norm.seriesId);
+    if (!batch) {
+      batch = {
+        series: {
+          id: norm.seriesId,
+          indicatorId: norm.indicatorId,
+          entityId: norm.entityId,
+          providerId: 'world_bank',
+          sourceSeriesId: norm.sourceSeriesId,
+          title: `${norm.indicatorTitle} — ${norm.countryName}`,
+          frequency: norm.frequency,
+          unit: norm.unit,
+          currency: norm.currency,
+          seasonalAdjustment: null,
+          methodology: null,
+          dimensions: {},
+          rightsClassification: 'open_redistribution',
+          canExport: true,
+          attributionText: 'Source: World Bank Open Data, CC BY 4.0.',
+        },
+        observations: [],
+      };
+      grouped.set(norm.seriesId, batch);
+    }
+    batch.observations.push({
+      period: norm.period,
+      periodSort: norm.periodSort,
+      valueNum: norm.isInvalidNumber ? Number.NaN : norm.valueNum,
+      valueText: null,
+      unit: norm.unit,
+      currency: norm.currency,
+      statusFlag: norm.statusFlag,
+      obsFlags: norm.obsFlags,
+      publicationDate: norm.publicationDate,
+      vintageId: 'latest',
+    });
+  }
+  return [...grouped.values()];
+}
+
+const WB_RAW_META_GDP = {
+  id: 'NY.GDP.MKTP.CD',
+  name: 'GDP (current US$)',
+  unit: '',
+  source: { id: '2', value: 'World Development Indicators' },
+  sourceNote: 'GDP at purchaser prices.',
+  sourceOrganization: 'World Bank national accounts data',
+  topics: [{ id: '3', value: 'Economy & Growth' }],
+};
+
+const WB_RAW_META_GDP_GROWTH = {
+  id: 'NY.GDP.MKTP.KD.ZG',
+  name: 'GDP growth (annual %)',
+  unit: '',
+  source: { id: '2', value: 'World Development Indicators' },
+  sourceNote: 'Annual percentage growth rate of GDP.',
+  sourceOrganization: 'World Bank national accounts data',
+  topics: [{ id: '3', value: 'Economy & Growth' }],
+};
+
+const WB_RAW_META_GDP_PCAP = {
+  id: 'NY.GDP.PCAP.CD',
+  name: 'GDP per capita (current US$)',
+  unit: '',
+  source: { id: '2', value: 'World Development Indicators' },
+  sourceNote: 'GDP per capita is gross domestic product divided by midyear population.',
+  sourceOrganization: 'World Bank national accounts data',
+  topics: [{ id: '3', value: 'Economy & Growth' }],
+};
+
+test('WB ingestion 1: NY.GDP.MKTP.CD normalizes empty unit and persists USD currency', async () => {
+  await withTempEconomiaDb(async () => {
+    const meta = mapWorldBankIndicatorRow(WB_RAW_META_GDP)!;
+    assert.equal(meta.unit, 'current US$');
+    upsertIndicators([meta]);
+
+    const batches = makeWbBatchFromRaw(
+      [
+        {
+          indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+          country: { id: 'AU', value: 'Australia' },
+          countryiso3code: 'AUS',
+          date: '2024',
+          value: 1759147904508.03,
+          unit: '',
+          obs_status: '',
+        },
+      ],
+      'NY.GDP.MKTP.CD'
+    );
+    const res = upsertObservationBatches(batches);
+    assert.equal(res.seriesUpserted, 1);
+    assert.equal(res.inserted, 1);
+    assert.equal(res.updated, 0);
+    assert.equal(res.rejected, 0);
+    assert.equal(res.breakdown.missingIndicatorMapping, 0);
+
+    const series = getSeriesById('world_bank:NY.GDP.MKTP.CD:aus');
+    assert.ok(series);
+    assert.equal(series.unit, 'current US$');
+    assert.equal(series.currency, 'USD');
+    assert.equal(series.latestValue, 1759147904508.03);
+  });
+});
+
+test('WB ingestion 2: NY.GDP.MKTP.KD.ZG normalizes annual % unit and persists accurately', async () => {
+  await withTempEconomiaDb(async () => {
+    const meta = mapWorldBankIndicatorRow(WB_RAW_META_GDP_GROWTH)!;
+    assert.equal(meta.unit, 'annual %');
+    upsertIndicators([meta]);
+
+    const batches = makeWbBatchFromRaw(
+      [
+        {
+          indicator: { id: 'NY.GDP.MKTP.KD.ZG', value: 'GDP growth (annual %)' },
+          country: { id: 'AU', value: 'Australia' },
+          countryiso3code: 'AUS',
+          date: '2024',
+          value: 1.43,
+          unit: '',
+        },
+      ],
+      'NY.GDP.MKTP.KD.ZG'
+    );
+    const res = upsertObservationBatches(batches);
+    assert.equal(res.inserted, 1);
+    assert.equal(res.rejected, 0);
+
+    const series = getSeriesById('world_bank:NY.GDP.MKTP.KD.ZG:aus');
+    assert.ok(series);
+    assert.equal(series.unit, 'annual %');
+    assert.equal(series.currency, null);
+    assert.equal(series.latestValue, 1.43);
+  });
+});
+
+test('WB ingestion 3: NY.GDP.PCAP.CD normalizes unit and persists accurately', async () => {
+  await withTempEconomiaDb(async () => {
+    const meta = mapWorldBankIndicatorRow(WB_RAW_META_GDP_PCAP)!;
+    assert.equal(meta.unit, 'current US$');
+    upsertIndicators([meta]);
+
+    const batches = makeWbBatchFromRaw(
+      [
+        {
+          indicator: { id: 'NY.GDP.PCAP.CD', value: 'GDP per capita (current US$)' },
+          country: { id: 'AU', value: 'Australia' },
+          countryiso3code: 'AUS',
+          date: '2024',
+          value: 64693.12,
+          unit: '',
+        },
+      ],
+      'NY.GDP.PCAP.CD'
+    );
+    const res = upsertObservationBatches(batches);
+    assert.equal(res.inserted, 1);
+    assert.equal(res.rejected, 0);
+
+    const series = getSeriesById('world_bank:NY.GDP.PCAP.CD:aus');
+    assert.ok(series);
+    assert.equal(series.unit, 'current US$');
+    assert.equal(series.currency, 'USD');
+    assert.equal(series.latestValue, 64693.12);
+  });
+});
+
+test('WB ingestion 4: Australia mapping resolves AUS, aus, and AU ISO2 fallback to canonical aus', async () => {
+  await withTempEconomiaDb(async () => {
+    upsertIndicators([mapWorldBankIndicatorRow(WB_RAW_META_GDP)!]);
+
+    const batchFromUpperIso3 = makeWbBatchFromRaw(
+      [
+        {
+          indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+          country: { id: 'AU', value: 'Australia' },
+          countryiso3code: 'AUS',
+          date: '2023',
+          value: 1728000000000,
+        },
+      ],
+      'NY.GDP.MKTP.CD'
+    );
+    // Simulate uppercase ISO3 and ISO2-only payloads directly into upsertObservationBatches
+    batchFromUpperIso3[0].series.entityId = 'AUS';
+    const r1 = upsertObservationBatches(batchFromUpperIso3);
+    assert.equal(r1.inserted, 1);
+    assert.equal(r1.breakdown.invalidCountryMapping, 0);
+    assert.ok(getSeriesById('world_bank:NY.GDP.MKTP.CD:aus'));
+
+    const batchFromIso2Fallback = makeWbBatchFromRaw(
+      [
+        {
+          indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+          country: { id: 'AU', value: 'Australia' },
+          countryiso3code: '', // empty ISO3 triggers ISO2 fallback
+          date: '2024',
+          value: 1759147904508.03,
+        },
+      ],
+      'NY.GDP.MKTP.CD'
+    );
+    assert.equal(batchFromIso2Fallback[0].series.entityId, 'au');
+    const r2 = upsertObservationBatches(batchFromIso2Fallback);
+    assert.equal(r2.inserted, 1);
+    assert.equal(r2.breakdown.invalidCountryMapping, 0);
+
+    const obs = getSeriesObservations('world_bank:NY.GDP.MKTP.CD:aus');
+    assert.equal(obs.length, 2);
+    assert.deepEqual(obs.map((o) => o.period), ['2023', '2024']);
+  });
+});
+
+test('WB ingestion 5: missing indicator metadata rejects explicitly, then auto-registers cleanly before persistence', async () => {
+  await withTempEconomiaDb(async () => {
+    const rawRows = [
+      {
+        indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+        country: { id: 'AU', value: 'Australia' },
+        countryiso3code: 'AUS',
+        date: '2024',
+        value: 1759147904508.03,
+      },
+    ];
+
+    // Without metadata registered, upsertObservationBatches records missingIndicatorMapping explicitly
+    const directRes = upsertObservationBatches(makeWbBatchFromRaw(rawRows, 'NY.GDP.MKTP.CD'));
+    assert.equal(directRes.seriesUpserted, 0);
+    assert.equal(directRes.inserted, 0);
+    assert.equal(directRes.rejected, 1);
+    assert.equal(directRes.breakdown.missingIndicatorMapping, 1);
+
+    // Run priority ingestion with no metadata fetcher -> must fail indicator (never failedIndicators: [])
+    const failedRun = await runPriorityObservationIngestion('world_bank', {
+      indicatorCodes: ['NY.GDP.MKTP.CD'],
+      _metaOverride: async () => null,
+      _fetchOverride: async () => makeWbBatchFromRaw(rawRows, 'NY.GDP.MKTP.CD'),
+    });
+    assert.deepEqual(failedRun.failedIndicators, ['NY.GDP.MKTP.CD']);
+    assert.equal(failedRun.breakdown.missingIndicatorMapping, 1);
+    assert.equal(failedRun.observationsUpserted, 0);
+
+    // Now simulate official single-indicator metadata fetch via ensureIndicatorMetadataExists / _metaOverride
+    const autoRun = await runPriorityObservationIngestion('world_bank', {
+      indicatorCodes: ['NY.GDP.MKTP.CD'],
+      _metaOverride: async (code) =>
+        code === 'NY.GDP.MKTP.CD' ? mapWorldBankIndicatorRow(WB_RAW_META_GDP) : null,
+      _fetchOverride: async () => makeWbBatchFromRaw(rawRows, 'NY.GDP.MKTP.CD'),
+    });
+    assert.deepEqual(autoRun.metadataRegistered, ['NY.GDP.MKTP.CD']);
+    assert.deepEqual(autoRun.failedIndicators, []);
+    assert.equal(autoRun.observationsUpserted, 1);
+    assert.equal(autoRun.inserted, 1);
+    assert.equal(autoRun.breakdown.missingIndicatorMapping, 0);
+
+    // Subsequent check reports 'exists' and does not overwrite metadata
+    const secondMetaCheck = await ensureIndicatorMetadataExists(
+      'world_bank',
+      'NY.GDP.MKTP.CD',
+      async () => {
+        throw new Error('should not re-fetch existing metadata');
+      }
+    );
+    assert.equal(secondMetaCheck.status, 'exists');
+  });
+});
+
+test('WB ingestion 6: missing country mapping reports invalidCountryMapping and marks indicator failed on 100% rejection', async () => {
+  await withTempEconomiaDb(async () => {
+    upsertIndicators([mapWorldBankIndicatorRow(WB_RAW_META_GDP)!]);
+
+    const run = await runPriorityObservationIngestion('world_bank', {
+      indicatorCodes: ['NY.GDP.MKTP.CD'],
+      _fetchOverride: async () =>
+        makeWbBatchFromRaw(
+          [
+            {
+              indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+              country: { id: 'ZZ', value: 'Unknown Territory' },
+              countryiso3code: 'ZZZ',
+              date: '2024',
+              value: 12345,
+            },
+            {
+              indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+              country: { id: 'ZZ', value: 'Unknown Territory' },
+              countryiso3code: 'ZZZ',
+              date: '2023',
+              value: 12000,
+            },
+          ],
+          'NY.GDP.MKTP.CD'
+        ),
+    });
+
+    assert.equal(run.observationsUpserted, 0);
+    assert.equal(run.seriesUpserted, 0);
+    assert.equal(run.rejected, 2);
+    assert.equal(run.breakdown.invalidCountryMapping, 2);
+    assert.deepEqual(run.failedIndicators, ['NY.GDP.MKTP.CD']);
+  });
+});
+
+test('WB ingestion 7: null observations are counted as missingOrNull, never stored as 0, and skip empty series', async () => {
+  await withTempEconomiaDb(async () => {
+    upsertIndicators([mapWorldBankIndicatorRow(WB_RAW_META_GDP)!]);
+
+    const allNullRes = upsertObservationBatches(
+      makeWbBatchFromRaw(
+        [
+          {
+            indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+            country: { id: 'AU', value: 'Australia' },
+            countryiso3code: 'AUS',
+            date: '2024',
+            value: null,
+          },
+          {
+            indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+            country: { id: 'AU', value: 'Australia' },
+            countryiso3code: 'AUS',
+            date: '2025',
+            value: '',
+          },
+        ],
+        'NY.GDP.MKTP.CD'
+      )
+    );
+    assert.equal(allNullRes.seriesUpserted, 0);
+    assert.equal(allNullRes.observationsUpserted, 0);
+    assert.equal(allNullRes.rejected, 0);
+    assert.equal(allNullRes.breakdown.missingOrNull, 2);
+    assert.equal(getSeriesById('world_bank:NY.GDP.MKTP.CD:aus'), null);
+
+    // Mixed valid + null + invalid string number
+    const mixedRes = upsertObservationBatches(
+      makeWbBatchFromRaw(
+        [
+          {
+            indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+            country: { id: 'AU', value: 'Australia' },
+            countryiso3code: 'AUS',
+            date: '2024',
+            value: 1759147904508.03,
+          },
+          {
+            indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+            country: { id: 'AU', value: 'Australia' },
+            countryiso3code: 'AUS',
+            date: '2023',
+            value: null,
+          },
+          {
+            indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+            country: { id: 'AU', value: 'Australia' },
+            countryiso3code: 'AUS',
+            date: '2022',
+            value: 'not-a-number',
+          },
+        ],
+        'NY.GDP.MKTP.CD'
+      )
+    );
+    assert.equal(mixedRes.inserted, 1);
+    assert.equal(mixedRes.breakdown.missingOrNull, 1);
+    assert.equal(mixedRes.breakdown.otherValidationFailure, 1);
+    assert.equal(mixedRes.rejected, 1);
+
+    const obs = getSeriesObservations('world_bank:NY.GDP.MKTP.CD:aus');
+    assert.equal(obs.length, 1);
+    assert.equal(obs[0].period, '2024');
+    assert.equal(obs[0].valueNum, 1759147904508.03);
+  });
+});
+
+test('WB ingestion 8: valid historical observations (2020-2025) persist chronologically with exact values', async () => {
+  await withTempEconomiaDb(async () => {
+    upsertIndicators([mapWorldBankIndicatorRow(WB_RAW_META_GDP)!]);
+
+    const historicalRows = [
+      { date: '2025', value: 1804898443663.63 },
+      { date: '2024', value: 1759147904508.03 },
+      { date: '2023', value: 1728057316670.44 },
+      { date: '2022', value: 1692956646855.66 },
+      { date: '2021', value: 1559034085050.85 },
+      { date: '2020', value: 1328413667565.58 },
+    ].map((pt) => ({
+      indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+      country: { id: 'AU', value: 'Australia' },
+      countryiso3code: 'AUS',
+      date: pt.date,
+      value: pt.value,
+      unit: '',
+    }));
+
+    const res = upsertObservationBatches(makeWbBatchFromRaw(historicalRows, 'NY.GDP.MKTP.CD'));
+    assert.equal(res.inserted, 6);
+    assert.equal(res.updated, 0);
+    assert.equal(res.rejected, 0);
+
+    const obs = getSeriesObservations('world_bank:NY.GDP.MKTP.CD:aus');
+    assert.deepEqual(obs.map((o) => o.period), ['2020', '2021', '2022', '2023', '2024', '2025']);
+    assert.equal(obs[0].valueNum, 1328413667565.58);
+    assert.equal(obs[5].valueNum, 1804898443663.63);
+    assert.ok(obs[0].periodSort < obs[5].periodSort);
+
+    const series = getSeriesById('world_bank:NY.GDP.MKTP.CD:aus');
+    assert.equal(series?.earliestPeriod, '2020');
+    assert.equal(series?.latestPeriod, '2025');
+    assert.equal(series?.observationsCount, 6);
+  });
+});
+
+test('WB ingestion 9: duplicate ingestion updates existing rows without creating duplicates', async () => {
+  await withTempEconomiaDb(async () => {
+    upsertIndicators([mapWorldBankIndicatorRow(WB_RAW_META_GDP)!]);
+
+    const rows = [
+      {
+        indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+        country: { id: 'AU', value: 'Australia' },
+        countryiso3code: 'AUS',
+        date: '2024',
+        value: 1759147904508.03,
+      },
+      {
+        indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP (current US$)' },
+        country: { id: 'AU', value: 'Australia' },
+        countryiso3code: 'AUS',
+        date: '2025',
+        value: 1804898443663.63,
+      },
+    ];
+
+    const first = upsertObservationBatches(makeWbBatchFromRaw(rows, 'NY.GDP.MKTP.CD'));
+    assert.equal(first.inserted, 2);
+    assert.equal(first.updated, 0);
+
+    const second = upsertObservationBatches(makeWbBatchFromRaw(rows, 'NY.GDP.MKTP.CD'));
+    assert.equal(second.inserted, 0);
+    assert.equal(second.updated, 2);
+    assert.equal(getSeriesObservations('world_bank:NY.GDP.MKTP.CD:aus').length, 2);
+  });
+});
+
+test('WB ingestion 10: resume after interruption skips completed indicator and finishes remaining one', async () => {
+  await withTempEconomiaDb(async () => {
+    const metaMap = new Map([
+      ['NY.GDP.MKTP.CD', mapWorldBankIndicatorRow(WB_RAW_META_GDP)!],
+      ['NY.GDP.MKTP.KD.ZG', mapWorldBankIndicatorRow(WB_RAW_META_GDP_GROWTH)!],
+    ]);
+
+    let stopAfterFirst = false;
+    const fetchedFirst: string[] = [];
+    const run1 = await runPriorityObservationIngestion('world_bank', {
+      indicatorCodes: ['NY.GDP.MKTP.CD', 'NY.GDP.MKTP.KD.ZG'],
+      shouldStop: () => stopAfterFirst,
+      _metaOverride: async (code) => metaMap.get(code) ?? null,
+      _fetchOverride: async ({ sourceIndicatorId }) => {
+        fetchedFirst.push(sourceIndicatorId);
+        stopAfterFirst = true;
+        return makeWbBatchFromRaw(
+          [
+            {
+              indicator: { id: sourceIndicatorId, value: metaMap.get(sourceIndicatorId)!.title },
+              country: { id: 'AU', value: 'Australia' },
+              countryiso3code: 'AUS',
+              date: '2024',
+              value: 1759147904508.03,
+            },
+          ],
+          sourceIndicatorId
+        );
+      },
+    });
+    assert.equal(run1.stoppedEarly, true);
+    assert.deepEqual(fetchedFirst, ['NY.GDP.MKTP.CD']);
+    assert.deepEqual(run1.metadataRegistered, ['NY.GDP.MKTP.CD']);
+    assert.equal(run1.inserted, 1);
+
+    const fetchedSecond: string[] = [];
+    const run2 = await runPriorityObservationIngestion('world_bank', {
+      indicatorCodes: ['NY.GDP.MKTP.CD', 'NY.GDP.MKTP.KD.ZG'],
+      resume: true,
+      _metaOverride: async (code) => metaMap.get(code) ?? null,
+      _fetchOverride: async ({ sourceIndicatorId }) => {
+        fetchedSecond.push(sourceIndicatorId);
+        return makeWbBatchFromRaw(
+          [
+            {
+              indicator: { id: sourceIndicatorId, value: metaMap.get(sourceIndicatorId)!.title },
+              country: { id: 'AU', value: 'Australia' },
+              countryiso3code: 'AUS',
+              date: '2024',
+              value: 1.43,
+            },
+          ],
+          sourceIndicatorId
+        );
+      },
+    });
+    assert.equal(run2.resumedFromJobId, run1.jobId);
+    assert.equal(run2.skippedAlreadyCompleted, 1);
+    assert.deepEqual(fetchedSecond, ['NY.GDP.MKTP.KD.ZG']);
+    assert.deepEqual(run2.metadataRegistered, ['NY.GDP.MKTP.KD.ZG']);
+    assert.equal(run2.inserted, 1);
+    assert.deepEqual(run2.failedIndicators, []);
+
+    const totals = getGlobalTotals();
+    assert.equal(totals.indicatorsCount, 2);
+    assert.equal(totals.indicatorsWithObservationsCount, 2);
+    assert.equal(totals.observationsCount, 2);
+  });
 });

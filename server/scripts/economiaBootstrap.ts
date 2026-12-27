@@ -5,20 +5,16 @@
  * execution on Railway's 0.5 GB persistent volume (/app/server/data).
  *
  * Flags:
- *   --phase=health|discovery|observations|all   (default: all)
+ *   --phase=health|discovery|observations|all
  *   --provider=world_bank|imf|eurostat|who_gho|ilostat|un_sdg|oecd|all
- *                                               (comma-separated or repeatable; default: all)
- *   --limit=N                                   (caps discovery pages for World Bank, or indicator codes per provider for observations)
+ *   --indicator=CODE[,CODE...]                  (restrict observations to explicit indicator codes)
+ *   --country=ISO3[,ISO3...]                    (restrict observations to explicit countries, e.g. --country=AUS)
+ *   --start-year=YYYY / --end-year=YYYY         (bound observation date range for pilot runs)
+ *   --limit=N                                   (caps discovery pages for World Bank, or indicator codes per provider)
  *   --resume                                    (resumes from latest partial/failed checkpoint in economia_ingestion_jobs)
- *   --dry-run                                   (prints planned phases, storage headroom & providers without network ingestion or DB writes)
+ *   --dry-run                                   (prints planned phases, storage headroom & providers without network calls or DB writes)
  *   --max-db-mb=N                               (storage high-water mark ceiling for DB+WAL+SHM; default: 380 MB)
  *   --min-free-mb=N                             (free disk floor on volume; default: 96 MB)
- *
- * Examples:
- *   npx tsx server/scripts/economiaBootstrap.ts --phase=health
- *   npx tsx server/scripts/economiaBootstrap.ts --phase=discovery --provider=world_bank --limit=2
- *   npx tsx server/scripts/economiaBootstrap.ts --phase=observations --provider=world_bank --limit=3
- *   npx tsx server/scripts/economiaBootstrap.ts --phase=observations --provider=world_bank --resume
  */
 import {
   checkAllProvidersHealth,
@@ -34,6 +30,7 @@ import {
   listProviders,
   resolveEconomiaDbPath,
 } from '../services/economia/economiaStore.ts';
+import type { ObservationRejectionBreakdown } from '../services/economia/providers/types.ts';
 
 type Phase = 'health' | 'discovery' | 'observations' | 'all';
 
@@ -45,10 +42,30 @@ function formatMb(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatBreakdown(b: ObservationRejectionBreakdown): string {
+  return [
+    `received=${b.recordsReceived}`,
+    `valid=${b.validRecords}`,
+    `inserted=${b.inserted}`,
+    `updated=${b.updated}`,
+    `missingOrNull=${b.missingOrNull}`,
+    `invalidCountry=${b.invalidCountryMapping}`,
+    `missingIndicator=${b.missingIndicatorMapping}`,
+    `invalidUnit=${b.invalidUnit}`,
+    `invalidPeriod=${b.invalidPeriod}`,
+    `constraintFailure=${b.constraintFailure}`,
+    `otherFailure=${b.otherValidationFailure}`,
+  ].join(' ');
+}
+
 function parseArgs(argv: string[]) {
   let phase: Phase = 'all';
   const providersRaw: string[] = [];
+  const indicatorCodes: string[] = [];
+  const entityIds: string[] = [];
   let limit: number | undefined;
+  let startYear: number | undefined;
+  let endYear: number | undefined;
   let resume = false;
   let dryRun = false;
   let maxDbMb: number | undefined;
@@ -63,12 +80,39 @@ function parseArgs(argv: string[]) {
         throw new Error(`Invalid --phase value '${val}'. Use health, discovery, observations, or all.`);
       }
     } else if (arg.startsWith('--provider=')) {
-      const parts = arg
-        .slice('--provider='.length)
-        .split(',')
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean);
-      providersRaw.push(...parts);
+      providersRaw.push(
+        ...arg
+          .slice('--provider='.length)
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+      );
+    } else if (arg.startsWith('--indicator=')) {
+      indicatorCodes.push(
+        ...arg
+          .slice('--indicator='.length)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+    } else if (arg.startsWith('--country=') || arg.startsWith('--entity=')) {
+      const val = arg.includes('--country=')
+        ? arg.slice('--country='.length)
+        : arg.slice('--entity='.length);
+      entityIds.push(
+        ...val
+          .split(',')
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean)
+      );
+    } else if (arg.startsWith('--start-year=')) {
+      const n = Number(arg.slice('--start-year='.length));
+      if (!Number.isInteger(n) || n < 1900 || n > 2100) throw new Error('Invalid --start-year value.');
+      startYear = n;
+    } else if (arg.startsWith('--end-year=')) {
+      const n = Number(arg.slice('--end-year='.length));
+      if (!Number.isInteger(n) || n < 1900 || n > 2100) throw new Error('Invalid --end-year value.');
+      endYear = n;
     } else if (arg.startsWith('--limit=')) {
       const n = Number(arg.slice('--limit='.length));
       if (!Number.isInteger(n) || n <= 0) {
@@ -95,7 +139,19 @@ function parseArgs(argv: string[]) {
   const selectedProviders =
     providersRaw.length === 0 || providersRaw.includes('all') ? null : Array.from(new Set(providersRaw));
 
-  return { phase, selectedProviders, limit, resume, dryRun, maxDbMb, minFreeMb };
+  return {
+    phase,
+    selectedProviders,
+    indicatorCodes: Array.from(new Set(indicatorCodes)),
+    entityIds: Array.from(new Set(entityIds)),
+    limit,
+    startYear,
+    endYear,
+    resume,
+    dryRun,
+    maxDbMb,
+    minFreeMb,
+  };
 }
 
 function resolveTargetProviders(allowed: string[], selected: string[] | null): string[] {
@@ -154,6 +210,9 @@ async function main() {
   console.log(`  dbPath:       ${dbPath}`);
   console.log(`  phase:        ${opts.phase}`);
   console.log(`  providers:    ${opts.selectedProviders ? opts.selectedProviders.join(', ') : 'all supported'}`);
+  if (opts.indicatorCodes.length > 0) console.log(`  indicators:   ${opts.indicatorCodes.join(', ')}`);
+  if (opts.entityIds.length > 0) console.log(`  countries:    ${opts.entityIds.join(', ')}`);
+  if (opts.startYear || opts.endYear) console.log(`  yearRange:    ${opts.startYear ?? 'default'}:${opts.endYear ?? 'current'}`);
   console.log(`  limit:        ${opts.limit ?? 'none (full priority list / up to 32 WB pages)'}`);
   console.log(`  resume:       ${opts.resume}`);
   console.log(`  dryRun:       ${opts.dryRun}`);
@@ -173,9 +232,12 @@ async function main() {
     }
     if (observationTargets.length > 0) {
       for (const pid of observationTargets) {
-        const codes = getPriorityIndicatorCodes(pid);
+        const codes =
+          opts.indicatorCodes.length > 0 ? opts.indicatorCodes : getPriorityIndicatorCodes(pid);
         const count = opts.limit ? Math.min(opts.limit, codes.length) : codes.length;
-        console.log(`  - observations: ${pid} (${count}/${codes.length} priority indicator series)`);
+        console.log(
+          `  - observations: ${pid} (${count}/${codes.length} series${opts.entityIds.length ? `, countries=${opts.entityIds.join(',')}` : ''}${opts.startYear || opts.endYear ? `, years=${opts.startYear ?? 'default'}:${opts.endYear ?? 'current'}` : ''})`
+        );
       }
     }
     console.log(`\n[Dry Run] canIngest=${initialStorage.canIngest}`);
@@ -230,25 +292,33 @@ async function main() {
       try {
         const res = await runPriorityObservationIngestion(pid, {
           limit: opts.limit,
+          indicatorCodes: opts.indicatorCodes.length > 0 ? opts.indicatorCodes : undefined,
+          entityIds: opts.entityIds.length > 0 ? opts.entityIds : undefined,
+          startYear: opts.startYear,
+          endYear: opts.endYear,
           resume: opts.resume,
           maxDbMb: opts.maxDbMb,
           minFreeMb: opts.minFreeMb,
           shouldStop: () => stopRequested,
           onProgress: (p) => {
+            const metaTag = p.metadataStatus ? ` meta=${p.metadataStatus}` : '';
             if (p.status === 'ok') {
               console.log(
-                `    [${pid} ${p.index}/${p.total}] ${p.code}: series=${p.seriesUpserted}, inserted=${p.inserted}, updated=${p.updated}, rejected=${p.rejected}`
+                `    [${pid} ${p.index}/${p.total}] ${p.code}:${metaTag} series=${p.seriesUpserted} | ${formatBreakdown(p.breakdown)}`
               );
             } else if (p.status === 'skipped_checkpoint') {
               console.log(`    [${pid} ${p.index}/${p.total}] ${p.code}: skipped (completed in checkpoint)`);
             } else {
-              console.warn(`    [${pid} ${p.index}/${p.total}] ${p.code}: ${p.status} — ${p.error ?? ''}`);
+              console.warn(
+                `    [${pid} ${p.index}/${p.total}] ${p.code}: ${p.status}${metaTag} — ${p.error ?? ''} | ${formatBreakdown(p.breakdown)}`
+              );
             }
           },
         });
         console.log(
-          `  ✓ ${pid}: planned=${res.codesPlanned}, processed=${res.codesProcessed}, skipped=${res.skippedAlreadyCompleted}, series=${res.seriesUpserted}, obs=${res.observationsUpserted} (inserted=${res.inserted}, updated=${res.updated}, rejected=${res.rejected}), failed=${res.failedIndicators.length}${res.resumedFromJobId ? ` [resumed from ${res.resumedFromJobId}]` : ''}`
+          `  ✓ ${pid}: planned=${res.codesPlanned}, processed=${res.codesProcessed}, skipped=${res.skippedAlreadyCompleted}, series=${res.seriesUpserted}, failed=${res.failedIndicators.length}${res.metadataRegistered.length ? `, metaRegistered=[${res.metadataRegistered.join(', ')}]` : ''}${res.resumedFromJobId ? ` [resumed from ${res.resumedFromJobId}]` : ''}`
         );
+        console.log(`    totals: ${formatBreakdown(res.breakdown)}`);
         if (res.failedIndicators.length > 0) {
           console.log(`    failed codes: ${res.failedIndicators.join(', ')}`);
         }
