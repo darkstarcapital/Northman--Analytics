@@ -247,10 +247,13 @@ export interface EconomiaGlobalTotals {
   providersTotal: number;
   providersLive: number;
   countriesCount: number;
+  countriesWithDataCount: number;
+  countriesMetadataOnlyCount: number;
   territoriesCount: number;
   aggregatesCount: number;
   datasetsCount: number;
   indicatorsCount: number;
+  indicatorsWithObservationsCount: number;
   seriesCount: number;
   observationsCount: number;
   categoriesCount: number;

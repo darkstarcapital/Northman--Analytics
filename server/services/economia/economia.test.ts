@@ -15,14 +15,27 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { assertAllowedProviderUrl } from './httpClient.ts';
-import { buildComparisonWarnings, neutralizeCsvCell } from './economiaService.ts';
+import {
+  buildComparisonWarnings,
+  neutralizeCsvCell,
+  runPriorityObservationIngestion,
+} from './economiaService.ts';
 import { parseEconomiaAdminEmails } from '../../routes/economiaRoutes.ts';
 import {
   areProviderEnvVarsConfigured,
+  closeEconomiaDb,
+  getEconomiaStorageStats,
+  getGlobalTotals,
   isTemporaryDirectoryPath,
+  upsertEntities,
+  upsertIndicators,
+  upsertProviders,
   verifyEconomiaDbWritable,
 } from './economiaStore.ts';
+import { ALL_PROVIDER_METAS } from './providers/registry.ts';
 import { runEconomiaDatabaseMigration } from './economiaMigration.ts';
+import { ensureServerDataInitialized } from '../serverDataInit.ts';
+import { IpoSqliteStore } from '../ipoStore.ts';
 import { faostatAdapter, getFaostatAuthMode, parseJwtExpiryMs } from './providers/faostatAdapter.ts';
 import { assertFreeTierComtradeUrl, unComtradeAdapter } from './providers/unComtradeAdapter.ts';
 import { wtoAdapter } from './providers/wtoAdapter.ts';
@@ -307,6 +320,370 @@ test('runEconomiaDatabaseMigration backs up WAL DB safely, stays idempotent, and
     const skipRes = await runEconomiaDatabaseMigration({ sourcePath: srcPath, destPath: prePopPath });
     assert.equal(skipRes.status, 'skipped_destination_non_empty');
     assert.equal(fs.existsSync(srcPath), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureServerDataInitialized seeds missing files from outside mount without overwriting existing data', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eco-srvdata-test-'));
+  const seedDir = path.join(dir, 'data-seed');
+  const dataDir = path.join(dir, 'data');
+  try {
+    fs.mkdirSync(seedDir, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(seedDir, 'sebiIpoArchive.json'), JSON.stringify({ seeded: true }), 'utf8');
+    fs.writeFileSync(path.join(dataDir, 'sebiEnrichedProfiles.json'), JSON.stringify({ existing: true }), 'utf8');
+    fs.writeFileSync(path.join(seedDir, 'sebiEnrichedProfiles.json'), JSON.stringify({ shouldNotOverwrite: true }), 'utf8');
+
+    const ecoSeed = new DatabaseSync(path.join(seedDir, 'northman-economia.sqlite'));
+    ecoSeed.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE economia_entities (id TEXT PRIMARY KEY);
+      CREATE TABLE economia_providers (id TEXT PRIMARY KEY);
+      CREATE TABLE economia_datasets (id TEXT PRIMARY KEY);
+      CREATE TABLE economia_indicators (id TEXT PRIMARY KEY);
+      CREATE TABLE economia_series (id TEXT PRIMARY KEY);
+      CREATE TABLE economia_observations (id TEXT PRIMARY KEY);
+      INSERT INTO economia_indicators VALUES ('wb:GDP');
+      INSERT INTO economia_observations VALUES ('o1');
+    `);
+    ecoSeed.close();
+
+    const first = await ensureServerDataInitialized({ dataDir, seedDir });
+    const jsonSeeded = first.items.find((i) => i.file === 'sebiIpoArchive.json');
+    const jsonPreserved = first.items.find((i) => i.file === 'sebiEnrichedProfiles.json');
+    const jsonMissing = first.items.find((i) => i.file === 'sebiEnrichedProfiles.backup.json');
+    const ecoResult = first.items.find((i) => i.file === 'northman-economia.sqlite');
+    const ipoMissing = first.items.find((i) => i.file === 'northman-ipo.sqlite');
+
+    assert.equal(jsonSeeded?.status, 'seeded');
+    assert.equal(jsonPreserved?.status, 'skipped_exists');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'sebiEnrichedProfiles.json'), 'utf8')), { existing: true });
+    assert.equal(jsonMissing?.status, 'seed_missing');
+    assert.equal(ecoResult?.status, 'seeded');
+    assert.equal(ecoResult?.integrityCheck, 'ok');
+    assert.equal(ipoMissing?.status, 'seed_missing');
+
+    // Second run must skip existing files safely (idempotent)
+    const second = await ensureServerDataInitialized({ dataDir, seedDir });
+    assert.equal(second.items.find((i) => i.file === 'sebiIpoArchive.json')?.status, 'skipped_exists');
+    assert.equal(second.items.find((i) => i.file === 'northman-economia.sqlite')?.status, 'skipped_non_empty');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('getEconomiaStorageStats enforces high-water mark and free-space safeguards without deleting files', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eco-storage-test-'));
+  const dbPath = path.join(dir, 'northman-economia.sqlite');
+  try {
+    fs.writeFileSync(dbPath, Buffer.alloc(1024 * 1024)); // 1 MB
+    fs.writeFileSync(`${dbPath}-wal`, Buffer.alloc(512 * 1024)); // 0.5 MB
+    fs.writeFileSync(`${dbPath}-shm`, Buffer.alloc(32 * 1024));
+
+    const okStats = getEconomiaStorageStats({
+      dbPath,
+      maxDbBytes: 10 * 1024 * 1024,
+      minFreeBytes: 1024,
+    });
+    assert.equal(okStats.status, 'ok');
+    assert.equal(okStats.canIngest, true);
+    assert.equal(okStats.dbBytes, 1024 * 1024);
+    assert.equal(okStats.walBytes, 512 * 1024);
+    assert.equal(okStats.shmBytes, 32 * 1024);
+
+    // High-water mark reached -> critical, canIngest = false, file preserved
+    const capStats = getEconomiaStorageStats({
+      dbPath,
+      maxDbBytes: 1024 * 1024,
+      minFreeBytes: 1024,
+    });
+    assert.equal(capStats.status, 'critical');
+    assert.equal(capStats.canIngest, false);
+    assert.equal(fs.existsSync(dbPath), true);
+
+    // Impossible free-space requirement -> critical, canIngest = false
+    const freeStats = getEconomiaStorageStats({
+      dbPath,
+      maxDbBytes: 100 * 1024 * 1024,
+      minFreeBytes: Number.MAX_SAFE_INTEGER,
+    });
+    assert.equal(freeStats.status, 'critical');
+    assert.equal(freeStats.canIngest, false);
+    assert.match(freeStats.reason ?? '', /Low available disk space/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkpointed observation ingestion tracks inserted/updated/rejected, stops early, resumes without duplicates, and separates metadata from data', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eco-ckpt-test-'));
+  const dbPath = path.join(dir, 'northman-economia.sqlite');
+  const prevEnv = process.env.ECONOMIA_DB_PATH;
+  process.env.ECONOMIA_DB_PATH = dbPath;
+  closeEconomiaDb();
+
+  try {
+    upsertProviders(ALL_PROVIDER_METAS);
+    upsertEntities([
+      {
+        id: 'aus',
+        slug: 'australia',
+        name: 'Australia',
+        iso2: 'AU',
+        iso3: 'AUS',
+        isoNumeric: '036',
+        m49Code: null,
+        region: 'East Asia & Pacific',
+        subregion: null,
+        incomeLevel: 'High income',
+        capital: 'Canberra',
+        currencyCode: 'AUD',
+        currencyName: 'Australian dollar',
+        flagEmoji: null,
+        entityType: 'country',
+        alternateNames: [],
+        sourceKey: 'world_bank',
+        sourceCode: 'AUS',
+      },
+      {
+        id: 'ind',
+        slug: 'india',
+        name: 'India',
+        iso2: 'IN',
+        iso3: 'IND',
+        isoNumeric: '356',
+        m49Code: null,
+        region: 'South Asia',
+        subregion: null,
+        incomeLevel: 'Lower middle income',
+        capital: 'New Delhi',
+        currencyCode: 'INR',
+        currencyName: 'Indian rupee',
+        flagEmoji: null,
+        entityType: 'country',
+        alternateNames: [],
+        sourceKey: 'world_bank',
+        sourceCode: 'IND',
+      },
+    ]);
+
+    upsertIndicators([
+      {
+        id: 'world_bank:NY.GDP.MKTP.CD',
+        providerId: 'world_bank',
+        datasetId: null,
+        sourceIndicatorId: 'NY.GDP.MKTP.CD',
+        title: 'GDP (current US$)',
+        description: null,
+        unit: 'US$',
+        unitConcept: 'currency',
+        categoryId: 'national-accounts',
+        subcategory: null,
+        frequency: 'Annual',
+        comparabilityGroup: 'gdp',
+        methodology: null,
+        limitations: null,
+        isModelledEstimate: false,
+        sourceUrl: null,
+        rightsClassification: 'open_redistribution',
+        canPublicDisplay: true,
+        canExport: true,
+        licenseLabel: 'CC BY 4.0',
+        attributionText: 'World Bank',
+        aliases: [],
+        dimensionsAvailable: [],
+      },
+      {
+        id: 'world_bank:NY.GDP.MKTP.KD.ZG',
+        providerId: 'world_bank',
+        datasetId: null,
+        sourceIndicatorId: 'NY.GDP.MKTP.KD.ZG',
+        title: 'GDP growth (annual %)',
+        description: null,
+        unit: '%',
+        unitConcept: 'percent',
+        categoryId: 'national-accounts',
+        subcategory: null,
+        frequency: 'Annual',
+        comparabilityGroup: 'gdp_growth',
+        methodology: null,
+        limitations: null,
+        isModelledEstimate: false,
+        sourceUrl: null,
+        rightsClassification: 'open_redistribution',
+        canPublicDisplay: true,
+        canExport: true,
+        licenseLabel: 'CC BY 4.0',
+        attributionText: 'World Bank',
+        aliases: [],
+        dimensionsAvailable: [],
+      },
+      {
+        id: 'world_bank:NY.GDP.PCAP.CD',
+        providerId: 'world_bank',
+        datasetId: null,
+        sourceIndicatorId: 'NY.GDP.PCAP.CD',
+        title: 'GDP per capita (current US$)',
+        description: null,
+        unit: 'US$',
+        unitConcept: 'currency',
+        categoryId: 'national-accounts',
+        subcategory: null,
+        frequency: 'Annual',
+        comparabilityGroup: 'gdp_pcap',
+        methodology: null,
+        limitations: null,
+        isModelledEstimate: false,
+        sourceUrl: null,
+        rightsClassification: 'open_redistribution',
+        canPublicDisplay: true,
+        canExport: true,
+        licenseLabel: 'CC BY 4.0',
+        attributionText: 'World Bank',
+        aliases: [],
+        dimensionsAvailable: [],
+      },
+    ]);
+
+    const makeBatch = (code: string, entityId: string, val: number) => ({
+      series: {
+        id: `world_bank:${code}:${entityId}`,
+        indicatorId: `world_bank:${code}`,
+        entityId,
+        providerId: 'world_bank',
+        sourceSeriesId: `${code}:${entityId}`,
+        title: `${code} - ${entityId}`,
+        frequency: 'Annual',
+        unit: 'US$',
+        currency: 'USD',
+        seasonalAdjustment: null,
+        methodology: null,
+        dimensions: {},
+        rightsClassification: 'open_redistribution' as const,
+        canExport: true,
+        attributionText: 'World Bank',
+      },
+      observations: [
+        {
+          period: '2024',
+          periodSort: 20240000,
+          valueNum: val,
+          valueText: null,
+          unit: 'US$',
+          currency: 'USD',
+          statusFlag: 'official' as const,
+          obsFlags: null,
+          publicationDate: null,
+          vintageId: 'latest',
+        },
+        {
+          period: '', // invalid period -> rejected
+          periodSort: 0,
+          valueNum: 1,
+          valueText: null,
+          unit: 'US$',
+          currency: 'USD',
+          statusFlag: 'official' as const,
+          obsFlags: null,
+          publicationDate: null,
+          vintageId: 'latest',
+        },
+      ],
+    });
+
+    // Run 1: interrupts after first indicator (simulating SIGINT / volume limit)
+    let stopNow = false;
+    const firstCalls: string[] = [];
+    const run1 = await runPriorityObservationIngestion('world_bank', {
+      limit: 2,
+      shouldStop: () => stopNow,
+      _fetchOverride: async ({ sourceIndicatorId }) => {
+        firstCalls.push(sourceIndicatorId);
+        stopNow = true;
+        return [makeBatch(sourceIndicatorId, 'aus', 100)];
+      },
+    });
+    assert.equal(run1.stoppedEarly, true);
+    assert.equal(firstCalls.length, 1);
+    assert.equal(run1.inserted, 1);
+    assert.equal(run1.updated, 0);
+    assert.equal(run1.rejected, 1);
+
+    // Check honest metadata-vs-data totals: 3 metadata indicators, 1 with data; 2 countries, 1 with data, 1 metadata-only
+    const midTotals = getGlobalTotals();
+    assert.equal(midTotals.indicatorsCount, 3);
+    assert.equal(midTotals.indicatorsWithObservationsCount, 1);
+    assert.equal(midTotals.countriesCount, 2);
+    assert.equal(midTotals.countriesWithDataCount, 1);
+    assert.equal(midTotals.countriesMetadataOnlyCount, 1);
+
+    // Run 2: --resume skips already completed first indicator and fetches only second indicator
+    const secondCalls: string[] = [];
+    const run2 = await runPriorityObservationIngestion('world_bank', {
+      limit: 2,
+      resume: true,
+      _fetchOverride: async ({ sourceIndicatorId }) => {
+        secondCalls.push(sourceIndicatorId);
+        return [makeBatch(sourceIndicatorId, 'aus', 5.2)];
+      },
+    });
+    assert.equal(run2.resumedFromJobId, run1.jobId);
+    assert.equal(run2.skippedAlreadyCompleted, 1);
+    assert.deepEqual(secondCalls, ['NY.GDP.MKTP.KD.ZG']);
+    assert.equal(run2.inserted, 1);
+    assert.equal(run2.updated, 0);
+
+    // Run 3: fresh non-resume re-run updates existing observations with zero duplicates
+    const run3 = await runPriorityObservationIngestion('world_bank', {
+      limit: 1,
+      resume: false,
+      _fetchOverride: async ({ sourceIndicatorId }) => [makeBatch(sourceIndicatorId, 'aus', 105)],
+    });
+    assert.equal(run3.inserted, 0);
+    assert.equal(run3.updated, 1);
+
+    const endTotals = getGlobalTotals();
+    assert.equal(endTotals.observationsCount, 2);
+    assert.equal(endTotals.indicatorsWithObservationsCount, 2);
+  } finally {
+    closeEconomiaDb();
+    if (prevEnv === undefined) delete process.env.ECONOMIA_DB_PATH;
+    else process.env.ECONOMIA_DB_PATH = prevEnv;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('IpoSqliteStore restores SEBI records cleanly and stays idempotent across repeated restarts', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipo-idempotency-test-'));
+  const dbPath = path.join(dir, 'northman-ipo.sqlite');
+  try {
+    // First boot hydrates verified reference records + SEBI archive + enriched snapshot
+    new IpoSqliteStore(dbPath);
+    const db1 = new DatabaseSync(dbPath, { readOnly: true });
+    const countIssuers1 = (db1.prepare('SELECT COUNT(*) AS c FROM ipo_issuers').get() as { c: number }).c;
+    const countIssues1 = (db1.prepare('SELECT COUNT(*) AS c FROM ipo_issues').get() as { c: number }).c;
+    const countFilings1 = (db1.prepare('SELECT COUNT(*) AS c FROM ipo_filings').get() as { c: number }).c;
+    const ic1 = (db1.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check;
+    db1.close();
+
+    assert.equal(ic1, 'ok');
+    assert.ok(countIssues1 > 3, `Expected SEBI archive hydration beyond 3 reference records, got ${countIssues1}`);
+
+    // Second boot on same DB must not duplicate records
+    new IpoSqliteStore(dbPath);
+    const db2 = new DatabaseSync(dbPath, { readOnly: true });
+    const countIssuers2 = (db2.prepare('SELECT COUNT(*) AS c FROM ipo_issuers').get() as { c: number }).c;
+    const countIssues2 = (db2.prepare('SELECT COUNT(*) AS c FROM ipo_issues').get() as { c: number }).c;
+    const countFilings2 = (db2.prepare('SELECT COUNT(*) AS c FROM ipo_filings').get() as { c: number }).c;
+    const ic2 = (db2.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check;
+    db2.close();
+
+    assert.equal(ic2, 'ok');
+    assert.equal(countIssuers2, countIssuers1);
+    assert.equal(countIssues2, countIssues1);
+    assert.equal(countFilings2, countFilings1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

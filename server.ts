@@ -66,8 +66,8 @@ import {
 } from './server/services/ipoService.ts';
 import { isAllowedOrigin } from './server/utils/originPolicy.ts';
 import economiaRoutes from './server/routes/economiaRoutes.ts';
-import { ensureEconomiaRuntimeMigration } from './server/services/economia/economiaMigration.ts';
 import { closeEconomiaDb } from './server/services/economia/economiaStore.ts';
+import { ensureServerDataInitialized } from './server/services/serverDataInit.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1866,15 +1866,17 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NorthMan Analytics terminal server listening on http://0.0.0.0:${PORT}`);
-    // Run safe one-time Economia SQLite backup migration at runtime (after volume mount; never during build)
-    void ensureEconomiaRuntimeMigration()
-      .then((res) => {
-        if (res.status === 'migrated' || res.status === 'source_missing' || res.status === 'insufficient_space' || res.status === 'failed') {
-          console.log(`[Economia Migration] status=${res.status}: ${res.message}`);
+    // Safe idempotent first-start initialization after Railway volume mount (/app/server/data)
+    void ensureServerDataInitialized()
+      .then((report) => {
+        for (const item of report.items) {
+          if (item.status === 'seeded' || item.status === 'seed_missing' || item.status === 'insufficient_space' || item.status === 'failed') {
+            console.log(`[ServerDataInit] ${item.file} status=${item.status}: ${item.message}`);
+          }
         }
       })
       .catch((err) => {
-        console.error('[Economia Migration] Unexpected error:', (err as Error).message);
+        console.error('[ServerDataInit] Unexpected error:', (err as Error).message);
       });
     // Non-blocking initialization of Indian, Global & US Paper Trading security masters
     void securityMaster.ensureInitialized();

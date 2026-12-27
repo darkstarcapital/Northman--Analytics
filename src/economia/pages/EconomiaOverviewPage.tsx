@@ -161,10 +161,10 @@ export function EconomiaOverviewPage() {
               style={{ borderColor: 'var(--eco-border)' }}
             >
               {[
-                { label: 'Countries', value: overview.totals.countriesCount.toLocaleString(), hint: `+ ${overview.totals.territoriesCount} territories` },
-                { label: 'Aggregates', value: overview.totals.aggregatesCount.toLocaleString(), hint: 'Regional & world' },
-                { label: 'Indicators', value: overview.totals.indicatorsCount.toLocaleString(), hint: `Across ${overview.totals.categoriesCount} domains` },
-                { label: 'Time Series', value: overview.totals.seriesCount.toLocaleString(), hint: 'Cached country series' },
+                { label: 'Countries', value: overview.totals.countriesCount.toLocaleString(), hint: `${overview.totals.countriesWithDataCount} with data · ${overview.totals.countriesMetadataOnlyCount} metadata` },
+                { label: 'Datasets Discovered', value: overview.totals.datasetsCount.toLocaleString(), hint: `${overview.totals.aggregatesCount} regional/world agg.` },
+                { label: 'Indicator Metadata', value: overview.totals.indicatorsCount.toLocaleString(), hint: `${overview.totals.indicatorsWithObservationsCount} with observations` },
+                { label: 'Time Series', value: overview.totals.seriesCount.toLocaleString(), hint: 'Persisted country series' },
                 { label: 'Observations', value: overview.totals.observationsCount.toLocaleString(), hint: 'Persisted real points' },
                 { label: 'Live Providers', value: `${overview.totals.providersLive} / ${overview.totals.providersTotal}`, hint: 'Official APIs' },
               ].map((stat) => (

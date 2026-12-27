@@ -34,6 +34,7 @@ import type {
 } from '../../src/types/ipo.ts';
 import type { SebiArchivePayload } from '../scripts/ipoBackfill.ts';
 import type { ExtractedIpoEnrichment } from './ipoPdfExtractor.ts';
+import { ensureIpoJsonSeedsSync } from './serverDataInit.ts';
 
 const __ipoStoreDir = path.dirname(fileURLToPath(import.meta.url));
 const SEBI_ARCHIVE_JSON_PATH = path.resolve(__ipoStoreDir, '../data/sebiIpoArchive.json');
@@ -302,6 +303,7 @@ export class IpoSqliteStore {
       if (!fs.existsSync(dbDir)) {
         fs.mkdirSync(dbDir, { recursive: true });
       }
+      ensureIpoJsonSeedsSync();
     }
     this.db = new DatabaseSync(dbPath);
     if (dbPath !== ':memory:') {

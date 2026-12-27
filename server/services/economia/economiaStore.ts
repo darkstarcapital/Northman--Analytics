@@ -39,8 +39,10 @@ import type {
 } from './providers/types.ts';
 
 const __economiaDir = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_LOCAL_DB_PATH = path.resolve(__economiaDir, '../../data/northman-economia.sqlite');
-export const RAILWAY_ECONOMIA_DB_PATH = '/data/economia.sqlite';
+export const DEFAULT_ECONOMIA_DB_PATH = path.resolve(
+  __economiaDir,
+  '../../data/northman-economia.sqlite'
+);
 
 export function isTemporaryDirectoryPath(targetPath: string): boolean {
   const resolved = path.resolve(targetPath);
@@ -48,26 +50,12 @@ export function isTemporaryDirectoryPath(targetPath: string): boolean {
   return tmpRoots.some((root) => resolved === root || resolved.startsWith(root + path.sep));
 }
 
-function isWritableExistingDirectory(dirPath: string): boolean {
-  try {
-    const stat = fs.statSync(dirPath);
-    if (!stat.isDirectory()) return false;
-    fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function resolveEconomiaDbPath(): string {
   const custom = process.env.ECONOMIA_DB_PATH?.trim();
   if (custom) {
     return path.resolve(custom);
   }
-  if (isWritableExistingDirectory('/data')) {
-    return RAILWAY_ECONOMIA_DB_PATH;
-  }
-  return DEFAULT_LOCAL_DB_PATH;
+  return DEFAULT_ECONOMIA_DB_PATH;
 }
 
 export function verifyEconomiaDbWritable(dbPath: string): { dir: string; writable: boolean; error?: string } {
@@ -130,6 +118,108 @@ export function getEconomiaDbDiagnostics(): {
     isTemporaryDir: isTemporaryDirectoryPath(dbPath),
     usesEnvOverride: Boolean(process.env.ECONOMIA_DB_PATH?.trim()),
     ...(writeCheck.error ? { error: writeCheck.error } : {}),
+  };
+}
+
+export interface EconomiaStorageStats {
+  dbPath: string;
+  directory: string;
+  dbBytes: number;
+  walBytes: number;
+  shmBytes: number;
+  totalEconomiaBytes: number;
+  freeBytes: number | null;
+  maxDbBytes: number;
+  minFreeBytes: number;
+  utilizationPctOfCap: number;
+  status: 'ok' | 'warning' | 'critical';
+  canIngest: boolean;
+  reason: string | null;
+}
+
+const DEFAULT_MAX_ECONOMIA_DB_BYTES = 380 * 1024 * 1024; // 380 MB conservative ceiling for Railway Free 0.5 GB volume
+const DEFAULT_MIN_FREE_BYTES = 96 * 1024 * 1024; // 96 MB free headroom floor
+
+function safeFileSize(filePath: string): number {
+  try {
+    return fs.statSync(filePath).size;
+  } catch {
+    return 0;
+  }
+}
+
+export function getEconomiaStorageStats(options: {
+  dbPath?: string;
+  maxDbBytes?: number;
+  minFreeBytes?: number;
+} = {}): EconomiaStorageStats {
+  const dbPath = path.resolve(options.dbPath ?? resolveEconomiaDbPath());
+  const directory = path.dirname(dbPath);
+  const envMaxMb = Number(process.env.ECONOMIA_MAX_DB_MB ?? '');
+  const envMinFreeMb = Number(process.env.ECONOMIA_MIN_FREE_MB ?? '');
+
+  const maxDbBytes =
+    options.maxDbBytes ??
+    (Number.isFinite(envMaxMb) && envMaxMb > 0
+      ? Math.round(envMaxMb * 1024 * 1024)
+      : DEFAULT_MAX_ECONOMIA_DB_BYTES);
+  const minFreeBytes =
+    options.minFreeBytes ??
+    (Number.isFinite(envMinFreeMb) && envMinFreeMb > 0
+      ? Math.round(envMinFreeMb * 1024 * 1024)
+      : DEFAULT_MIN_FREE_BYTES);
+
+  const dbBytes = safeFileSize(dbPath);
+  const walBytes = safeFileSize(`${dbPath}-wal`);
+  const shmBytes = safeFileSize(`${dbPath}-shm`);
+  const totalEconomiaBytes = dbBytes + walBytes + shmBytes;
+
+  let freeBytes: number | null = null;
+  try {
+    fs.mkdirSync(directory, { recursive: true });
+    const st = fs.statfsSync(directory);
+    freeBytes = Number(st.bavail) * Number(st.bsize);
+  } catch {
+    freeBytes = null;
+  }
+
+  const utilizationPctOfCap =
+    maxDbBytes > 0 ? Math.round((totalEconomiaBytes / maxDbBytes) * 1000) / 10 : 0;
+
+  let status: 'ok' | 'warning' | 'critical' = 'ok';
+  let canIngest = true;
+  let reason: string | null = null;
+
+  if (freeBytes !== null && freeBytes < minFreeBytes) {
+    status = 'critical';
+    canIngest = false;
+    reason = `Low available disk space on '${directory}': ${(freeBytes / (1024 * 1024)).toFixed(1)} MB free (minimum required: ${(minFreeBytes / (1024 * 1024)).toFixed(1)} MB).`;
+  } else if (totalEconomiaBytes >= maxDbBytes) {
+    status = 'critical';
+    canIngest = false;
+    reason = `Economia storage high-water mark reached: ${(totalEconomiaBytes / (1024 * 1024)).toFixed(1)} MB used (cap: ${(maxDbBytes / (1024 * 1024)).toFixed(1)} MB).`;
+  } else if (
+    utilizationPctOfCap >= 80 ||
+    (freeBytes !== null && freeBytes < minFreeBytes * 1.5)
+  ) {
+    status = 'warning';
+    reason = `Approaching storage safeguard: ${(totalEconomiaBytes / (1024 * 1024)).toFixed(1)} / ${(maxDbBytes / (1024 * 1024)).toFixed(1)} MB (${utilizationPctOfCap}%).`;
+  }
+
+  return {
+    dbPath,
+    directory,
+    dbBytes,
+    walBytes,
+    shmBytes,
+    totalEconomiaBytes,
+    freeBytes,
+    maxDbBytes,
+    minFreeBytes,
+    utilizationPctOfCap,
+    status,
+    canIngest,
+    reason,
   };
 }
 
@@ -747,14 +837,21 @@ export function upsertIndicators(indicators: DiscoveredIndicator[]): number {
 export function upsertObservationBatches(batches: DiscoveredObservationBatch[]): {
   seriesUpserted: number;
   observationsUpserted: number;
+  inserted: number;
+  updated: number;
   rejected: number;
 } {
-  if (!batches.length) return { seriesUpserted: 0, observationsUpserted: 0, rejected: 0 };
+  if (!batches.length) {
+    return { seriesUpserted: 0, observationsUpserted: 0, inserted: 0, updated: 0, rejected: 0 };
+  }
   const db = getEconomiaDb();
   const now = new Date().toISOString();
 
   const entityExistsStmt = db.prepare('SELECT id FROM economia_entities WHERE id = ?');
   const indicatorExistsStmt = db.prepare('SELECT id FROM economia_indicators WHERE id = ?');
+  const obsExistsStmt = db.prepare(
+    'SELECT 1 FROM economia_observations WHERE series_id = ? AND period = ? AND vintage_id = ?'
+  );
 
   const upsertSeriesStmt = db.prepare(`
     INSERT INTO economia_series (
@@ -805,6 +902,8 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
 
   let seriesUpserted = 0;
   let observationsUpserted = 0;
+  let inserted = 0;
+  let updated = 0;
   let rejected = 0;
   const touchedIndicators = new Set<string>();
 
@@ -866,6 +965,8 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
         if (o.valueNum === null && (o.valueText === null || o.valueText === '')) {
           continue;
         }
+        const vintageId = o.vintageId || 'latest';
+        const alreadyExists = Boolean(obsExistsStmt.get(s.id, o.period, vintageId));
         upsertObsStmt.run(
           s.id,
           s.entityId,
@@ -881,8 +982,10 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
           o.obsFlags,
           o.publicationDate,
           now,
-          o.vintageId || 'latest'
+          vintageId
         );
+        if (alreadyExists) updated += 1;
+        else inserted += 1;
         observationsUpserted += 1;
       }
     }
@@ -897,7 +1000,7 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
     throw err;
   }
 
-  return { seriesUpserted, observationsUpserted, rejected };
+  return { seriesUpserted, observationsUpserted, inserted, updated, rejected };
 }
 
 export function createIngestionJob(providerId: string, taskType: string): string {
@@ -909,6 +1012,72 @@ export function createIngestionJob(providerId: string, taskType: string): string
     ) VALUES (?, ?, ?, 'running', ?)
   `).run(id, providerId, taskType, new Date().toISOString());
   return id;
+}
+
+export function updateIngestionJobCheckpoint(
+  jobId: string,
+  patch: {
+    recordsDiscovered?: number;
+    recordsDownloaded?: number;
+    recordsValidated?: number;
+    recordsRejected?: number;
+    errorDetails?: string | null;
+    checkpointJson: string;
+  }
+): void {
+  const db = getEconomiaDb();
+  db.prepare(`
+    UPDATE economia_ingestion_jobs
+    SET records_discovered = COALESCE(?, records_discovered),
+        records_downloaded = COALESCE(?, records_downloaded),
+        records_validated = COALESCE(?, records_validated),
+        records_rejected = COALESCE(?, records_rejected),
+        error_details = COALESCE(?, error_details),
+        checkpoint_json = ?
+    WHERE id = ?
+  `).run(
+    patch.recordsDiscovered ?? null,
+    patch.recordsDownloaded ?? null,
+    patch.recordsValidated ?? null,
+    patch.recordsRejected ?? null,
+    patch.errorDetails ?? null,
+    patch.checkpointJson,
+    jobId
+  );
+}
+
+export function getLatestResumableJob(
+  providerId: string,
+  taskType: string
+): EconomiaIngestionJobRecord | null {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare(`
+      SELECT * FROM economia_ingestion_jobs
+      WHERE provider_id = ?
+        AND task_type = ?
+        AND status IN ('partial', 'failed', 'running')
+        AND checkpoint_json IS NOT NULL
+      ORDER BY started_at DESC
+      LIMIT 1
+    `)
+    .get(providerId, taskType) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    providerId: String(row.provider_id),
+    taskType: String(row.task_type),
+    status: row.status as EconomiaIngestionJobRecord['status'],
+    startedAt: String(row.started_at),
+    completedAt: (row.completed_at as string | null) ?? null,
+    recordsDiscovered: Number(row.records_discovered ?? 0),
+    recordsDownloaded: Number(row.records_downloaded ?? 0),
+    recordsValidated: Number(row.records_validated ?? 0),
+    recordsRejected: Number(row.records_rejected ?? 0),
+    errorDetails: (row.error_details as string | null) ?? null,
+    checkpointJson: (row.checkpoint_json as string | null) ?? null,
+    retryCount: Number(row.retry_count ?? 0),
+  };
 }
 
 export function finishIngestionJob(
@@ -1114,6 +1283,21 @@ export function getGlobalTotals(): EconomiaGlobalTotals {
 
   const ds = (db.prepare('SELECT COUNT(*) AS cnt FROM economia_datasets').get() as { cnt: number }).cnt;
   const ind = (db.prepare('SELECT COUNT(*) AS cnt FROM economia_indicators').get() as { cnt: number }).cnt;
+  const indWithObs = (
+    db
+      .prepare('SELECT COUNT(DISTINCT indicator_id) AS cnt FROM economia_observations')
+      .get() as { cnt: number }
+  ).cnt;
+  const countriesWithData = (
+    db
+      .prepare(`
+        SELECT COUNT(DISTINCT o.entity_id) AS cnt
+        FROM economia_observations o
+        JOIN economia_entities e ON e.id = o.entity_id
+        WHERE e.entity_type = 'country'
+      `)
+      .get() as { cnt: number }
+  ).cnt;
   const ser = (db.prepare('SELECT COUNT(*) AS cnt FROM economia_series').get() as { cnt: number }).cnt;
   const obs = (db.prepare('SELECT COUNT(*) AS cnt FROM economia_observations').get() as { cnt: number }).cnt;
   const cats = (
@@ -1127,10 +1311,13 @@ export function getGlobalTotals(): EconomiaGlobalTotals {
     providersTotal: Number(prov.total ?? 0),
     providersLive: Number(prov.live ?? 0),
     countriesCount,
+    countriesWithDataCount: Number(countriesWithData ?? 0),
+    countriesMetadataOnlyCount: Math.max(0, countriesCount - Number(countriesWithData ?? 0)),
     territoriesCount,
     aggregatesCount,
     datasetsCount: Number(ds ?? 0),
     indicatorsCount: Number(ind ?? 0),
+    indicatorsWithObservationsCount: Number(indWithObs ?? 0),
     seriesCount: Number(ser ?? 0),
     observationsCount: Number(obs ?? 0),
     categoriesCount: Number(cats ?? 0),

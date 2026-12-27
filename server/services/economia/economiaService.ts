@@ -20,11 +20,13 @@ import {
   getCountrySeries,
   getDistinctIncomeLevels,
   getDistinctRegions,
+  getEconomiaStorageStats,
   getEntityBySlugOrId,
   getEntitySeriesForIndicator,
   getGlobalTotals,
   getIndicatorById,
   getIndicatorSeriesList,
+  getLatestResumableJob,
   getRankingRows,
   getSeriesById,
   getSeriesObservations,
@@ -39,6 +41,7 @@ import {
   searchIndicators,
   setCache,
   setProviderEnabled,
+  updateIngestionJobCheckpoint,
   updateProviderHealth,
   upsertDatasets,
   upsertDevelopment,
@@ -110,6 +113,20 @@ export const PRIORITY_IMF_INDICATORS: string[] = [
   'GGXWDG_NGDP', // General government gross debt (% GDP)
   'BCA_NGDPD', // Current account balance (% GDP)
 ];
+
+export const PRIORITY_EUROSTAT_INDICATORS: string[] = [
+  'nama_10_gdp',
+  'prc_hicp_aind',
+  'une_rt_a',
+  'gov_10dd_edpt1',
+];
+
+export function getPriorityIndicatorCodes(providerId: string): string[] {
+  if (providerId === 'world_bank') return [...PRIORITY_WORLD_BANK_INDICATORS];
+  if (providerId === 'imf') return [...PRIORITY_IMF_INDICATORS];
+  if (providerId === 'eurostat') return [...PRIORITY_EUROSTAT_INDICATORS];
+  return [];
+}
 
 export const MAP_INDICATORS: Array<{
   indicatorId: string;
@@ -215,9 +232,45 @@ export async function checkSingleProviderHealth(providerId: string) {
   return { providerId, ...res };
 }
 
+export interface DiscoveryCheckpoint {
+  providerId: string;
+  phase: 'discovery';
+  nextPage: number;
+  completedPages: number[];
+  failedPages: number[];
+  totalAvailable?: number;
+  stoppedReason?: string | null;
+}
+
+export interface ObservationCheckpoint {
+  providerId: string;
+  phase: 'observations';
+  completedCodes: string[];
+  failedCodes: string[];
+  skippedAlreadyCompleted: number;
+  stoppedReason?: string | null;
+}
+
+function parseCheckpointJson<T>(raw: string | null | undefined): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
 export async function runProviderDiscovery(
   providerId: string,
-  options: { maxPages?: number; pageSize?: number } = {}
+  options: {
+    maxPages?: number;
+    pageSize?: number;
+    startPage?: number;
+    resume?: boolean;
+    maxDbMb?: number;
+    minFreeMb?: number;
+    shouldStop?: () => boolean;
+  } = {}
 ) {
   ensureEconomiaInitialized();
   const adapter = getProviderAdapter(providerId);
@@ -225,31 +278,128 @@ export async function runProviderDiscovery(
     throw new Error(`No live adapter registered for provider '${providerId}'`);
   }
 
+  const maxDbBytes = options.maxDbMb ? Math.round(options.maxDbMb * 1024 * 1024) : undefined;
+  const minFreeBytes = options.minFreeMb ? Math.round(options.minFreeMb * 1024 * 1024) : undefined;
+
+  const priorJob = options.resume ? getLatestResumableJob(providerId, 'catalogue_discovery') : null;
+  const priorCheckpoint = priorJob ? parseCheckpointJson<DiscoveryCheckpoint>(priorJob.checkpointJson) : null;
+  const completedPagesSet = new Set<number>(priorCheckpoint?.completedPages ?? []);
+  const startPage = options.startPage ?? (priorCheckpoint?.nextPage ? Math.max(1, priorCheckpoint.nextPage) : 1);
+
+  const storageBefore = getEconomiaStorageStats({ maxDbBytes, minFreeBytes });
+  if (!storageBefore.canIngest) {
+    const jobId = createIngestionJob(providerId, 'catalogue_discovery');
+    finishIngestionJob(jobId, {
+      status: 'partial',
+      errorDetails: storageBefore.reason,
+      checkpointJson: JSON.stringify({
+        providerId,
+        phase: 'discovery',
+        nextPage: startPage,
+        completedPages: Array.from(completedPagesSet).sort((a, b) => a - b),
+        failedPages: priorCheckpoint?.failedPages ?? [],
+        stoppedReason: storageBefore.reason,
+      } satisfies DiscoveryCheckpoint),
+    });
+    return {
+      jobId,
+      discovered: 0,
+      validated: 0,
+      nextPage: startPage,
+      resumedFromJobId: priorJob?.id ?? null,
+      stoppedEarly: true,
+      stoppedReason: storageBefore.reason,
+    };
+  }
+
   const jobId = createIngestionJob(providerId, 'catalogue_discovery');
   let discovered = 0;
   let validated = 0;
+  let stoppedReason: string | null = null;
+  const failedPagesSet = new Set<number>();
 
   try {
-    if (adapter.discoverCountries) {
-      const entities = await adapter.discoverCountries();
-      discovered += entities.length;
-      validated += upsertEntities(entities);
+    if (!options.resume || startPage === 1) {
+      if (adapter.discoverCountries) {
+        const entities = await adapter.discoverCountries();
+        discovered += entities.length;
+        validated += upsertEntities(entities);
+      }
+
+      if (adapter.discoverDatasets) {
+        const datasets = await adapter.discoverDatasets();
+        discovered += datasets.length;
+        validated += upsertDatasets(datasets);
+      }
     }
 
-    if (adapter.discoverDatasets) {
-      const datasets = await adapter.discoverDatasets();
-      discovered += datasets.length;
-      validated += upsertDatasets(datasets);
-    }
+    let indMeta: {
+      totalAvailable?: number;
+      pagesFetched?: number;
+      nextPage?: number;
+      failedPages?: number[];
+      stoppedEarly?: boolean;
+      truncated?: boolean;
+    } = {};
 
-    let indMeta: { totalAvailable?: number; pagesFetched?: number; truncated?: boolean } = {};
     if (adapter.discoverIndicators) {
-      const res = await adapter.discoverIndicators(options);
-      discovered += res.indicators.length;
-      validated += upsertIndicators(res.indicators);
+      const checkStop = () => {
+        if (options.shouldStop?.()) {
+          stoppedReason = 'Interrupted by operator signal (SIGINT/SIGTERM).';
+          return true;
+        }
+        const st = getEconomiaStorageStats({ maxDbBytes, minFreeBytes });
+        if (!st.canIngest) {
+          stoppedReason = st.reason;
+          return true;
+        }
+        return false;
+      };
+
+      const res = await adapter.discoverIndicators({
+        maxPages: options.maxPages,
+        pageSize: options.pageSize,
+        startPage,
+        shouldStop: checkStop,
+        onPageChunk: (chunk) => {
+          discovered += chunk.indicators.length;
+          validated += upsertIndicators(chunk.indicators);
+          for (const p of chunk.pagesCompleted) completedPagesSet.add(p);
+          for (const fp of chunk.failedPages) failedPagesSet.add(fp);
+          const cp: DiscoveryCheckpoint = {
+            providerId,
+            phase: 'discovery',
+            nextPage: chunk.nextPage,
+            completedPages: Array.from(completedPagesSet).sort((a, b) => a - b),
+            failedPages: Array.from(failedPagesSet).sort((a, b) => a - b),
+            totalAvailable: chunk.totalAvailable,
+            stoppedReason,
+          };
+          updateIngestionJobCheckpoint(jobId, {
+            recordsDiscovered: discovered,
+            recordsDownloaded: discovered,
+            recordsValidated: validated,
+            recordsRejected: Math.max(0, discovered - validated),
+            checkpointJson: JSON.stringify(cp),
+          });
+        },
+      });
+
+      // Adapters that do not call onPageChunk (non-paginated providers) persist once here.
+      if (res.indicators.length > 0 && completedPagesSet.size === 0 && !res.pagesFetched) {
+        discovered += res.indicators.length;
+        validated += upsertIndicators(res.indicators);
+      } else if (res.indicators.length > 0 && providerId !== 'world_bank') {
+        discovered += res.indicators.length;
+        validated += upsertIndicators(res.indicators);
+      }
+
       indMeta = {
         totalAvailable: res.totalAvailable,
         pagesFetched: res.pagesFetched,
+        nextPage: res.nextPage ?? startPage + (res.pagesFetched ?? 0),
+        failedPages: res.failedPages,
+        stoppedEarly: res.stoppedEarly,
         truncated: res.truncated,
       };
     }
@@ -258,29 +408,54 @@ export async function runProviderDiscovery(
     rebuildIndicatorFts();
 
     const now = new Date().toISOString();
-    upsertDevelopment({
-      id: `dev:discovery:${providerId}:${now.slice(0, 10)}`,
+    if (validated > 0) {
+      upsertDevelopment({
+        id: `dev:discovery:${providerId}:${now.slice(0, 10)}`,
+        providerId,
+        kind: 'catalogue_update',
+        title: `${adapter.meta.shortName} catalogue synchronized (${validated.toLocaleString()} metadata records)`,
+        summary: `Discovered datasets and indicator metadata directly from ${adapter.meta.name}.`,
+        categoryId: null,
+        referencePeriod: now.slice(0, 10),
+        eventDate: now,
+        sourceUrl: adapter.meta.officialUrl,
+        entitySlug: null,
+      });
+    }
+
+    const finalCp: DiscoveryCheckpoint = {
       providerId,
-      kind: 'catalogue_update',
-      title: `${adapter.meta.shortName} catalogue synchronized (${validated.toLocaleString()} records)`,
-      summary: `Discovered datasets and indicators directly from ${adapter.meta.name}.`,
-      categoryId: null,
-      referencePeriod: now.slice(0, 10),
-      eventDate: now,
-      sourceUrl: adapter.meta.officialUrl,
-      entitySlug: null,
-    });
+      phase: 'discovery',
+      nextPage: indMeta.nextPage ?? startPage,
+      completedPages: Array.from(completedPagesSet).sort((a, b) => a - b),
+      failedPages: Array.from(failedPagesSet).sort((a, b) => a - b),
+      totalAvailable: indMeta.totalAvailable,
+      stoppedReason,
+    };
+
+    const status: 'completed' | 'partial' =
+      indMeta.truncated || indMeta.stoppedEarly || failedPagesSet.size > 0 || Boolean(stoppedReason)
+        ? 'partial'
+        : 'completed';
 
     finishIngestionJob(jobId, {
-      status: indMeta.truncated ? 'partial' : 'completed',
+      status,
       recordsDiscovered: discovered,
       recordsDownloaded: discovered,
       recordsValidated: validated,
       recordsRejected: Math.max(0, discovered - validated),
-      checkpointJson: JSON.stringify(indMeta),
+      errorDetails: stoppedReason ?? (failedPagesSet.size > 0 ? `Failed pages: ${Array.from(failedPagesSet).join(', ')}` : null),
+      checkpointJson: JSON.stringify(finalCp),
     });
 
-    return { jobId, discovered, validated, ...indMeta };
+    return {
+      jobId,
+      discovered,
+      validated,
+      resumedFromJobId: priorJob?.id ?? null,
+      stoppedReason,
+      ...indMeta,
+    };
   } catch (err) {
     finishIngestionJob(jobId, {
       status: 'failed',
@@ -288,65 +463,210 @@ export async function runProviderDiscovery(
       recordsDownloaded: discovered,
       recordsValidated: validated,
       errorDetails: (err as Error).message,
+      checkpointJson: JSON.stringify({
+        providerId,
+        phase: 'discovery',
+        nextPage: startPage,
+        completedPages: Array.from(completedPagesSet).sort((a, b) => a - b),
+        failedPages: Array.from(failedPagesSet).sort((a, b) => a - b),
+        stoppedReason: (err as Error).message,
+      } satisfies DiscoveryCheckpoint),
     });
     throw err;
   }
 }
 
-export async function runPriorityObservationIngestion(providerId: string): Promise<{
+export async function runPriorityObservationIngestion(
+  providerId: string,
+  options: {
+    limit?: number;
+    resume?: boolean;
+    maxDbMb?: number;
+    minFreeMb?: number;
+    shouldStop?: () => boolean;
+    onProgress?: (info: {
+      index: number;
+      total: number;
+      code: string;
+      status: 'ok' | 'skipped_checkpoint' | 'failed' | 'stopped';
+      seriesUpserted: number;
+      inserted: number;
+      updated: number;
+      rejected: number;
+      error?: string;
+    }) => void;
+    _fetchOverride?: (params: { sourceIndicatorId: string; startYear?: number }) => ReturnType<NonNullable<NonNullable<ReturnType<typeof getProviderAdapter>>['fetchObservations']>>;
+  } = {}
+): Promise<{
   jobId: string;
+  resumedFromJobId: string | null;
+  codesPlanned: number;
+  codesProcessed: number;
+  skippedAlreadyCompleted: number;
   seriesUpserted: number;
   observationsUpserted: number;
+  inserted: number;
+  updated: number;
   rejected: number;
   failedIndicators: string[];
+  stoppedEarly: boolean;
+  stoppedReason: string | null;
 }> {
   ensureEconomiaInitialized();
   const adapter = getProviderAdapter(providerId);
-  if (!adapter || !adapter.fetchObservations) {
+  if (!options._fetchOverride && (!adapter || !adapter.fetchObservations)) {
     throw new Error(`Provider '${providerId}' does not support bulk observation ingestion.`);
   }
 
-  const jobId = createIngestionJob(providerId, 'priority_macro_ingestion');
+  const allCodes = getPriorityIndicatorCodes(providerId);
   const codes =
-    providerId === 'world_bank'
-      ? PRIORITY_WORLD_BANK_INDICATORS
-      : providerId === 'imf'
-        ? PRIORITY_IMF_INDICATORS
-        : providerId === 'eurostat'
-          ? ['nama_10_gdp', 'prc_hicp_aind', 'une_rt_a', 'gov_10dd_edpt1']
-          : [];
+    options.limit !== undefined && options.limit > 0
+      ? allCodes.slice(0, Math.min(options.limit, allCodes.length))
+      : allCodes;
+
+  const maxDbBytes = options.maxDbMb ? Math.round(options.maxDbMb * 1024 * 1024) : undefined;
+  const minFreeBytes = options.minFreeMb ? Math.round(options.minFreeMb * 1024 * 1024) : undefined;
+
+  const priorJob = options.resume ? getLatestResumableJob(providerId, 'priority_macro_ingestion') : null;
+  const priorCheckpoint = priorJob ? parseCheckpointJson<ObservationCheckpoint>(priorJob.checkpointJson) : null;
+  const completedSet = new Set<string>(priorCheckpoint?.completedCodes ?? []);
+  const failedSet = new Set<string>();
+
+  const jobId = createIngestionJob(providerId, 'priority_macro_ingestion');
 
   let seriesUpserted = 0;
   let observationsUpserted = 0;
+  let inserted = 0;
+  let updated = 0;
   let rejected = 0;
-  const failedIndicators: string[] = [];
+  let codesProcessed = 0;
+  let skippedAlreadyCompleted = 0;
+  let stoppedEarly = false;
+  let stoppedReason: string | null = null;
 
   for (let i = 0; i < codes.length; i += 1) {
     const code = codes[i];
+
+    if (options.resume && completedSet.has(code)) {
+      skippedAlreadyCompleted += 1;
+      options.onProgress?.({
+        index: i + 1,
+        total: codes.length,
+        code,
+        status: 'skipped_checkpoint',
+        seriesUpserted: 0,
+        inserted: 0,
+        updated: 0,
+        rejected: 0,
+      });
+      continue;
+    }
+
+    if (options.shouldStop?.()) {
+      stoppedEarly = true;
+      stoppedReason = 'Interrupted by operator signal (SIGINT/SIGTERM).';
+      options.onProgress?.({
+        index: i + 1,
+        total: codes.length,
+        code,
+        status: 'stopped',
+        seriesUpserted: 0,
+        inserted: 0,
+        updated: 0,
+        rejected: 0,
+        error: stoppedReason,
+      });
+      break;
+    }
+
+    const storage = getEconomiaStorageStats({ maxDbBytes, minFreeBytes });
+    if (!storage.canIngest) {
+      stoppedEarly = true;
+      stoppedReason = storage.reason;
+      options.onProgress?.({
+        index: i + 1,
+        total: codes.length,
+        code,
+        status: 'stopped',
+        seriesUpserted: 0,
+        inserted: 0,
+        updated: 0,
+        rejected: 0,
+        error: stoppedReason ?? 'Storage safeguard triggered',
+      });
+      break;
+    }
+
     try {
-      const batches = await adapter.fetchObservations({
+      const fetchFn = options._fetchOverride ?? adapter!.fetchObservations!.bind(adapter);
+      const batches = await fetchFn({
         sourceIndicatorId: code,
         startYear: providerId === 'eurostat' ? 2015 : 2000,
       });
       const stats = upsertObservationBatches(batches);
       seriesUpserted += stats.seriesUpserted;
       observationsUpserted += stats.observationsUpserted;
+      inserted += stats.inserted;
+      updated += stats.updated;
       rejected += stats.rejected;
-    } catch {
-      failedIndicators.push(code);
+      codesProcessed += 1;
+      completedSet.add(code);
+      failedSet.delete(code);
+
+      options.onProgress?.({
+        index: i + 1,
+        total: codes.length,
+        code,
+        status: 'ok',
+        seriesUpserted: stats.seriesUpserted,
+        inserted: stats.inserted,
+        updated: stats.updated,
+        rejected: stats.rejected,
+      });
+    } catch (err) {
+      failedSet.add(code);
+      codesProcessed += 1;
+      options.onProgress?.({
+        index: i + 1,
+        total: codes.length,
+        code,
+        status: 'failed',
+        seriesUpserted: 0,
+        inserted: 0,
+        updated: 0,
+        rejected: 0,
+        error: (err as Error).message,
+      });
     }
+
+    const checkpoint: ObservationCheckpoint = {
+      providerId,
+      phase: 'observations',
+      completedCodes: Array.from(completedSet),
+      failedCodes: Array.from(failedSet),
+      skippedAlreadyCompleted,
+      stoppedReason,
+    };
+    updateIngestionJobCheckpoint(jobId, {
+      recordsDiscovered: codes.length,
+      recordsDownloaded: observationsUpserted,
+      recordsValidated: observationsUpserted,
+      recordsRejected: rejected,
+      errorDetails: failedSet.size ? `Failed indicators: ${Array.from(failedSet).join(', ')}` : null,
+      checkpointJson: JSON.stringify(checkpoint),
+    });
   }
 
   markProviderIngested(providerId);
 
   const now = new Date().toISOString();
-  if (observationsUpserted > 0) {
+  if (observationsUpserted > 0 && adapter) {
     upsertDevelopment({
       id: `dev:ingest:${providerId}:${now.slice(0, 10)}`,
       providerId,
       kind: 'statistical_release',
       title: `${adapter.meta.shortName} macro series updated (${observationsUpserted.toLocaleString()} observations)`,
-      summary: `Ingested ${seriesUpserted.toLocaleString()} real country and aggregate time series across ${codes.length - failedIndicators.length} core indicators.`,
+      summary: `Upserted ${seriesUpserted.toLocaleString()} country and aggregate time series (${inserted.toLocaleString()} inserted, ${updated.toLocaleString()} updated).`,
       categoryId: 'national-accounts',
       referencePeriod: now.slice(0, 7),
       eventDate: now,
@@ -355,16 +675,52 @@ export async function runPriorityObservationIngestion(providerId: string): Promi
     });
   }
 
+  const failedIndicators = Array.from(failedSet);
+  const finalCheckpoint: ObservationCheckpoint = {
+    providerId,
+    phase: 'observations',
+    completedCodes: Array.from(completedSet),
+    failedCodes: failedIndicators,
+    skippedAlreadyCompleted,
+    stoppedReason,
+  };
+
+  const finalStatus: 'completed' | 'partial' | 'failed' =
+    stoppedEarly
+      ? 'partial'
+      : failedIndicators.length === 0
+        ? 'completed'
+        : seriesUpserted > 0 || skippedAlreadyCompleted > 0
+          ? 'partial'
+          : 'failed';
+
   finishIngestionJob(jobId, {
-    status: failedIndicators.length === 0 ? 'completed' : seriesUpserted > 0 ? 'partial' : 'failed',
+    status: finalStatus,
     recordsDiscovered: codes.length,
     recordsDownloaded: observationsUpserted,
     recordsValidated: observationsUpserted,
     recordsRejected: rejected,
-    errorDetails: failedIndicators.length ? `Failed indicators: ${failedIndicators.join(', ')}` : null,
+    errorDetails:
+      stoppedReason ??
+      (failedIndicators.length ? `Failed indicators: ${failedIndicators.join(', ')}` : null),
+    checkpointJson: JSON.stringify(finalCheckpoint),
   });
 
-  return { jobId, seriesUpserted, observationsUpserted, rejected, failedIndicators };
+  return {
+    jobId,
+    resumedFromJobId: priorJob?.id ?? null,
+    codesPlanned: codes.length,
+    codesProcessed,
+    skippedAlreadyCompleted,
+    seriesUpserted,
+    observationsUpserted,
+    inserted,
+    updated,
+    rejected,
+    failedIndicators,
+    stoppedEarly,
+    stoppedReason,
+  };
 }
 
 export async function lazyFetchIndicatorIfMissing(
@@ -444,7 +800,7 @@ export function getOverviewPayload(): EconomiaOverviewPayload {
     mapIndicators,
     recentDevelopments: listDevelopments(8),
     coverageNote:
-      'Economia separates sovereign countries, territories, and regional/world aggregates. Indicator counts reflect verified metadata discovered from official APIs; observations reflect persisted, source-attributed data points.',
+      'Economia separates sovereign countries, territories, and regional/world aggregates. Indicator metadata counts reflect official API catalogues discovered; only a priority subset currently has persisted time-series observations (others remain metadata-only until fetched).',
   };
 
   setCache('overview_v1', payload, 60_000);

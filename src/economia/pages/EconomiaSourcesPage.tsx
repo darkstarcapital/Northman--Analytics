@@ -112,7 +112,7 @@ export function EconomiaSourcesPage() {
                           <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>{p.datasetsCount}</div>
                         </div>
                         <div>
-                          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Indicators</div>
+                          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>Ind. Metadata</div>
                           <div className="font-semibold" style={{ color: 'var(--eco-ink)' }}>{p.indicatorsCount.toLocaleString()}</div>
                         </div>
                         <div>

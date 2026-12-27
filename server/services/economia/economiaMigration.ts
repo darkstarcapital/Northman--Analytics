@@ -9,10 +9,9 @@ import {
 } from './economiaStore.ts';
 
 const __migDir = path.dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_MIGRATION_SOURCE_PATH = path.resolve(
-  __migDir,
-  '../../data/northman-economia.sqlite'
-);
+export const DEFAULT_MIGRATION_SOURCE_PATH = process.env.ECONOMIA_SOURCE_DB_PATH?.trim()
+  ? path.resolve(process.env.ECONOMIA_SOURCE_DB_PATH.trim())
+  : path.resolve(__migDir, '../../data-seed/northman-economia.sqlite');
 
 export const SEED_MIGRATION_ID = 'seed_copy_v1';
 const LOCK_STALE_MS = 5 * 60_000;

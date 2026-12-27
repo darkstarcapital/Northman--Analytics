@@ -166,10 +166,66 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
   async discoverIndicators(options = {}) {
     const pageSize = Math.min(Math.max(100, options.pageSize ?? 1000), 1000);
     const maxPages = Math.min(Math.max(1, options.maxPages ?? 35), 40);
+    const startPage = Math.min(Math.max(1, options.startPage ?? 1), maxPages);
+
+    const mapRawIndicators = (rows: Array<Record<string, unknown>>, seen: Set<string>): DiscoveredIndicator[] => {
+      const batch: DiscoveredIndicator[] = [];
+      for (const r of rows) {
+        const sourceIndicatorId = r?.id ? String(r.id).trim() : '';
+        const title = r?.name ? String(r.name).trim() : '';
+        if (!sourceIndicatorId || !title || seen.has(sourceIndicatorId)) continue;
+        seen.add(sourceIndicatorId);
+
+        const sourceObj = r.source as { id?: string; value?: string } | undefined;
+        const topicsArr = Array.isArray(r.topics) ? (r.topics as Array<{ value?: string }>) : [];
+        const topicStr = topicsArr
+          .map((t) => (t?.value ? String(t.value).trim() : ''))
+          .filter(Boolean)
+          .join('; ');
+        const note = r.sourceNote ? String(r.sourceNote).trim() : null;
+        const unit = inferUnitFromTitle(title);
+        const categoryId = classifyEconomiaIndicator(title, note, topicStr, sourceIndicatorId);
+
+        batch.push({
+          id: `world_bank:${sourceIndicatorId}`,
+          providerId: WORLD_BANK_META.id,
+          datasetId: sourceObj?.id ? `world_bank:source_${String(sourceObj.id).trim()}` : null,
+          sourceIndicatorId,
+          title,
+          description: note,
+          unit,
+          unitConcept: unit,
+          categoryId,
+          subcategory: topicStr || null,
+          frequency: inferFrequencyFromIdOrText(sourceIndicatorId, title),
+          comparabilityGroup: sourceIndicatorId.toLowerCase(),
+          methodology: r.sourceOrganization ? String(r.sourceOrganization).trim() || null : null,
+          limitations: null,
+          isModelledEstimate: /ilo estimate|modelled/i.test(`${title} ${note ?? ''}`),
+          sourceUrl: `https://data.worldbank.org/indicator/${encodeURIComponent(sourceIndicatorId)}`,
+          rightsClassification: WORLD_BANK_META.rightsClassification,
+          canPublicDisplay: true,
+          canExport: true,
+          licenseLabel: WORLD_BANK_META.licenseLabel,
+          attributionText: r.sourceOrganization
+            ? `Source: World Bank (${String(r.sourceOrganization).trim()}), CC BY 4.0.`
+            : WORLD_BANK_META.attributionText,
+          aliases: topicStr ? [topicStr] : [],
+          dimensionsAvailable: /female/i.test(title)
+            ? ['sex:female']
+            : /male/i.test(title)
+              ? ['sex:male']
+              : /youth|15-24/i.test(title)
+                ? ['age:15-24']
+                : [],
+        });
+      }
+      return batch;
+    };
 
     const firstRes = await economiaFetch(
       WORLD_BANK_META.id,
-      `${WB_BASE}/indicator?format=json&per_page=${pageSize}&page=1`,
+      `${WB_BASE}/indicator?format=json&per_page=${pageSize}&page=${startPage}`,
       { timeoutMs: 20_000 }
     );
     const firstJson = (await firstRes.json()) as [
@@ -177,17 +233,42 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
       Array<Record<string, unknown>>,
     ];
     const meta = firstJson?.[0] ?? {};
-    const totalPages = Math.min(Number(meta.pages ?? 1), maxPages);
+    const apiTotalPages = Number(meta.pages ?? startPage);
+    const totalPages = Math.min(apiTotalPages, maxPages);
     const totalAvailable = Number(meta.total ?? 0);
 
-    const allRaw: Array<Record<string, unknown>> = Array.isArray(firstJson?.[1]) ? [...firstJson[1]] : [];
+    const seen = new Set<string>();
+    const indicators: DiscoveredIndicator[] = [];
+    const failedPages: number[] = [];
+    let pagesFetched = 0;
+    let nextPage = startPage + 1;
+    let stoppedEarly = false;
+
+    const firstRows = Array.isArray(firstJson?.[1]) ? firstJson[1] : [];
+    const firstBatch = mapRawIndicators(firstRows, seen);
+    indicators.push(...firstBatch);
+    pagesFetched += 1;
+    options.onPageChunk?.({
+      pagesCompleted: [startPage],
+      nextPage: startPage + 1,
+      indicators: firstBatch,
+      totalAvailable,
+      failedPages: [...failedPages],
+    });
 
     // Controlled concurrency of 4 pages at a time to be polite to World Bank API
     const pageNums: number[] = [];
-    for (let p = 2; p <= totalPages; p += 1) pageNums.push(p);
+    for (let p = startPage + 1; p <= totalPages; p += 1) pageNums.push(p);
 
     for (let i = 0; i < pageNums.length; i += 4) {
+      if (options.shouldStop?.()) {
+        stoppedEarly = true;
+        nextPage = pageNums[i];
+        break;
+      }
       const chunk = pageNums.slice(i, i + 4);
+      const chunkCompleted: number[] = [];
+      const chunkRows: Array<Record<string, unknown>> = [];
       const results = await Promise.all(
         chunk.map(async (page) => {
           try {
@@ -197,74 +278,41 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
               { timeoutMs: 20_000, maxRetries: 2 }
             );
             const json = (await res.json()) as [unknown, Array<Record<string, unknown>>];
-            return Array.isArray(json?.[1]) ? json[1] : [];
+            return { page, ok: true, rows: Array.isArray(json?.[1]) ? json[1] : [] };
           } catch {
-            return [];
+            return { page, ok: false, rows: [] as Array<Record<string, unknown>> };
           }
         })
       );
-      for (const arr of results) allRaw.push(...arr);
-    }
-
-    const seen = new Set<string>();
-    const indicators: DiscoveredIndicator[] = [];
-
-    for (const r of allRaw) {
-      const sourceIndicatorId = r?.id ? String(r.id).trim() : '';
-      const title = r?.name ? String(r.name).trim() : '';
-      if (!sourceIndicatorId || !title || seen.has(sourceIndicatorId)) continue;
-      seen.add(sourceIndicatorId);
-
-      const sourceObj = r.source as { id?: string; value?: string } | undefined;
-      const topicsArr = Array.isArray(r.topics) ? (r.topics as Array<{ value?: string }>) : [];
-      const topicStr = topicsArr
-        .map((t) => (t?.value ? String(t.value).trim() : ''))
-        .filter(Boolean)
-        .join('; ');
-      const note = r.sourceNote ? String(r.sourceNote).trim() : null;
-      const unit = inferUnitFromTitle(title);
-      const categoryId = classifyEconomiaIndicator(title, note, topicStr, sourceIndicatorId);
-
-      indicators.push({
-        id: `world_bank:${sourceIndicatorId}`,
-        providerId: WORLD_BANK_META.id,
-        datasetId: sourceObj?.id ? `world_bank:source_${String(sourceObj.id).trim()}` : null,
-        sourceIndicatorId,
-        title,
-        description: note,
-        unit,
-        unitConcept: unit,
-        categoryId,
-        subcategory: topicStr || null,
-        frequency: inferFrequencyFromIdOrText(sourceIndicatorId, title),
-        comparabilityGroup: sourceIndicatorId.toLowerCase(),
-        methodology: r.sourceOrganization ? String(r.sourceOrganization).trim() || null : null,
-        limitations: null,
-        isModelledEstimate: /ilo estimate|modelled/i.test(`${title} ${note ?? ''}`),
-        sourceUrl: `https://data.worldbank.org/indicator/${encodeURIComponent(sourceIndicatorId)}`,
-        rightsClassification: WORLD_BANK_META.rightsClassification,
-        canPublicDisplay: true,
-        canExport: true,
-        licenseLabel: WORLD_BANK_META.licenseLabel,
-        attributionText: r.sourceOrganization
-          ? `Source: World Bank (${String(r.sourceOrganization).trim()}), CC BY 4.0.`
-          : WORLD_BANK_META.attributionText,
-        aliases: topicStr ? [topicStr] : [],
-        dimensionsAvailable: /female/i.test(title)
-          ? ['sex:female']
-          : /male/i.test(title)
-            ? ['sex:male']
-            : /youth|15-24/i.test(title)
-              ? ['age:15-24']
-              : [],
+      for (const r of results) {
+        if (r.ok) {
+          chunkCompleted.push(r.page);
+          chunkRows.push(...r.rows);
+          pagesFetched += 1;
+        } else {
+          failedPages.push(r.page);
+        }
+      }
+      const chunkIndicators = mapRawIndicators(chunkRows, seen);
+      indicators.push(...chunkIndicators);
+      nextPage = chunk[chunk.length - 1] + 1;
+      options.onPageChunk?.({
+        pagesCompleted: chunkCompleted,
+        nextPage,
+        indicators: chunkIndicators,
+        totalAvailable,
+        failedPages: [...failedPages],
       });
     }
 
     return {
       indicators,
       totalAvailable,
-      pagesFetched: totalPages,
-      truncated: totalAvailable > indicators.length,
+      pagesFetched,
+      nextPage,
+      failedPages,
+      stoppedEarly,
+      truncated: totalPages < apiTotalPages || failedPages.length > 0 || stoppedEarly,
     };
   },
 

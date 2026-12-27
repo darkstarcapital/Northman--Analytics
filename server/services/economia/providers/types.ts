@@ -139,10 +139,25 @@ export interface EconomiaProviderAdapter {
   checkHealth(): Promise<ProviderHealthResult>;
   discoverDatasets?(): Promise<DiscoveredDataset[]>;
   discoverCountries?(): Promise<DiscoveredEntity[]>;
-  discoverIndicators?(options?: { maxPages?: number; pageSize?: number }): Promise<{
+  discoverIndicators?(options?: {
+    maxPages?: number;
+    pageSize?: number;
+    startPage?: number;
+    shouldStop?: () => boolean;
+    onPageChunk?: (chunk: {
+      pagesCompleted: number[];
+      nextPage: number;
+      indicators: DiscoveredIndicator[];
+      totalAvailable: number;
+      failedPages: number[];
+    }) => void;
+  }): Promise<{
     indicators: DiscoveredIndicator[];
     totalAvailable?: number;
     pagesFetched?: number;
+    nextPage?: number;
+    failedPages?: number[];
+    stoppedEarly?: boolean;
     truncated?: boolean;
   }>;
   fetchObservations?(params: {
