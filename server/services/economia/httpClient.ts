@@ -26,6 +26,7 @@ export class EconomiaHttpError extends Error {
   status: number;
   providerId: string;
   retryAfterMs?: number;
+  isPermanent: boolean;
 
   constructor(providerId: string, status: number, message: string, retryAfterMs?: number) {
     super(message);
@@ -33,6 +34,7 @@ export class EconomiaHttpError extends Error {
     this.providerId = providerId;
     this.status = status;
     this.retryAfterMs = retryAfterMs;
+    this.isPermanent = status === 400 || status === 401 || status === 403 || status === 404;
   }
 }
 

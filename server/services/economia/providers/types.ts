@@ -100,7 +100,7 @@ export interface DiscoveredObservationBatch {
     valueText: string | null;
     unit: string | null;
     currency: string | null;
-    statusFlag: 'official' | 'estimate' | 'projection' | 'provisional' | 'missing';
+    statusFlag: 'official' | 'estimate' | 'forecast' | 'projection' | 'provisional' | 'revised' | 'missing' | 'unknown';
     obsFlags: string | null;
     publicationDate: string | null;
     vintageId: string;
@@ -127,10 +127,15 @@ export interface EconomiaProviderMeta {
   capabilities: {
     healthCheck: boolean;
     datasetDiscovery: boolean;
+    dataflowDiscovery?: boolean;
     indicatorDiscovery: boolean;
     countryDiscovery: boolean;
+    seriesDiscovery?: boolean;
     observationFetch: boolean;
+    pagination?: boolean;
+    historicalSelection?: boolean;
     incrementalRefresh: boolean;
+    provenanceMetadata?: boolean;
   };
 }
 
@@ -191,10 +196,16 @@ export interface EconomiaProviderAdapter {
     stoppedEarly?: boolean;
     truncated?: boolean;
   }>;
+  discoverDataflows?(): Promise<DiscoveredDataset[]>;
+  discoverSeries?(options: {
+    sourceIndicatorId: string;
+    entityIds?: string[];
+  }): Promise<Array<{ sourceSeriesId: string; entityId: string; dimensions?: Record<string, string> }>>;
   fetchObservations?(params: {
     sourceIndicatorId: string;
     entityIds?: string[];
     startYear?: number;
     endYear?: number;
+    maxPages?: number;
   }): Promise<DiscoveredObservationBatch[]>;
 }

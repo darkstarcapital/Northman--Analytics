@@ -43,10 +43,15 @@ export const WORLD_BANK_META: EconomiaProviderMeta = {
   capabilities: {
     healthCheck: true,
     datasetDiscovery: true,
+    dataflowDiscovery: false,
     indicatorDiscovery: true,
     countryDiscovery: true,
+    seriesDiscovery: true,
     observationFetch: true,
+    pagination: true,
+    historicalSelection: true,
     incrementalRefresh: true,
+    provenanceMetadata: true,
   },
 };
 
@@ -132,7 +137,7 @@ export function normalizeWorldBankObservationRow(
   periodSort: number;
   valueNum: number | null;
   isInvalidNumber: boolean;
-  statusFlag: 'official' | 'estimate';
+  statusFlag: 'official' | 'estimate' | 'forecast' | 'projection' | 'provisional' | 'revised';
   obsFlags: string | null;
   publicationDate: string | null;
 } {
@@ -165,6 +170,20 @@ export function normalizeWorldBankObservationRow(
   const currency = unit && /US\$|USD|current US/i.test(unit) ? 'USD' : null;
   const indicatorCode =
     (r?.indicator as { id?: string } | undefined)?.id?.trim() || sourceIndicatorId;
+  const obsFlag = r?.obs_status ? String(r.obs_status).trim() || null : null;
+  const flagUpper = obsFlag?.toUpperCase() ?? '';
+  const statusFlag: 'official' | 'estimate' | 'forecast' | 'projection' | 'provisional' | 'revised' =
+    flagUpper === 'F'
+      ? 'forecast'
+      : flagUpper === 'P'
+        ? 'provisional'
+        : flagUpper === 'E'
+          ? 'estimate'
+          : flagUpper === 'R'
+            ? 'revised'
+            : /estimate/i.test(indicatorTitle)
+              ? 'estimate'
+              : 'official';
 
   return {
     seriesId: `world_bank:${indicatorCode}:${entityId}`,
@@ -180,8 +199,8 @@ export function normalizeWorldBankObservationRow(
     periodSort,
     valueNum,
     isInvalidNumber,
-    statusFlag: /estimate/i.test(indicatorTitle) ? 'estimate' : 'official',
-    obsFlags: r?.obs_status ? String(r.obs_status).trim() || null : null,
+    statusFlag,
+    obsFlags: obsFlag,
     publicationDate: lastUpdated,
   };
 }
@@ -409,7 +428,7 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
     };
   },
 
-  async fetchObservations({ sourceIndicatorId, entityIds, startYear = 2000, endYear = new Date().getFullYear() }) {
+  async fetchObservations({ sourceIndicatorId, entityIds, startYear = 2000, endYear = new Date().getFullYear(), maxPages = 10 }) {
     const targetEntities =
       entityIds && entityIds.length > 0 && entityIds.length <= 60
         ? entityIds.map((e) => e.toUpperCase()).join(';')
@@ -427,7 +446,7 @@ export const worldBankAdapter: EconomiaProviderAdapter = {
     ];
     const header = firstJson?.[0] ?? {};
     const lastUpdated = header.lastupdated ? String(header.lastupdated) : null;
-    const pages = Math.min(Number(header.pages ?? 1), 10);
+    const pages = Math.min(Number(header.pages ?? 1), Math.max(1, maxPages));
 
     const rows: Array<Record<string, unknown>> = Array.isArray(firstJson?.[1]) ? [...firstJson[1]] : [];
 

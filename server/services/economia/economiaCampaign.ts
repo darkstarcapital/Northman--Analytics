@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type {
+  EconomiaCampaignPhase,
   EconomiaCampaignPlanSummary,
   EconomiaCampaignProfile,
   EconomiaCampaignProviderSummary,
@@ -8,9 +9,13 @@ import type {
   EconomiaCampaignStatusPayload,
   EconomiaCampaignStorageSnapshot,
   EconomiaCampaignTaskRecord,
+  EconomiaIngestionAuditPayload,
 } from '../../../src/types/economia.ts';
 import {
   buildCampaignTasks,
+  buildUniversalCampaignTasks,
+  getEligibleUniversalObservationProviders,
+  scoreUniversalIndicatorCandidate,
   UNAVAILABLE_PROVIDERS,
 } from './economiaCampaignRegistry.ts';
 import {
@@ -27,6 +32,8 @@ import {
   getCampaignById,
   getCampaignCoverageSnapshot,
   getCampaignTasks,
+  getCatalogIndicatorsForUniversalPlanning,
+  getEconomiaIngestionAudit,
   getEconomiaStorageStats,
   getLatestCampaign,
   getLatestResumableCampaign,
@@ -41,6 +48,7 @@ import {
   insertCampaignTasks,
   markProviderIngested,
   upsertDevelopment,
+  type CatalogIndicatorCandidate,
   type EconomiaStorageStats,
 } from './economiaStore.ts';
 import { EconomiaHttpError } from './httpClient.ts';
@@ -81,6 +89,8 @@ export interface CampaignRunOptions {
   maxDbMb?: number;
   minFreeMb?: number;
   maxRssMb?: number;
+  maxCatalog?: number;
+  unpopulatedOnly?: boolean;
   includeDiscovery?: boolean;
   dryRun?: boolean;
   ownerId?: string;
@@ -104,6 +114,8 @@ export interface CampaignRunOptions {
     endYear?: number;
   }) => Promise<DiscoveredObservationBatch[]>;
   _storageOverride?: () => EconomiaStorageStats;
+  _rssBytesOverride?: () => number;
+  _catalogOverride?: () => CatalogIndicatorCandidate[];
 }
 
 export interface CampaignRunResult {
@@ -211,6 +223,53 @@ function breakdownRejectionReason(b: ObservationRejectionBreakdown): string {
   return parts.join(', ') || 'validation failure';
 }
 
+function normalizeCampaignProfile(raw?: string): EconomiaCampaignProfile {
+  if (raw === 'extended') return 'extended';
+  if (raw === 'universal') return 'universal';
+  return 'core';
+}
+
+function mergeRejectionBreakdown(
+  target: ObservationRejectionBreakdown,
+  add: Partial<ObservationRejectionBreakdown>
+): void {
+  target.recordsReceived += Number(add.recordsReceived ?? 0);
+  target.missingOrNull += Number(add.missingOrNull ?? 0);
+  target.missingIndicatorMapping += Number(add.missingIndicatorMapping ?? 0);
+  target.invalidCountryMapping += Number(add.invalidCountryMapping ?? 0);
+  target.invalidPeriod += Number(add.invalidPeriod ?? 0);
+  target.invalidUnit += Number(add.invalidUnit ?? 0);
+  target.constraintFailure += Number(add.constraintFailure ?? 0);
+  target.otherValidationFailure += Number(add.otherValidationFailure ?? 0);
+}
+
+function readExistingRejectionBreakdown(campaignId: string): ObservationRejectionBreakdown {
+  const base = emptyRejectionBreakdown();
+  try {
+    const audit = getEconomiaIngestionAudit(campaignId);
+    base.invalidCountryMapping = audit.rejectionsByCategory.invalidCountryMapping;
+    base.missingIndicatorMapping = audit.rejectionsByCategory.missingIndicatorMapping;
+    base.invalidPeriod = audit.rejectionsByCategory.invalidPeriod;
+    base.invalidUnit = audit.rejectionsByCategory.invalidUnit;
+    base.constraintFailure = audit.rejectionsByCategory.constraintFailure;
+    base.otherValidationFailure = audit.rejectionsByCategory.otherValidationFailure;
+  } catch {
+    // fallback to empty breakdown if no campaign row exists yet
+  }
+  return base;
+}
+
+function rejectionBreakdownToJson(b: ObservationRejectionBreakdown): string {
+  return JSON.stringify({
+    invalidCountryMapping: b.invalidCountryMapping,
+    missingIndicatorMapping: b.missingIndicatorMapping,
+    invalidPeriod: b.invalidPeriod,
+    invalidUnit: b.invalidUnit,
+    constraintFailure: b.constraintFailure,
+    otherValidationFailure: b.otherValidationFailure,
+  });
+}
+
 export function planCampaign(
   profile: EconomiaCampaignProfile = 'core',
   options: {
@@ -220,22 +279,46 @@ export function planCampaign(
     endYear?: number;
     maxDbMb?: number;
     minFreeMb?: number;
+    maxCatalog?: number;
+    unpopulatedOnly?: boolean;
     includeDiscovery?: boolean;
     _storageOverride?: () => EconomiaStorageStats;
+    _catalogOverride?: () => CatalogIndicatorCandidate[];
   } = {}
 ): EconomiaCampaignPlanSummary {
   ensureEconomiaInitialized();
-  const safeProfile: EconomiaCampaignProfile =
-    profile === 'extended' ? 'extended' : 'core';
+  const safeProfile = normalizeCampaignProfile(profile);
   const populatedIds = getPopulatedIndicatorIdsSet();
-  const tasks = buildCampaignTasks(safeProfile, {
-    providerFilter: options.providerFilter,
-    entityFilter: options.entityFilter,
-    startYear: options.startYear,
-    endYear: options.endYear,
-    populatedIds,
-    includeDiscovery: options.includeDiscovery,
-  });
+
+  const tasks =
+    safeProfile === 'universal'
+      ? buildUniversalCampaignTasks(
+          options._catalogOverride
+            ? options._catalogOverride()
+            : getCatalogIndicatorsForUniversalPlanning({
+                providerIds: getEligibleUniversalObservationProviders(options.providerFilter),
+                limit: Math.max(options.maxCatalog ?? 250, 1500),
+                unpopulatedOnly: options.unpopulatedOnly,
+              }),
+          {
+            providerFilter: options.providerFilter,
+            entityFilter: options.entityFilter,
+            startYear: options.startYear,
+            endYear: options.endYear,
+            populatedIds,
+            includeDiscovery: options.includeDiscovery,
+            maxCatalog: options.maxCatalog,
+            unpopulatedOnly: options.unpopulatedOnly,
+          }
+        )
+      : buildCampaignTasks(safeProfile, {
+          providerFilter: options.providerFilter,
+          entityFilter: options.entityFilter,
+          startYear: options.startYear,
+          endYear: options.endYear,
+          populatedIds,
+          includeDiscovery: options.includeDiscovery,
+        });
 
   const byTaskType: Record<string, number> = { health: 0, discovery: 0, observations: 0 };
   const provMap = new Map<
@@ -257,7 +340,7 @@ export function planCampaign(
         eligible: Boolean(adapter),
         skipReason:
           t.providerId === 'oecd'
-            ? 'Metadata/dataflow discovery only (observation endpoint returned 404)'
+            ? 'Metadata/dataflow discovery only (observation 403 exact DSD key limit)'
             : !canObs
               ? 'Observation ingestion not enabled'
               : null,
@@ -350,9 +433,13 @@ export async function runCampaignExecution(
   let tasksFailed = 0;
   let tasksSkipped = 0;
   let stoppedEarly = false;
+  let stoppedByStorage = false;
+  let stoppedByMemory = false;
   let stopReason: string | null = null;
   let lastSuccessAt = campaign.lastSuccessAt;
   let lastError: string | null = campaign.errorDetails;
+  let currentPhase: EconomiaCampaignPhase = campaign.phase ?? 'provider_verification';
+  let expansionAttempted = false;
 
   let totalReceived = campaign.recordsReceived;
   let totalInserted = campaign.recordsInserted;
@@ -360,10 +447,19 @@ export async function runCampaignExecution(
   let totalRejected = campaign.recordsRejected;
   let totalMissingOrNull = campaign.missingOrNull;
   let totalBytesAdded = campaign.bytesAdded;
+  const cumulativeRejections = readExistingRejectionBreakdown(campaign.id);
+
+  const setPhase = (nextPhase: EconomiaCampaignPhase) => {
+    if (currentPhase !== nextPhase) {
+      currentPhase = nextPhase;
+      updateCampaignRecord(campaign.id, { phase: nextPhase });
+    }
+  };
 
   try {
     updateCampaignRecord(campaign.id, {
       status: 'running',
+      phase: currentPhase,
       stopReason: null,
       completedAt: null,
     });
@@ -391,7 +487,8 @@ export async function runCampaignExecution(
       return { completedTasks: c, failedTasks: f, skippedTasks: s };
     };
 
-    for (const task of tasks) {
+    for (let taskIdx = 0; taskIdx < tasks.length; taskIdx += 1) {
+      const task = tasks[taskIdx];
       if (task.status === 'completed' || task.status === 'partial' || task.status === 'skipped') {
         continue;
       }
@@ -432,9 +529,12 @@ export async function runCampaignExecution(
         break;
       }
 
-      const rss = process.memoryUsage().rss;
+      const rss = options._rssBytesOverride
+        ? options._rssBytesOverride()
+        : process.memoryUsage().rss;
       if (rss > maxRssBytes) {
         stoppedEarly = true;
+        stoppedByMemory = true;
         stopReason = `Memory safeguard triggered: RSS ${(rss / (1024 * 1024)).toFixed(1)} MB exceeded limit ${(maxRssBytes / (1024 * 1024)).toFixed(1)} MB.`;
         break;
       }
@@ -442,12 +542,109 @@ export async function runCampaignExecution(
       const stBefore = readStorage();
       if (!stBefore.canIngest) {
         stoppedEarly = true;
-        stopReason = stBefore.reason ?? 'Storage safeguard triggered.';
+        stoppedByStorage = true;
+        const capMb = (stBefore.maxDbBytes / (1024 * 1024)).toFixed(1);
+        const curMb = (stBefore.totalEconomiaBytes / (1024 * 1024)).toFixed(1);
+        const freeMb =
+          stBefore.freeBytes !== null ? (stBefore.freeBytes / (1024 * 1024)).toFixed(1) : 'unknown';
+        stopReason = `${stBefore.reason ?? 'Storage safeguard triggered.'} (DB+WAL=${curMb} MB / cap=${capMb} MB, free=${freeMb} MB)`;
         break;
       }
 
       if (stBefore.walBytes >= WAL_CHECKPOINT_THRESHOLD_BYTES) {
         runSafePassiveWalCheckpoint();
+      }
+
+      // Dynamic phase transitions across A-G
+      if (task.taskType === 'health') {
+        setPhase('provider_verification');
+      } else if (task.taskType === 'discovery') {
+        setPhase('catalogue_discovery');
+      } else if (task.taskType === 'observations') {
+        if (campaign.profile === 'universal' && !expansionAttempted) {
+          expansionAttempted = true;
+          setPhase('coverage_assessment');
+          const populatedIds = getPopulatedIndicatorIdsSet();
+          setPhase('priority_planning');
+
+          const existingObsKeys = new Set(
+            tasks
+              .filter((t) => t.taskType === 'observations' && t.indicatorCode)
+              .map((t) => `${t.providerId}:${t.indicatorCode}`)
+          );
+          const optMaxCatalog =
+            typeof options.maxCatalog === 'number'
+              ? options.maxCatalog
+              : typeof campaign.options.maxCatalog === 'number'
+                ? Number(campaign.options.maxCatalog)
+                : 250;
+          const remainingRoom = Math.max(0, optMaxCatalog - existingObsKeys.size);
+          if (remainingRoom > 0) {
+            const eligibleProviders = getEligibleUniversalObservationProviders(
+              options.providerFilter ??
+                (Array.isArray(campaign.options.providerFilter)
+                  ? (campaign.options.providerFilter as string[])
+                  : undefined)
+            );
+            const discoveredCandidates = options._catalogOverride
+              ? options._catalogOverride()
+              : getCatalogIndicatorsForUniversalPlanning({
+                  providerIds: eligibleProviders,
+                  limit: Math.max(optMaxCatalog, 1500),
+                  unpopulatedOnly: Boolean(options.unpopulatedOnly ?? campaign.options.unpopulatedOnly),
+                });
+            const eligibleSet = new Set(eligibleProviders);
+            const additions = discoveredCandidates
+              .filter((c) => {
+                if (!eligibleSet.has(c.providerId)) return false;
+                if (unhealthyProviders.has(c.providerId)) return false;
+                const key = `${c.providerId}:${c.sourceIndicatorId}`;
+                if (existingObsKeys.has(key)) return false;
+                const isPop = c.isPopulated || populatedIds.has(key);
+                if ((options.unpopulatedOnly ?? campaign.options.unpopulatedOnly) && isPop) {
+                  return false;
+                }
+                return true;
+              })
+              .map((c) => {
+                const s = scoreUniversalIndicatorCandidate({
+                  ...c,
+                  isPopulated: c.isPopulated || populatedIds.has(`${c.providerId}:${c.sourceIndicatorId}`),
+                });
+                return { c, s };
+              })
+              .sort((a, b) => b.s.score - a.s.score)
+              .slice(0, remainingRoom);
+
+            if (additions.length > 0) {
+              let nextSeq = tasks.reduce((max, t) => Math.max(max, t.seq), 0) + 1;
+              const newSpecs = additions.map(({ c, s }) => ({
+                seq: nextSeq++,
+                priorityScore: s.score,
+                providerId: c.providerId,
+                taskType: 'observations' as const,
+                categoryId: c.categoryId || 'additional-statistics',
+                indicatorCode: c.sourceIndicatorId,
+                entityFilter:
+                  options.entityFilter && options.entityFilter.length > 0
+                    ? [...options.entityFilter]
+                    : null,
+                startYear: options.startYear ?? (c.providerId === 'eurostat' ? 2015 : 2000),
+                endYear: options.endYear ?? null,
+                maxAttempts: 2,
+              }));
+              insertCampaignTasks(campaign.id, newSpecs);
+              const refreshed = getCampaignTasks(campaign.id);
+              const refreshedBySeq = new Map(refreshed.map((rt) => [rt.seq, rt]));
+              for (const spec of newSpecs) {
+                const inserted = refreshedBySeq.get(spec.seq);
+                if (inserted) tasks.push(inserted);
+              }
+              updateCampaignRecord(campaign.id, { totalTasks: tasks.length });
+            }
+          }
+        }
+        setPhase('observation_ingestion');
       }
 
       renewCampaignLock(ownerId);
@@ -602,6 +799,7 @@ export async function runCampaignExecution(
             totalRejected += stats.rejected;
             totalMissingOrNull += stats.breakdown.missingOrNull;
             totalBytesAdded += bytesDelta;
+            mergeRejectionBreakdown(cumulativeRejections, stats.breakdown);
 
             const completeRejection = stats.observationsUpserted === 0 && stats.rejected > 0;
             if (completeRejection) {
@@ -660,15 +858,41 @@ export async function runCampaignExecution(
       } catch (err) {
         const msg = (err as Error).message;
         lastError = msg;
-        const is429 = err instanceof EconomiaHttpError && err.status === 429;
-        providerFailures.set(
-          task.providerId,
-          (providerFailures.get(task.providerId) ?? 0) + (is429 ? PROVIDER_CONSECUTIVE_FAILURE_LIMIT : 1)
-        );
+        const isHttp = err instanceof EconomiaHttpError;
+        const is429 = isHttp && err.status === 429;
+        const isAuthBlock = isHttp && (err.status === 401 || err.status === 403);
+        const isPermanentIndicatorErr =
+          isHttp && err.isPermanent && (err.status === 400 || err.status === 404);
+
+        if (is429 || isAuthBlock) {
+          providerFailures.set(
+            task.providerId,
+            PROVIDER_CONSECUTIVE_FAILURE_LIMIT
+          );
+          if (isAuthBlock) {
+            unhealthyProviders.add(task.providerId);
+          }
+        } else if (!isPermanentIndicatorErr) {
+          // Permanent single-indicator 400/404 errors fail ONLY this task without killing healthy indicators on the provider
+          providerFailures.set(
+            task.providerId,
+            (providerFailures.get(task.providerId) ?? 0) + 1
+          );
+        }
+
+        const label = is429
+          ? `HTTP 429 rate-limited: ${msg}`
+          : isAuthBlock
+            ? `HTTP ${err.status} permanent auth/access error (provider isolated): ${msg}`
+            : isPermanentIndicatorErr
+              ? `HTTP ${err.status} permanent request error (not retried): ${msg}`
+              : msg;
+
         updateCampaignTask(task.id, {
           status: 'failed',
+          attempts: isPermanentIndicatorErr || isAuthBlock ? task.maxAttempts : task.attempts + 1,
           completedAt: new Date().toISOString(),
-          errorDetails: is429 ? `HTTP 429 rate-limited: ${msg}` : msg,
+          errorDetails: label,
         });
         tasksFailed += 1;
         options.onProgress?.({
@@ -676,7 +900,7 @@ export async function runCampaignExecution(
           task: { ...task, status: 'failed' },
           seq: task.seq,
           total: tasks.length,
-          message: `${task.taskType} ${task.providerId}${indicatorCode ? ':' + indicatorCode : ''} ERROR — ${msg}`,
+          message: `${task.taskType} ${task.providerId}${indicatorCode ? ':' + indicatorCode : ''} ERROR — ${label}`,
         });
       }
 
@@ -691,8 +915,12 @@ export async function runCampaignExecution(
         bytesAdded: totalBytesAdded,
         lastSuccessAt,
         errorDetails: lastError,
+        rejectionsJson: rejectionBreakdownToJson(cumulativeRejections),
       });
     }
+
+    // Phase F: Validation & Audit Reconciliation
+    setPhase('validation');
 
     const latestBeforeFinalize = getCampaignById(campaign.id);
     const counts = recalcCounts();
@@ -701,6 +929,10 @@ export async function runCampaignExecution(
       finalStatus = 'cancelled';
     } else if (latestBeforeFinalize?.status === 'paused') {
       finalStatus = 'paused';
+    } else if (stoppedByStorage) {
+      finalStatus = 'stopped_by_storage_limit';
+    } else if (stoppedByMemory) {
+      finalStatus = 'stopped_by_memory_limit';
     } else if (stoppedEarly) {
       finalStatus = 'partial';
     } else if (counts.failedTasks === 0) {
@@ -711,8 +943,10 @@ export async function runCampaignExecution(
       finalStatus = 'failed';
     }
 
+    // Phase G: Reporting
     updateCampaignRecord(campaign.id, {
       status: finalStatus,
+      phase: 'reporting',
       completedAt:
         finalStatus === 'completed' || finalStatus === 'cancelled'
           ? new Date().toISOString()
@@ -732,6 +966,7 @@ export async function runCampaignExecution(
       lastSuccessAt,
       errorDetails: lastError,
       stopReason,
+      rejectionsJson: rejectionBreakdownToJson(cumulativeRejections),
     });
 
     if (totalInserted > 0 || totalUpdated > 0) {
@@ -776,8 +1011,7 @@ export async function startCampaign(
   options: CampaignRunOptions = {}
 ): Promise<CampaignRunResult> {
   ensureEconomiaInitialized();
-  const profile: EconomiaCampaignProfile =
-    options.profile === 'extended' ? 'extended' : 'core';
+  const profile = normalizeCampaignProfile(options.profile);
 
   const existingLock = getActiveCampaignLock();
   if (existingLock.active) {
@@ -789,6 +1023,7 @@ export async function startCampaign(
         holderCampaign ?? {
           id: existingLock.campaignId ?? 'unknown',
           profile,
+          phase: null,
           status: 'running',
           startedAt: existingLock.heartbeatAt ?? new Date().toISOString(),
           updatedAt: existingLock.heartbeatAt ?? new Date().toISOString(),
@@ -826,19 +1061,41 @@ export async function startCampaign(
   }
 
   const populatedIds = getPopulatedIndicatorIdsSet();
-  const taskSpecs = buildCampaignTasks(profile, {
-    providerFilter: options.providerFilter,
-    entityFilter: options.entityFilter,
-    startYear: options.startYear,
-    endYear: options.endYear,
-    populatedIds,
-    includeDiscovery: options.includeDiscovery,
-  });
+  const taskSpecs =
+    profile === 'universal'
+      ? buildUniversalCampaignTasks(
+          options._catalogOverride
+            ? options._catalogOverride()
+            : getCatalogIndicatorsForUniversalPlanning({
+                providerIds: getEligibleUniversalObservationProviders(options.providerFilter),
+                limit: Math.max(options.maxCatalog ?? 250, 1500),
+                unpopulatedOnly: options.unpopulatedOnly,
+              }),
+          {
+            providerFilter: options.providerFilter,
+            entityFilter: options.entityFilter,
+            startYear: options.startYear,
+            endYear: options.endYear,
+            populatedIds,
+            includeDiscovery: options.includeDiscovery,
+            maxCatalog: options.maxCatalog,
+            unpopulatedOnly: options.unpopulatedOnly,
+          }
+        )
+      : buildCampaignTasks(profile, {
+          providerFilter: options.providerFilter,
+          entityFilter: options.entityFilter,
+          startYear: options.startYear,
+          endYear: options.endYear,
+          populatedIds,
+          includeDiscovery: options.includeDiscovery,
+        });
 
   const campaignId = `cmp_${profile}_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
   const campaign = createCampaignRecord({
     id: campaignId,
     profile,
+    phase: 'provider_verification',
     totalTasks: taskSpecs.length,
     options: {
       providerFilter: options.providerFilter ?? null,
@@ -846,6 +1103,8 @@ export async function startCampaign(
       startYear: options.startYear ?? null,
       endYear: options.endYear ?? null,
       includeDiscovery: options.includeDiscovery !== false,
+      maxCatalog: options.maxCatalog ?? null,
+      unpopulatedOnly: Boolean(options.unpopulatedOnly),
     },
   });
 
@@ -943,6 +1202,11 @@ export function cancelCampaign(campaignId?: string): EconomiaCampaignRecord | nu
   return getCampaignById(target.id);
 }
 
+export function getCampaignAudit(campaignId?: string): EconomiaIngestionAuditPayload {
+  ensureEconomiaInitialized();
+  return getEconomiaIngestionAudit(campaignId);
+}
+
 export function getCampaignStatus(campaignId?: string): EconomiaCampaignStatusPayload {
   ensureEconomiaInitialized();
   const lock = getActiveCampaignLock();
@@ -969,6 +1233,7 @@ export function getCampaignStatus(campaignId?: string): EconomiaCampaignStatusPa
     .sort((a, b) => (b.completedAt ?? b.startedAt ?? '').localeCompare(a.completedAt ?? a.startedAt ?? ''))
     .slice(0, 20);
   const mem = process.memoryUsage();
+  const audit = getEconomiaIngestionAudit(focus?.id);
 
   return {
     activeCampaign,
@@ -988,6 +1253,12 @@ export function getCampaignStatus(campaignId?: string): EconomiaCampaignStatusPa
     nextTask,
     recentTasks,
     recentCampaigns: listCampaigns(10),
+    auditSummary: {
+      duplicateObservations: audit.observationCounts.duplicateObservations,
+      observationsByStatus: audit.observationCounts.byStatusFlag,
+      estimatedAdditionalStorageMbForCatalog:
+        audit.storage.estimatedAdditionalMbForUnpopulatedTop100,
+    },
   };
 }
 
@@ -995,11 +1266,11 @@ export function formatCampaignReport(status: EconomiaCampaignStatusPayload): str
   const c = status.activeCampaign ?? status.latestCampaign;
   const mb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
   const lines: string[] = [
-    '=== NorthMan Economia Master Ingestion Status ===',
+    '=== NorthMan Economia Universal Ingestion Status ===',
   ];
   if (c) {
     lines.push(
-      `Campaign: ${c.id} | profile=${c.profile} | status=${c.status}`,
+      `Campaign: ${c.id} | profile=${c.profile} | phase=${c.phase ?? '-'} | status=${c.status}`,
       `Progress: ${c.completedTasks}/${c.totalTasks} completed, ${c.failedTasks} failed, ${c.skippedTasks} skipped`,
       `Current : provider=${c.currentProviderId ?? '-'} category=${c.currentCategoryId ?? '-'} indicator=${c.currentIndicatorCode ?? '-'} period=${c.currentPeriod ?? '-'}`,
       `Records : received=${c.recordsReceived.toLocaleString()} inserted=${c.recordsInserted.toLocaleString()} updated=${c.recordsUpdated.toLocaleString()} null/missing=${c.missingOrNull.toLocaleString()} rejected=${c.recordsRejected.toLocaleString()}`,
@@ -1017,6 +1288,15 @@ export function formatCampaignReport(status: EconomiaCampaignStatusPayload): str
     `Storage : DB=${mb(status.storage.dbBytes)} WAL=${mb(status.storage.walBytes)} SHM=${mb(status.storage.shmBytes)} Total=${mb(status.storage.totalEconomiaBytes)} / ${mb(status.storage.maxDbBytes)} (${status.storage.utilizationPctOfCap}%) | Other in dir=${mb(status.storage.otherDataDirBytes)} | Free=${status.storage.freeBytes !== null ? mb(status.storage.freeBytes) : 'unknown'} | Est. remaining obs=${status.storage.estimatedRemainingObservations?.toLocaleString() ?? 'unknown'}`,
     `Memory  : RSS=${mb(status.memory.rssBytes)} / ${mb(status.memory.maxRssBytes)} (heap=${mb(status.memory.heapUsedBytes)})`
   );
+  if (status.auditSummary) {
+    const flags = Object.entries(status.auditSummary.observationsByStatus)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k}=${v.toLocaleString()}`)
+      .join(', ');
+    lines.push(
+      `Audit   : duplicates=${status.auditSummary.duplicateObservations} | statusFlags=[${flags || 'none'}] | est. +${status.auditSummary.estimatedAdditionalStorageMbForCatalog ?? 'n/a'} MB for next 100 unpopulated indicators`
+    );
+  }
   if (status.nextTask) {
     lines.push(
       `Next    : #${status.nextTask.seq} ${status.nextTask.providerId} ${status.nextTask.taskType} ${normalizeIndicatorCode(status.nextTask.indicatorCode) ?? ''}`

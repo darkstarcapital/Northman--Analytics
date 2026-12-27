@@ -1,15 +1,16 @@
 /**
- * Unified NorthMan Economia Master Global Data Ingestion Engine CLI.
+ * Unified NorthMan Economia Universal Data Discovery & Ingestion Engine CLI.
  *
- * Single command to initiate Core Global campaign:
- *   npx tsx server/scripts/economiaCampaign.ts start --profile=core
+ * Single command to initiate Universal campaign:
+ *   npx tsx server/scripts/economiaCampaign.ts start --profile=universal
  *
- * Subcommands: plan | start | resume | pause | cancel | status
+ * Subcommands: plan | start | resume | pause | cancel | status | audit
  */
 
 import {
   cancelCampaign,
   formatCampaignReport,
+  getCampaignAudit,
   getCampaignStatus,
   pauseCampaign,
   planCampaign,
@@ -52,7 +53,12 @@ async function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   const asJson = Boolean(flags.json);
   const rawProfile = typeof flags.profile === 'string' ? flags.profile.toLowerCase() : 'core';
-  const profile: EconomiaCampaignProfile = rawProfile === 'extended' ? 'extended' : 'core';
+  const profile: EconomiaCampaignProfile =
+    rawProfile === 'extended'
+      ? 'extended'
+      : rawProfile === 'universal'
+        ? 'universal'
+        : 'core';
   const campaignId = typeof flags.id === 'string' ? flags.id.trim() : undefined;
 
   const commonOpts = {
@@ -67,6 +73,8 @@ async function main() {
     maxDbMb: parseOptionalInt(flags['max-db-mb']),
     minFreeMb: parseOptionalInt(flags['min-free-mb']),
     maxRssMb: parseOptionalInt(flags['max-rss-mb']),
+    maxCatalog: parseOptionalInt(flags['max-catalog']),
+    unpopulatedOnly: Boolean(flags['unpopulated-only']),
     includeDiscovery: flags['no-discovery'] ? false : true,
     dryRun: Boolean(flags['dry-run']),
   };
@@ -103,6 +111,39 @@ async function main() {
   if (command === 'status') {
     const status = getCampaignStatus(campaignId);
     console.log(asJson ? JSON.stringify(status, null, 2) : formatCampaignReport(status));
+    return;
+  }
+
+  if (command === 'audit') {
+    const audit = getCampaignAudit(campaignId);
+    if (asJson) {
+      console.log(JSON.stringify(audit, null, 2));
+      return;
+    }
+    const mb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    console.log('=== NorthMan Economia Ingestion Audit & Reconciliation ===');
+    console.log(`Generated At : ${audit.generatedAt}`);
+    console.log(`Campaign ID  : ${audit.campaignId ?? 'none'}`);
+    console.log('\nMetadata Discovered:');
+    console.log(`  Providers=${audit.metadataCounts.providersTotal} Datasets=${audit.metadataCounts.datasetsDiscovered} Indicators=${audit.metadataCounts.indicatorsDiscovered.toLocaleString()} Countries=${audit.metadataCounts.countriesWithMetadata} Territories=${audit.metadataCounts.territoriesCount} Aggregates=${audit.metadataCounts.aggregatesCount}`);
+    console.log('\nObservations Persisted:');
+    console.log(`  Series=${audit.observationCounts.seriesPersisted.toLocaleString()} Observations=${audit.observationCounts.observationsPersisted.toLocaleString()} PopulatedIndicators=${audit.observationCounts.populatedIndicators.toLocaleString()} CountriesWithObs=${audit.observationCounts.countriesWithObservations} Duplicates=${audit.observationCounts.duplicateObservations}`);
+    console.log(`  Periods=${audit.observationCounts.earliestPeriod ?? '-'} to ${audit.observationCounts.latestPeriod ?? '-'} (${audit.observationCounts.historicalPeriodsCount} distinct)`);
+    console.log(`  Status Flags=${JSON.stringify(audit.observationCounts.byStatusFlag)}`);
+    if (audit.campaignCounters) {
+      console.log('\nCampaign Counters Reconciliation:');
+      console.log(`  Received=${audit.campaignCounters.recordsReceived.toLocaleString()} Inserted=${audit.campaignCounters.recordsInserted.toLocaleString()} Updated=${audit.campaignCounters.recordsUpdated.toLocaleString()} Null/Missing=${audit.campaignCounters.missingOrNull.toLocaleString()} Rejected=${audit.campaignCounters.recordsRejected.toLocaleString()} ReconcilesWithDB=${audit.campaignCounters.reconcilesWithDb}`);
+      console.log(`  RejectionsByCategory=${JSON.stringify(audit.rejectionsByCategory)}`);
+    }
+    console.log('\nBy Provider:');
+    for (const p of audit.byProvider) {
+      console.log(
+        `  - ${p.providerId.padEnd(16)} status=${p.status.padEnd(24)} obsFetch=${String(p.observationFetchSupported).padEnd(5)} ds=${String(p.datasetsCount).padStart(3)} metaInd=${String(p.indicatorsMetadataCount).padStart(6)} popInd=${String(p.indicatorsPopulatedCount).padStart(4)} series=${String(p.seriesCount).padStart(6)} obs=${String(p.observationsCount).padStart(7)}`
+      );
+    }
+    console.log(
+      `\nStorage: DB=${mb(audit.storage.dbBytes)} WAL=${mb(audit.storage.walBytes)} Total=${mb(audit.storage.totalEconomiaBytes)} / ${mb(audit.storage.maxDbBytes)} (${audit.storage.utilizationPctOfCap}%) | Free=${audit.storage.freeBytes !== null ? mb(audit.storage.freeBytes) : 'unknown'} | Est. remaining obs=${audit.storage.estimatedRemainingObservations?.toLocaleString() ?? 'unknown'} | Est. +${audit.storage.estimatedAdditionalMbForUnpopulatedTop100 ?? 'n/a'} MB for next 100 unpopulated indicators`
+    );
     return;
   }
 
@@ -155,7 +196,7 @@ async function main() {
   }
 
   console.error(
-    `Unknown command '${command}'. Usage: npx tsx server/scripts/economiaCampaign.ts <plan|start|resume|pause|cancel|status> [--profile=core|extended] [--dry-run] [--max-tasks=N] [--max-seconds=N] [--provider=id1,id2] [--country=IND,USA] [--start-year=YYYY] [--end-year=YYYY] [--max-db-mb=N] [--min-free-mb=N] [--json]`
+    `Unknown command '${command}'. Usage: npx tsx server/scripts/economiaCampaign.ts <plan|start|resume|pause|cancel|status|audit> [--profile=core|extended|universal] [--max-catalog=N] [--unpopulated-only] [--dry-run] [--max-tasks=N] [--max-seconds=N] [--provider=id1,id2] [--country=IND,USA] [--start-year=YYYY] [--end-year=YYYY] [--max-db-mb=N] [--min-free-mb=N] [--json]`
   );
   process.exitCode = 1;
 }

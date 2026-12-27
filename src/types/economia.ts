@@ -96,10 +96,15 @@ export interface EconomiaProviderRecord {
   capabilities: {
     healthCheck: boolean;
     datasetDiscovery: boolean;
+    dataflowDiscovery?: boolean;
     indicatorDiscovery: boolean;
     countryDiscovery: boolean;
+    seriesDiscovery?: boolean;
     observationFetch: boolean;
+    pagination?: boolean;
+    historicalSelection?: boolean;
     incrementalRefresh: boolean;
+    provenanceMetadata?: boolean;
   };
   lastHealthCheckAt: string | null;
   lastHealthOk: boolean | null;
@@ -206,7 +211,7 @@ export interface EconomiaObservationRecord {
   valueText: string | null;
   unit: string | null;
   currency: string | null;
-  statusFlag: 'official' | 'estimate' | 'projection' | 'provisional' | 'missing';
+  statusFlag: 'official' | 'estimate' | 'forecast' | 'projection' | 'provisional' | 'revised' | 'missing' | 'unknown';
   obsFlags: string | null;
   publicationDate: string | null;
   retrievedAt: string;
@@ -270,7 +275,7 @@ export interface EconomiaSnapshotMetric {
   unit: string | null;
   period: string | null;
   frequency: string;
-  statusFlag: 'official' | 'estimate' | 'projection' | 'provisional' | 'missing';
+  statusFlag: 'official' | 'estimate' | 'forecast' | 'projection' | 'provisional' | 'revised' | 'missing' | 'unknown';
   retrievedAt: string | null;
   sourceUrl: string | null;
   attributionText: string;
@@ -456,7 +461,16 @@ export interface EconomiaRankingPayload {
   excludedAggregates: number;
 }
 
-export type EconomiaCampaignProfile = 'core' | 'extended' | 'on_demand';
+export type EconomiaCampaignProfile = 'core' | 'extended' | 'universal' | 'on_demand';
+
+export type EconomiaCampaignPhase =
+  | 'provider_verification'
+  | 'catalogue_discovery'
+  | 'coverage_assessment'
+  | 'priority_planning'
+  | 'observation_ingestion'
+  | 'validation'
+  | 'reporting';
 
 export type EconomiaCampaignStatus =
   | 'queued'
@@ -465,7 +479,9 @@ export type EconomiaCampaignStatus =
   | 'completed'
   | 'partial'
   | 'failed'
-  | 'cancelled';
+  | 'cancelled'
+  | 'stopped_by_storage_limit'
+  | 'stopped_by_memory_limit';
 
 export type EconomiaCampaignTaskStatus =
   | 'queued'
@@ -526,6 +542,7 @@ export interface EconomiaCampaignProviderSummary {
 export interface EconomiaCampaignRecord {
   id: string;
   profile: EconomiaCampaignProfile;
+  phase?: EconomiaCampaignPhase | null;
   status: EconomiaCampaignStatus;
   startedAt: string;
   updatedAt: string;
@@ -638,4 +655,66 @@ export interface EconomiaCampaignStatusPayload {
   nextTask: EconomiaCampaignTaskRecord | null;
   recentTasks: EconomiaCampaignTaskRecord[];
   recentCampaigns: EconomiaCampaignRecord[];
+  auditSummary?: {
+    duplicateObservations: number;
+    observationsByStatus: Record<string, number>;
+    estimatedAdditionalStorageMbForCatalog: number | null;
+  };
+}
+
+export interface EconomiaIngestionAuditPayload {
+  generatedAt: string;
+  campaignId: string | null;
+  metadataCounts: {
+    providersTotal: number;
+    datasetsDiscovered: number;
+    indicatorsDiscovered: number;
+    countriesWithMetadata: number;
+    territoriesCount: number;
+    aggregatesCount: number;
+  };
+  observationCounts: {
+    seriesPersisted: number;
+    observationsPersisted: number;
+    populatedIndicators: number;
+    countriesWithObservations: number;
+    duplicateObservations: number;
+    historicalPeriodsCount: number;
+    earliestPeriod: string | null;
+    latestPeriod: string | null;
+    byStatusFlag: Record<string, number>;
+  };
+  campaignCounters: {
+    recordsReceived: number;
+    recordsInserted: number;
+    recordsUpdated: number;
+    missingOrNull: number;
+    recordsRejected: number;
+    bytesAdded: number;
+    reconcilesWithDb: boolean;
+    note: string;
+  } | null;
+  rejectionsByCategory: {
+    invalidCountryMapping: number;
+    missingIndicatorMapping: number;
+    invalidPeriod: number;
+    invalidUnit: number;
+    constraintFailure: number;
+    otherValidationFailure: number;
+  };
+  byProvider: Array<{
+    providerId: string;
+    status: EconomiaProviderStatus;
+    datasetsCount: number;
+    indicatorsMetadataCount: number;
+    indicatorsPopulatedCount: number;
+    seriesCount: number;
+    observationsCount: number;
+    earliestPeriod: string | null;
+    latestPeriod: string | null;
+    observationFetchSupported: boolean;
+  }>;
+  storage: EconomiaCampaignStorageSnapshot & {
+    estimatedAdditionalMbForUnpopulatedTop100: number | null;
+  };
 }

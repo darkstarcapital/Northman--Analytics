@@ -11,6 +11,7 @@ import type {
   EconomiaDevelopmentItem,
   EconomiaGlobalTotals,
   EconomiaIndicatorRecord,
+  EconomiaIngestionAuditPayload,
   EconomiaIngestionJobRecord,
   EconomiaObservationRecord,
   EconomiaOverviewPayload,
@@ -247,9 +248,14 @@ export function getEconomiaCampaignPlan(
   );
 }
 
+export function getEconomiaCampaignAudit(token: string, campaignId?: string, signal?: AbortSignal) {
+  const qs = campaignId ? `?campaignId=${encodeURIComponent(campaignId)}` : '';
+  return ecoAdminFetch<EconomiaIngestionAuditPayload>(`/admin/campaign/audit${qs}`, token, { signal });
+}
+
 export function startEconomiaCampaign(
   token: string,
-  options: { profile: EconomiaCampaignProfile; maxTasks?: number }
+  options: { profile: EconomiaCampaignProfile; maxTasks?: number; maxCatalog?: number; unpopulatedOnly?: boolean }
 ) {
   return ecoAdminFetch<{ accepted: boolean; campaignId?: string | null }>(
     '/admin/campaign/start',

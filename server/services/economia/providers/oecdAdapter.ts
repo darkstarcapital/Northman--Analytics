@@ -27,14 +27,19 @@ export const OECD_META: EconomiaProviderMeta = {
   canExport: false, // OECD Terms require attribution & specific commercial review
   licenseLabel: 'OECD Terms (Attribution)',
   attributionText: 'Source: OECD Data Explorer (SDMX REST API). Verify commercial reuse rights per dataset.',
-  rateLimitNote: 'Strict rate limits; dataflow metadata discovery enabled.',
+  rateLimitNote: 'Strict rate limits; SDMX dataflow metadata discovery enabled. Observation queries require exact DSD dimension key count.',
   capabilities: {
     healthCheck: true,
     datasetDiscovery: true,
+    dataflowDiscovery: true,
     indicatorDiscovery: true,
     countryDiscovery: false,
+    seriesDiscovery: false,
     observationFetch: false,
+    pagination: false,
+    historicalSelection: false,
     incrementalRefresh: false,
+    provenanceMetadata: true,
   },
 };
 
@@ -116,6 +121,10 @@ export const oecdAdapter: EconomiaProviderAdapter = {
       });
     }
     return datasets;
+  },
+
+  async discoverDataflows(): Promise<DiscoveredDataset[]> {
+    return this.discoverDatasets!();
   },
 
   async discoverIndicators() {

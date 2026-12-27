@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import type {
   DataRightsClassification,
+  EconomiaCampaignPhase,
   EconomiaCampaignProfile,
   EconomiaCampaignRecord,
   EconomiaCampaignStatus,
@@ -21,6 +22,7 @@ import type {
   EconomiaGlobalTotals,
   EconomiaIndicatorRecord,
   EconomiaIndicatorSearchResult,
+  EconomiaIngestionAuditPayload,
   EconomiaIngestionJobRecord,
   EconomiaLeaderEntry,
   EconomiaObservationRecord,
@@ -637,6 +639,18 @@ function initSchema(db: DatabaseSync): void {
   } catch {
     ftsEnabled = false;
   }
+
+  // Additive backward-compatible column migration for Universal Engine campaign phase tracking
+  const campaignCols = db
+    .prepare("PRAGMA table_info('economia_campaigns')")
+    .all() as Array<{ name?: string }>;
+  const colNames = new Set(campaignCols.map((c) => String(c.name ?? '')));
+  if (!colNames.has('phase')) {
+    db.exec('ALTER TABLE economia_campaigns ADD COLUMN phase TEXT;');
+  }
+  if (!colNames.has('rejections_json')) {
+    db.exec("ALTER TABLE economia_campaigns ADD COLUMN rejections_json TEXT NOT NULL DEFAULT '{}';");
+  }
 }
 
 export function rebuildIndicatorFts(): void {
@@ -1189,6 +1203,48 @@ export function upsertObservationBatches(batches: DiscoveredObservationBatch[]):
         } catch {
           breakdown.constraintFailure += 1;
         }
+      }
+
+      // Recompute true persisted series bounds so incremental/partial batches never shrink series metadata
+      try {
+        const agg = db
+          .prepare(
+            `SELECT COUNT(*) AS cnt, MIN(period_sort) AS min_s, MAX(period_sort) AS max_s
+             FROM economia_observations WHERE series_id = ?`
+          )
+          .get(canonicalSeriesId) as { cnt: number; min_s: number | null; max_s: number | null } | undefined;
+        if (agg && agg.cnt > 0 && agg.min_s !== null && agg.max_s !== null) {
+          const minRow = db
+            .prepare('SELECT period FROM economia_observations WHERE series_id = ? AND period_sort = ? LIMIT 1')
+            .get(canonicalSeriesId, agg.min_s) as { period: string } | undefined;
+          const maxRow = db
+            .prepare(
+              'SELECT period, value_num, value_text FROM economia_observations WHERE series_id = ? AND period_sort = ? ORDER BY retrieved_at DESC LIMIT 1'
+            )
+            .get(canonicalSeriesId, agg.max_s) as
+            | { period: string; value_num: number | null; value_text: string | null }
+            | undefined;
+          db.prepare(
+            `UPDATE economia_series
+             SET earliest_period = COALESCE(?, earliest_period),
+                 latest_period = COALESCE(?, latest_period),
+                 latest_period_sort = COALESCE(?, latest_period_sort),
+                 latest_value = ?,
+                 latest_value_text = ?,
+                 observations_count = ?
+             WHERE id = ?`
+          ).run(
+            minRow?.period ?? null,
+            maxRow?.period ?? null,
+            agg.max_s,
+            maxRow?.value_num ?? null,
+            maxRow?.value_text ?? null,
+            Number(agg.cnt),
+            canonicalSeriesId
+          );
+        }
+      } catch {
+        // Non-fatal: initial batch summary remains in place
       }
     }
 
@@ -2755,6 +2811,7 @@ function mapCampaignRow(r: Record<string, unknown>): EconomiaCampaignRecord {
   return {
     id: String(r.id),
     profile: String(r.profile) as EconomiaCampaignProfile,
+    phase: (r.phase as EconomiaCampaignPhase | null) ?? null,
     status: String(r.status) as EconomiaCampaignStatus,
     startedAt: String(r.started_at),
     updatedAt: String(r.updated_at),
@@ -2812,6 +2869,7 @@ function mapCampaignTaskRow(r: Record<string, unknown>): EconomiaCampaignTaskRec
 export function createCampaignRecord(input: {
   id: string;
   profile: EconomiaCampaignProfile;
+  phase?: EconomiaCampaignPhase | null;
   totalTasks: number;
   options: Record<string, unknown>;
 }): EconomiaCampaignRecord {
@@ -2819,15 +2877,16 @@ export function createCampaignRecord(input: {
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO economia_campaigns (
-      id, profile, status, started_at, updated_at, total_tasks, options_json
-    ) VALUES (?, ?, 'running', ?, ?, ?, ?)
-  `).run(input.id, input.profile, now, now, input.totalTasks, JSON.stringify(input.options));
+      id, profile, phase, status, started_at, updated_at, total_tasks, options_json
+    ) VALUES (?, ?, ?, 'running', ?, ?, ?, ?)
+  `).run(input.id, input.profile, input.phase ?? null, now, now, input.totalTasks, JSON.stringify(input.options));
   return getCampaignById(input.id)!;
 }
 
 export function updateCampaignRecord(
   id: string,
   patch: Partial<{
+    phase: EconomiaCampaignPhase | null;
     status: EconomiaCampaignStatus;
     completedAt: string | null;
     currentProviderId: string | null;
@@ -2848,6 +2907,7 @@ export function updateCampaignRecord(
     lastSuccessAt: string | null;
     errorDetails: string | null;
     stopReason: string | null;
+    rejectionsJson: string;
   }>
 ): void {
   const db = getEconomiaDb();
@@ -2855,6 +2915,7 @@ export function updateCampaignRecord(
   const vals: Array<string | number | null> = [new Date().toISOString()];
 
   const map: Array<[keyof typeof patch, string]> = [
+    ['phase', 'phase'],
     ['status', 'status'],
     ['completedAt', 'completed_at'],
     ['currentProviderId', 'current_provider_id'],
@@ -2875,6 +2936,7 @@ export function updateCampaignRecord(
     ['lastSuccessAt', 'last_success_at'],
     ['errorDetails', 'error_details'],
     ['stopReason', 'stop_reason'],
+    ['rejectionsJson', 'rejections_json'],
   ];
 
   for (const [key, col] of map) {
@@ -2908,7 +2970,7 @@ export function getLatestResumableCampaign(): EconomiaCampaignRecord | null {
   const db = getEconomiaDb();
   const row = db
     .prepare(
-      "SELECT * FROM economia_campaigns WHERE status IN ('paused', 'partial', 'running', 'queued', 'failed') ORDER BY updated_at DESC LIMIT 1"
+      "SELECT * FROM economia_campaigns WHERE status IN ('paused', 'partial', 'running', 'queued', 'failed', 'stopped_by_storage_limit', 'stopped_by_memory_limit') ORDER BY updated_at DESC LIMIT 1"
     )
     .get() as Record<string, unknown> | undefined;
   return row ? mapCampaignRow(row) : null;
@@ -3068,4 +3130,255 @@ export function getPopulatedIndicatorIdsSet(): Set<string> {
     .prepare('SELECT DISTINCT indicator_id FROM economia_observations')
     .all() as Array<{ indicator_id: string }>;
   return new Set(rows.map((r) => String(r.indicator_id)));
+}
+
+export interface CatalogIndicatorCandidate {
+  id: string;
+  providerId: string;
+  datasetId: string | null;
+  sourceIndicatorId: string;
+  title: string;
+  categoryId: EconomiaCategoryId;
+  frequency: string;
+  unit: string | null;
+  description: string | null;
+  isPopulated: boolean;
+  seriesCount: number;
+  observationsCount: number;
+  lastRetrievedAt: string | null;
+}
+
+/**
+ * Dynamic catalogue reader for the Universal Discovery & Ingestion Planner.
+ * Queries ALL persisted metadata indicators from eligible providers without relying
+ * on any hardcoded indicator list.
+ */
+export function getCatalogIndicatorsForUniversalPlanning(options: {
+  providerIds?: string[];
+  limit?: number;
+  unpopulatedOnly?: boolean;
+} = {}): CatalogIndicatorCandidate[] {
+  const db = getEconomiaDb();
+  const where: string[] = ['1=1'];
+  const params: Array<string | number> = [];
+
+  if (options.providerIds && options.providerIds.length > 0) {
+    const placeholders = options.providerIds.map(() => '?').join(',');
+    where.push(`i.provider_id IN (${placeholders})`);
+    params.push(...options.providerIds);
+  }
+
+  if (options.unpopulatedOnly) {
+    where.push('COALESCE(s.obs_cnt, 0) = 0');
+  }
+
+  const safeLimit = Math.min(Math.max(1, options.limit ?? 1500), 10_000);
+
+  const rows = db
+    .prepare(`
+      SELECT
+        i.id,
+        i.provider_id,
+        i.dataset_id,
+        i.source_indicator_id,
+        i.title,
+        i.category_id,
+        i.frequency,
+        i.unit,
+        i.description,
+        i.last_retrieved_at,
+        COALESCE(s.series_cnt, 0) AS series_cnt,
+        COALESCE(s.obs_cnt, 0) AS obs_cnt
+      FROM economia_indicators i
+      LEFT JOIN (
+        SELECT indicator_id, COUNT(*) AS series_cnt, SUM(observations_count) AS obs_cnt
+        FROM economia_series
+        GROUP BY indicator_id
+      ) s ON s.indicator_id = i.id
+      WHERE ${where.join(' AND ')}
+      ORDER BY COALESCE(s.obs_cnt, 0) ASC, i.provider_id ASC, i.source_indicator_id ASC
+      LIMIT ?
+    `)
+    .all(...params, safeLimit) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    providerId: String(r.provider_id),
+    datasetId: (r.dataset_id as string | null) ?? null,
+    sourceIndicatorId: String(r.source_indicator_id),
+    title: String(r.title),
+    categoryId: (String(r.category_id || 'additional-statistics') as EconomiaCategoryId),
+    frequency: String(r.frequency || 'Annual'),
+    unit: (r.unit as string | null) ?? null,
+    description: (r.description as string | null) ?? null,
+    isPopulated: Number(r.obs_cnt ?? 0) > 0,
+    seriesCount: Number(r.series_cnt ?? 0),
+    observationsCount: Number(r.obs_cnt ?? 0),
+    lastRetrievedAt: (r.last_retrieved_at as string | null) ?? null,
+  }));
+}
+
+export function getEconomiaIngestionAudit(campaignId?: string): EconomiaIngestionAuditPayload {
+  const db = getEconomiaDb();
+  const totals = getGlobalTotals();
+  const providers = listProviders();
+  const storageRaw = getEconomiaStorageStats();
+
+  const periodRow = db
+    .prepare(
+      'SELECT COUNT(DISTINCT period) AS cnt, MIN(period) AS min_p, MAX(period) AS max_p FROM economia_observations'
+    )
+    .get() as { cnt: number; min_p: string | null; max_p: string | null };
+
+  const dupRow = db
+    .prepare(`
+      SELECT COUNT(*) AS dup_groups
+      FROM (
+        SELECT series_id, period, vintage_id, COUNT(*) AS c
+        FROM economia_observations
+        GROUP BY series_id, period, vintage_id
+        HAVING c > 1
+      )
+    `)
+    .get() as { dup_groups: number };
+
+  const statusRows = db
+    .prepare('SELECT status_flag, COUNT(*) AS cnt FROM economia_observations GROUP BY status_flag')
+    .all() as Array<{ status_flag: string; cnt: number }>;
+  const byStatusFlag: Record<string, number> = {};
+  for (const r of statusRows) {
+    byStatusFlag[String(r.status_flag || 'unknown')] = Number(r.cnt);
+  }
+
+  const provObsRows = db
+    .prepare(`
+      SELECT
+        provider_id,
+        COUNT(DISTINCT indicator_id) AS pop_ind,
+        MIN(period) AS min_p,
+        MAX(period) AS max_p
+      FROM economia_observations
+      GROUP BY provider_id
+    `)
+    .all() as Array<{ provider_id: string; pop_ind: number; min_p: string | null; max_p: string | null }>;
+  const provObsMap = new Map(provObsRows.map((r) => [String(r.provider_id), r]));
+
+  const campaignRow = (
+    campaignId
+      ? db.prepare('SELECT * FROM economia_campaigns WHERE id = ?').get(campaignId)
+      : db.prepare('SELECT * FROM economia_campaigns ORDER BY started_at DESC LIMIT 1').get()
+  ) as Record<string, unknown> | undefined;
+
+  let campaignCounters: EconomiaIngestionAuditPayload['campaignCounters'] = null;
+  let rejectionsByCategory: EconomiaIngestionAuditPayload['rejectionsByCategory'] = {
+    invalidCountryMapping: 0,
+    missingIndicatorMapping: 0,
+    invalidPeriod: 0,
+    invalidUnit: 0,
+    constraintFailure: 0,
+    otherValidationFailure: 0,
+  };
+
+  if (campaignRow) {
+    const recInserted = Number(campaignRow.records_inserted ?? 0);
+    const recUpdated = Number(campaignRow.records_updated ?? 0);
+    const recRejected = Number(campaignRow.records_rejected ?? 0);
+    const recReceived = Number(campaignRow.records_received ?? 0);
+    const recMissing = Number(campaignRow.missing_or_null ?? 0);
+    const bytesAdded = Number(campaignRow.bytes_added ?? 0);
+    const persisted = totals.observationsCount;
+    const reconcilesWithDb = recInserted <= persisted;
+    campaignCounters = {
+      recordsReceived: recReceived,
+      recordsInserted: recInserted,
+      recordsUpdated: recUpdated,
+      missingOrNull: recMissing,
+      recordsRejected: recRejected,
+      bytesAdded,
+      reconcilesWithDb,
+      note:
+        'Campaign inserted counter reflects cumulative new rows added during that campaign (excluding metadata discovery). Total persisted DB observations include prior campaigns and baseline imports.',
+    };
+    const parsedRej = parseJson<Partial<EconomiaIngestionAuditPayload['rejectionsByCategory']>>(
+      campaignRow.rejections_json,
+      {}
+    );
+    rejectionsByCategory = {
+      invalidCountryMapping: Number(parsedRej.invalidCountryMapping ?? 0),
+      missingIndicatorMapping: Number(parsedRej.missingIndicatorMapping ?? 0),
+      invalidPeriod: Number(parsedRej.invalidPeriod ?? 0),
+      invalidUnit: Number(parsedRej.invalidUnit ?? 0),
+      constraintFailure: Number(parsedRej.constraintFailure ?? 0),
+      otherValidationFailure: Number(parsedRej.otherValidationFailure ?? 0),
+    };
+  }
+
+  const estimatedBytesPerObservation =
+    totals.observationsCount > 0 && storageRaw.dbBytes > 0
+      ? Math.max(220, Math.min(2048, Math.round(storageRaw.dbBytes / totals.observationsCount)))
+      : 420;
+  const remainingByCap = Math.max(0, storageRaw.maxDbBytes - storageRaw.totalEconomiaBytes);
+  const remainingByDisk =
+    storageRaw.freeBytes !== null
+      ? Math.max(0, storageRaw.freeBytes - storageRaw.minFreeBytes)
+      : remainingByCap;
+  const usableRemainingBytes = Math.min(remainingByCap, remainingByDisk);
+  const estimatedRemainingObservations = Math.floor(
+    usableRemainingBytes / estimatedBytesPerObservation
+  );
+
+  // Rough planning estimate: ~3,800 observations per global annual indicator
+  const unpopulatedCount = Math.max(0, totals.indicatorsCount - totals.indicatorsWithObservationsCount);
+  const sampleUnpop = Math.min(unpopulatedCount, 100);
+  const estimatedAdditionalMbForUnpopulatedTop100 =
+    sampleUnpop > 0
+      ? Math.round(((sampleUnpop * 3_800 * estimatedBytesPerObservation) / (1024 * 1024)) * 10) / 10
+      : 0;
+
+  return {
+    generatedAt: new Date().toISOString(),
+    campaignId: campaignRow ? String(campaignRow.id) : null,
+    metadataCounts: {
+      providersTotal: totals.providersTotal,
+      datasetsDiscovered: totals.datasetsCount,
+      indicatorsDiscovered: totals.indicatorsCount,
+      countriesWithMetadata: totals.countriesCount,
+      territoriesCount: totals.territoriesCount,
+      aggregatesCount: totals.aggregatesCount,
+    },
+    observationCounts: {
+      seriesPersisted: totals.seriesCount,
+      observationsPersisted: totals.observationsCount,
+      populatedIndicators: totals.indicatorsWithObservationsCount,
+      countriesWithObservations: totals.countriesWithDataCount,
+      duplicateObservations: Number(dupRow?.dup_groups ?? 0),
+      historicalPeriodsCount: Number(periodRow?.cnt ?? 0),
+      earliestPeriod: periodRow?.min_p ?? null,
+      latestPeriod: periodRow?.max_p ?? null,
+      byStatusFlag,
+    },
+    campaignCounters,
+    rejectionsByCategory,
+    byProvider: providers.map((p) => {
+      const obsInfo = provObsMap.get(p.id);
+      return {
+        providerId: p.id,
+        status: p.status,
+        datasetsCount: p.datasetsCount,
+        indicatorsMetadataCount: p.indicatorsCount,
+        indicatorsPopulatedCount: Number(obsInfo?.pop_ind ?? 0),
+        seriesCount: p.seriesCount,
+        observationsCount: p.observationsCount,
+        earliestPeriod: obsInfo?.min_p ?? null,
+        latestPeriod: obsInfo?.max_p ?? null,
+        observationFetchSupported: p.capabilities.observationFetch,
+      };
+    }),
+    storage: {
+      ...storageRaw,
+      estimatedBytesPerObservation,
+      estimatedRemainingObservations,
+      estimatedAdditionalMbForUnpopulatedTop100,
+    },
+  };
 }

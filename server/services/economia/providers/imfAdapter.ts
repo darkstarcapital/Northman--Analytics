@@ -32,10 +32,15 @@ export const IMF_META: EconomiaProviderMeta = {
   capabilities: {
     healthCheck: true,
     datasetDiscovery: true,
+    dataflowDiscovery: false,
     indicatorDiscovery: true,
     countryDiscovery: false,
+    seriesDiscovery: false,
     observationFetch: true,
+    pagination: false,
+    historicalSelection: true,
     incrementalRefresh: true,
+    provenanceMetadata: true,
   },
 };
 
@@ -208,8 +213,14 @@ export const imfAdapter: EconomiaProviderAdapter = {
           valueText: null,
           unit,
           currency,
-          statusFlag: yr > currentYear ? 'projection' : yr === currentYear ? 'estimate' : 'official',
-          obsFlags: yr > currentYear ? 'IMF WEO Projection' : null,
+          // IMF DataMapper does not emit per-cell actual/projection flags; disclose the year-based heuristic honestly.
+          statusFlag: yr > currentYear ? 'projection' : yr === currentYear ? 'estimate' : 'unknown',
+          obsFlags:
+            yr > currentYear
+              ? 'IMF WEO horizon (> current year; classified as projection)'
+              : yr === currentYear
+                ? 'IMF current-year figure (may include staff estimate)'
+                : 'IMF DataMapper historical series (per-cell actual/revised flag not provided by endpoint)',
           publicationDate: null,
           vintageId: 'latest',
         });

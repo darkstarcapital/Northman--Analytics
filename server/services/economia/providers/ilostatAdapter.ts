@@ -92,10 +92,15 @@ export const ILOSTAT_META: EconomiaProviderMeta = {
   capabilities: {
     healthCheck: true,
     datasetDiscovery: true,
+    dataflowDiscovery: false,
     indicatorDiscovery: true,
     countryDiscovery: false,
+    seriesDiscovery: false,
     observationFetch: true,
+    pagination: false,
+    historicalSelection: true,
     incrementalRefresh: true,
+    provenanceMetadata: true,
   },
 };
 
@@ -198,6 +203,19 @@ export function parseIlostatObservationCsv(
     }
 
     const obsFlag = idxStatus >= 0 ? (cols[idxStatus] ?? '').trim() || null : null;
+    const flagUpper = obsFlag?.toUpperCase() ?? '';
+    const statusFlag: DiscoveredObservationBatch['observations'][number]['statusFlag'] =
+      spec.isModelledEstimate || flagUpper === 'E'
+        ? 'estimate'
+        : flagUpper === 'P'
+          ? 'provisional'
+          : flagUpper === 'R'
+            ? 'revised'
+            : flagUpper === 'F'
+              ? 'forecast'
+              : flagUpper === 'A'
+                ? 'official'
+                : 'unknown';
     batch.observations.push({
       period,
       periodSort: computePeriodSortKey(period),
@@ -205,7 +223,7 @@ export function parseIlostatObservationCsv(
       valueText: null,
       unit: spec.unit,
       currency: spec.currency,
-      statusFlag: spec.isModelledEstimate ? 'estimate' : obsFlag === 'P' ? 'provisional' : 'official',
+      statusFlag,
       obsFlags: obsFlag,
       publicationDate: null,
       vintageId: 'latest',

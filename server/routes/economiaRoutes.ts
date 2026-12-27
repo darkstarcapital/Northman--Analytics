@@ -25,6 +25,7 @@ import {
 } from '../services/economia/economiaService.ts';
 import {
   cancelCampaign,
+  getCampaignAudit,
   getCampaignStatus,
   pauseCampaign,
   planCampaign,
@@ -415,7 +416,11 @@ function checkAdminMutationCooldown(req: Request, res: Response): boolean {
 
 function parseCampaignBodyOptions(body: Record<string, unknown> | undefined) {
   const profile: EconomiaCampaignProfile =
-    body?.profile === 'extended' ? 'extended' : 'core';
+    body?.profile === 'extended'
+      ? 'extended'
+      : body?.profile === 'universal'
+        ? 'universal'
+        : 'core';
   const providerFilter = Array.isArray(body?.providerFilter)
     ? body.providerFilter
         .map((p) => (typeof p === 'string' ? p.trim().toLowerCase() : ''))
@@ -472,11 +477,31 @@ router.get('/admin/campaign/status', requireEconomiaAdmin, (req, res) => {
   }
 });
 
+router.get('/admin/campaign/audit', requireEconomiaAdmin, (req, res) => {
+  try {
+    const campaignId = sanitizeParam(req.query.campaignId, 80) || undefined;
+    res.json(getCampaignAudit(campaignId));
+  } catch {
+    res.status(500).json({ error: 'Unable to load campaign ingestion audit.' });
+  }
+});
+
 router.get('/admin/campaign/plan', requireEconomiaAdmin, (req, res) => {
   try {
     const rawProfile = sanitizeParam(req.query.profile, 20);
-    const profile: EconomiaCampaignProfile = rawProfile === 'extended' ? 'extended' : 'core';
-    res.json(planCampaign(profile));
+    const profile: EconomiaCampaignProfile =
+      rawProfile === 'extended'
+        ? 'extended'
+        : rawProfile === 'universal'
+          ? 'universal'
+          : 'core';
+    const maxCatalogRaw = Number(req.query.maxCatalog);
+    const maxCatalog =
+      Number.isFinite(maxCatalogRaw) && maxCatalogRaw > 0
+        ? Math.min(Math.floor(maxCatalogRaw), 1000)
+        : undefined;
+    const unpopulatedOnly = req.query.unpopulatedOnly === 'true' || req.query.unpopulatedOnly === '1';
+    res.json(planCampaign(profile, { maxCatalog, unpopulatedOnly }));
   } catch {
     res.status(500).json({ error: 'Unable to compute campaign plan.' });
   }

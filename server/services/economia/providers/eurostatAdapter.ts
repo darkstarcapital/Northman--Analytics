@@ -31,10 +31,15 @@ export const EUROSTAT_META: EconomiaProviderMeta = {
   capabilities: {
     healthCheck: true,
     datasetDiscovery: true,
+    dataflowDiscovery: false,
     indicatorDiscovery: true,
     countryDiscovery: false,
+    seriesDiscovery: false,
     observationFetch: true,
+    pagination: false,
+    historicalSelection: true,
     incrementalRefresh: true,
+    provenanceMetadata: true,
   },
 };
 
@@ -282,6 +287,7 @@ export const eurostatAdapter: EconomiaProviderAdapter = {
       id?: string[];
       size?: number[];
       value?: Record<string, number>;
+      status?: Record<string, string>;
       dimension?: Record<string, { category?: { index?: Record<string, number>; label?: Record<string, string> } }>;
       updated?: string;
     };
@@ -319,6 +325,20 @@ export const eurostatAdapter: EconomiaProviderAdapter = {
             : Number.isFinite(Number(rawVal))
               ? Number(rawVal)
               : Number.NaN;
+        const obsFlag = json.status?.[String(flatIdx)]?.trim() || null;
+        const flagLower = obsFlag?.toLowerCase() ?? '';
+        const statusFlag: DiscoveredObservationBatch['observations'][number]['statusFlag'] =
+          flagLower.includes('p')
+            ? 'provisional'
+            : flagLower.includes('e')
+              ? 'estimate'
+              : flagLower.includes('f')
+                ? 'forecast'
+                : flagLower.includes('r')
+                  ? 'revised'
+                  : obsFlag
+                    ? 'unknown'
+                    : 'official';
         const period = timeCodes[ti];
         obs.push({
           period,
@@ -327,8 +347,8 @@ export const eurostatAdapter: EconomiaProviderAdapter = {
           valueText: null,
           unit: spec.unit,
           currency: spec.unit.includes('EUR') ? 'EUR' : null,
-          statusFlag: 'official',
-          obsFlags: null,
+          statusFlag,
+          obsFlags: obsFlag,
           publicationDate: json.updated ?? null,
           vintageId: 'latest',
         });

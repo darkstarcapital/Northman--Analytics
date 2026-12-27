@@ -4,12 +4,14 @@ import type {
   EconomiaCampaignStatusPayload,
   EconomiaDatasetRecord,
   EconomiaGlobalTotals,
+  EconomiaIngestionAuditPayload,
   EconomiaIngestionJobRecord,
   EconomiaProviderRecord,
 } from '../../types/economia';
 import { useAuth } from '../../hooks/useAuth';
 import {
   cancelEconomiaCampaign,
+  getEconomiaCampaignAudit,
   getEconomiaCampaignStatus,
   getEconomiaSources,
   pauseEconomiaCampaign,
@@ -32,6 +34,7 @@ function formatBytesMb(bytes: number | null | undefined): string {
 function AdminCampaignPanel({ onDataChanged }: { onDataChanged: () => void }) {
   const { user, getIdToken } = useAuth();
   const [status, setStatus] = useState<EconomiaCampaignStatusPayload | null>(null);
+  const [audit, setAudit] = useState<EconomiaIngestionAuditPayload | null>(null);
   const [authorized, setAuthorized] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -40,6 +43,7 @@ function AdminCampaignPanel({ onDataChanged }: { onDataChanged: () => void }) {
     if (!user) {
       setAuthorized(false);
       setStatus(null);
+      setAudit(null);
       return;
     }
     const token = await getIdToken();
@@ -49,11 +53,18 @@ function AdminCampaignPanel({ onDataChanged }: { onDataChanged: () => void }) {
       setAuthorized(true);
       setStatus(payload);
       setActionError(null);
+      try {
+        const auditPayload = await getEconomiaCampaignAudit(token, payload.activeCampaign?.id ?? payload.latestCampaign?.id);
+        setAudit(auditPayload);
+      } catch {
+        // non-fatal; status already includes auditSummary
+      }
     } catch (err) {
       const code = (err as { status?: number })?.status;
       if (code === 401 || code === 403) {
         setAuthorized(false);
         setStatus(null);
+        setAudit(null);
       } else {
         setActionError((err as Error).message);
       }
@@ -79,7 +90,16 @@ function AdminCampaignPanel({ onDataChanged }: { onDataChanged: () => void }) {
   const campaign = status.activeCampaign ?? status.latestCampaign;
   const isRunning = Boolean(status.lock.active || campaign?.status === 'running');
   const canResume = Boolean(
-    campaign && !isRunning && ['paused', 'partial', 'failed', 'queued'].includes(campaign.status)
+    campaign &&
+      !isRunning &&
+      [
+        'paused',
+        'partial',
+        'failed',
+        'queued',
+        'stopped_by_storage_limit',
+        'stopped_by_memory_limit',
+      ].includes(campaign.status)
   );
 
   const runAction = async (fn: (token: string) => Promise<unknown>) => {
@@ -115,7 +135,7 @@ function AdminCampaignPanel({ onDataChanged }: { onDataChanged: () => void }) {
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--eco-muted)' }}>
             {campaign
-              ? `${campaign.profile.toUpperCase()} · ${campaign.status.toUpperCase()} · ${campaign.completedTasks}/${campaign.totalTasks} tasks (${pct}%)`
+              ? `${campaign.profile.toUpperCase()} · ${campaign.status.toUpperCase()}${campaign.phase ? ` · PHASE: ${campaign.phase.replace(/_/g, ' ').toUpperCase()}` : ''} · ${campaign.completedTasks}/${campaign.totalTasks} tasks (${pct}%)`
               : 'No campaign has been initiated yet.'}
             {campaign?.currentProviderId
               ? ` · Running ${campaign.currentProviderId}${campaign.currentIndicatorCode ? `:${campaign.currentIndicatorCode}` : ''}`
@@ -123,6 +143,16 @@ function AdminCampaignPanel({ onDataChanged }: { onDataChanged: () => void }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || isRunning}
+            onClick={() => void runAction((t) => startEconomiaCampaign(t, { profile: 'universal' }))}
+            className="inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            style={{ backgroundColor: 'var(--eco-teal)' }}
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span>Start Universal</span>
+          </button>
           <button
             type="button"
             disabled={busy || isRunning}
@@ -243,6 +273,37 @@ function AdminCampaignPanel({ onDataChanged }: { onDataChanged: () => void }) {
           <div>Updated: <strong style={{ color: 'var(--eco-ink)' }}>{campaign.recordsUpdated.toLocaleString()}</strong></div>
           <div>Null / Missing: <strong style={{ color: 'var(--eco-ink)' }}>{campaign.missingOrNull.toLocaleString()}</strong></div>
           <div>Rejected: <strong style={{ color: campaign.recordsRejected > 0 ? 'var(--eco-rose)' : 'var(--eco-ink)' }}>{campaign.recordsRejected.toLocaleString()}</strong></div>
+        </div>
+      )}
+
+      {(status.auditSummary || audit) && (
+        <div className="rounded px-3 py-2 text-[11px] space-y-1 eco-num" style={{ backgroundColor: 'var(--eco-surface-alt)', color: 'var(--eco-ink-soft)' }}>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <span>
+              Duplicates: <strong style={{ color: (status.auditSummary?.duplicateObservations ?? 0) > 0 ? 'var(--eco-rose)' : 'var(--eco-teal)' }}>{status.auditSummary?.duplicateObservations ?? audit?.observationCounts.duplicateObservations ?? 0}</strong>
+            </span>
+            <span>
+              Next 100 unpopulated est.: <strong style={{ color: 'var(--eco-ink)' }}>
+                {(audit?.storage.estimatedAdditionalMbForUnpopulatedTop100 ?? status.auditSummary?.estimatedAdditionalStorageMbForCatalog) !== null
+                  ? `+${audit?.storage.estimatedAdditionalMbForUnpopulatedTop100 ?? status.auditSummary?.estimatedAdditionalStorageMbForCatalog} MB`
+                  : '—'}
+              </strong>
+            </span>
+            {Object.entries(audit?.observationCounts.byStatusFlag ?? status.auditSummary?.observationsByStatus ?? {}).map(([flag, count]) => (
+              <span key={flag}>
+                {flag}: <strong style={{ color: 'var(--eco-ink)' }}>{count.toLocaleString()}</strong>
+              </span>
+            ))}
+          </div>
+          {audit && Object.values(audit.rejectionsByCategory).some((v) => v > 0) && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1" style={{ color: 'var(--eco-rose)' }}>
+              {Object.entries(audit.rejectionsByCategory)
+                .filter(([, v]) => v > 0)
+                .map(([k, v]) => (
+                  <span key={k}>{k}: {v.toLocaleString()}</span>
+                ))}
+            </div>
+          )}
         </div>
       )}
 

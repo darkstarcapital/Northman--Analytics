@@ -62,12 +62,19 @@ export const UN_STATS_META: EconomiaProviderMeta = {
   capabilities: {
     healthCheck: true,
     datasetDiscovery: true,
+    dataflowDiscovery: false,
     indicatorDiscovery: true,
     countryDiscovery: false,
+    seriesDiscovery: false,
     observationFetch: true,
+    pagination: true,
+    historicalSelection: true,
     incrementalRefresh: true,
+    provenanceMetadata: true,
   },
 };
+
+let sdgSeriesCache: Map<string, DiscoveredIndicator> | null = null;
 
 export function normalizeUnSdgObservationRows(
   rows: Array<Record<string, unknown>>,
@@ -143,6 +150,18 @@ export function normalizeUnSdgObservationRows(
       grouped.set(seriesId, batch);
     }
 
+    const nature = typeof attrs.Nature === 'string' ? attrs.Nature.trim().toUpperCase() : '';
+    const statusFlag: DiscoveredObservationBatch['observations'][number]['statusFlag'] =
+      nature === 'E' || nature === 'M'
+        ? 'estimate'
+        : nature === 'P'
+          ? 'provisional'
+          : nature === 'F'
+            ? 'forecast'
+            : nature === 'C' || nature === 'CA' || nature === 'G'
+              ? 'official'
+              : 'unknown';
+
     batch.observations.push({
       period,
       periodSort: computePeriodSortKey(period),
@@ -150,8 +169,8 @@ export function normalizeUnSdgObservationRows(
       valueText: null,
       unit,
       currency: null,
-      statusFlag: attrs.Nature === 'E' || attrs.Nature === 'M' ? 'estimate' : 'official',
-      obsFlags: attrs.Nature ? `UN SDG Nature=${attrs.Nature}` : null,
+      statusFlag,
+      obsFlags: nature ? `UN SDG Nature=${nature}` : null,
       publicationDate: null,
       vintageId: 'latest',
     });
@@ -209,7 +228,8 @@ export const unStatsAdapter: EconomiaProviderAdapter = {
   },
 
   async fetchIndicatorMetadata(sourceIndicatorId: string): Promise<DiscoveredIndicator | null> {
-    const curated = CURATED_UN_SDG_SERIES.find((s) => s.code === sourceIndicatorId);
+    const clean = sourceIndicatorId.trim();
+    const curated = CURATED_UN_SDG_SERIES.find((s) => s.code === clean);
     if (curated) {
       return {
         id: `un_sdg:${curated.code}`,
@@ -237,7 +257,15 @@ export const unStatsAdapter: EconomiaProviderAdapter = {
         dimensionsAvailable: [],
       };
     }
-    return null;
+    if (!sdgSeriesCache) {
+      try {
+        const res = await this.discoverIndicators!();
+        sdgSeriesCache = new Map(res.indicators.map((i) => [i.sourceIndicatorId, i]));
+      } catch {
+        return null;
+      }
+    }
+    return sdgSeriesCache.get(clean) ?? null;
   },
 
   async discoverIndicators() {
@@ -295,17 +323,17 @@ export const unStatsAdapter: EconomiaProviderAdapter = {
     };
   },
 
-  async fetchObservations({ sourceIndicatorId, entityIds, startYear = 2000, endYear = new Date().getFullYear() }) {
+  async fetchObservations({ sourceIndicatorId, entityIds, startYear = 2000, endYear = new Date().getFullYear(), maxPages = 8 }) {
     const areaParams =
       entityIds && entityIds.length > 0 && entityIds.length <= 25
         ? entityIds.filter((e) => /^\d{1,3}$/.test(e.trim())).map((e) => `&areaCode=${encodeURIComponent(String(Number(e.trim())))}`).join('')
         : '';
 
     const rows: Array<Record<string, unknown>> = [];
-    const maxPages = 8;
+    const safeMaxPages = Math.min(Math.max(1, maxPages), 10);
     const pageSize = 1000;
 
-    for (let page = 1; page <= maxPages; page += 1) {
+    for (let page = 1; page <= safeMaxPages; page += 1) {
       const url = `${UN_SDG_BASE}/Series/Data?seriesCode=${encodeURIComponent(sourceIndicatorId)}&pageSize=${pageSize}&page=${page}${areaParams}`;
       const json = await sdgQuota.run(async () => {
         const res = await economiaFetch(UN_STATS_META.id, url, { timeoutMs: 20_000, maxRetries: 2 });

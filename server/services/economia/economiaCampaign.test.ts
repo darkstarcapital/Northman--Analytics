@@ -5,13 +5,19 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   cancelCampaign,
+  getCampaignAudit,
   getCampaignStatus,
   pauseCampaign,
   planCampaign,
   resumeCampaign,
   startCampaign,
 } from './economiaCampaign.ts';
-import { buildCampaignTasks, UNAVAILABLE_PROVIDERS } from './economiaCampaignRegistry.ts';
+import {
+  buildCampaignTasks,
+  buildUniversalCampaignTasks,
+  scoreUniversalIndicatorCandidate,
+  UNAVAILABLE_PROVIDERS,
+} from './economiaCampaignRegistry.ts';
 import {
   _resetLazyFetchStateForTests,
   ensureEconomiaInitialized,
@@ -20,8 +26,10 @@ import {
 import {
   acquireCampaignLock,
   closeEconomiaDb,
+  getCatalogIndicatorsForUniversalPlanning,
   getEconomiaDb,
   getGlobalTotals,
+  getSeriesById,
   releaseCampaignLock,
   upsertEntities,
   upsertIndicators,
@@ -32,6 +40,7 @@ import { ALL_PROVIDER_METAS } from './providers/registry.ts';
 import { EconomiaHttpError } from './httpClient.ts';
 import { parseIlostatCsvLine, parseIlostatObservationCsv } from './providers/ilostatAdapter.ts';
 import { normalizeUnSdgObservationRows } from './providers/unStatsAdapter.ts';
+import { parseWhoObservationRows } from './providers/whoAdapter.ts';
 import type { DiscoveredIndicator, DiscoveredObservationBatch } from './providers/types.ts';
 
 function withTempDb<T>(fn: (dbPath: string) => Promise<T> | T): Promise<T> {
@@ -558,4 +567,379 @@ test('Profile C lazyFetchIndicatorIfMissing enforces negative cache and rate bud
     }
     assert.equal(rateLimited, true);
   });
+});
+
+test('Universal planner dynamically reads discovered catalogue, prioritises unpopulated indicators, and excludes unavailable providers', async () => {
+  await withTempDb(() => {
+    upsertIndicators([
+      makeIndicatorMeta('world_bank', 'CUSTOM.CPI.INFLATION.YOY', '%'),
+      makeIndicatorMeta('world_bank', 'CUSTOM.DEBT.GDP.PCT', '% of GDP'),
+      makeIndicatorMeta('who_gho', 'WHOSIS_CUSTOM_001', 'years'),
+      makeIndicatorMeta('oecd', 'OECD.META.ONLY', 'index'),
+      makeIndicatorMeta('bis', 'BIS.OUTAGE.ONLY', 'index'),
+      makeIndicatorMeta('un_comtrade', 'COMTRADE.CRED.ONLY', 'USD'),
+    ]);
+    // Populate one indicator so it ranks below unpopulated peers
+    upsertObservationBatches([
+      makeObsBatch('world_bank', 'CUSTOM.DEBT.GDP.PCT', 'IND', [{ period: '2023', valueNum: 82.4 }]),
+    ]);
+
+    const unpopulated = getCatalogIndicatorsForUniversalPlanning({
+      providerIds: ['world_bank', 'who_gho'],
+      unpopulatedOnly: true,
+    });
+    assert.ok(unpopulated.some((c) => c.sourceIndicatorId === 'CUSTOM.CPI.INFLATION.YOY'));
+    assert.ok(unpopulated.some((c) => c.sourceIndicatorId === 'WHOSIS_CUSTOM_001'));
+    assert.ok(!unpopulated.some((c) => c.sourceIndicatorId === 'CUSTOM.DEBT.GDP.PCT'));
+
+    const plan = planCampaign('universal', { maxCatalog: 80 });
+    assert.equal(plan.profile, 'universal');
+    assert.ok(plan.byTaskType.observations > 0);
+    // Excluded providers must never receive observation tasks
+    const obsProviders = plan.byProvider.filter((p) => p.observationTasks > 0).map((p) => p.providerId);
+    assert.ok(!obsProviders.includes('bis'));
+    assert.ok(!obsProviders.includes('oecd'));
+    assert.ok(!obsProviders.includes('un_comtrade'));
+    assert.ok(!obsProviders.includes('wto'));
+    assert.ok(!obsProviders.includes('faostat'));
+
+    // OECD stays metadata discovery only
+    const oecdPlan = plan.byProvider.find((p) => p.providerId === 'oecd');
+    assert.equal(oecdPlan?.observationTasks, 0);
+
+    // Unpopulated custom indicator must outrank populated custom indicator of same provider
+    const unpopScore = scoreUniversalIndicatorCandidate({
+      id: 'world_bank:CUSTOM.CPI.INFLATION.YOY',
+      providerId: 'world_bank',
+      datasetId: null,
+      sourceIndicatorId: 'CUSTOM.CPI.INFLATION.YOY',
+      title: 'Consumer Price Inflation (YoY %)',
+      categoryId: 'inflation-prices',
+      frequency: 'Annual',
+      unit: '%',
+      description: 'Annual CPI inflation',
+      isPopulated: false,
+      seriesCount: 0,
+      observationsCount: 0,
+      lastRetrievedAt: null,
+    });
+    const popScore = scoreUniversalIndicatorCandidate({
+      id: 'world_bank:CUSTOM.DEBT.GDP.PCT',
+      providerId: 'world_bank',
+      datasetId: null,
+      sourceIndicatorId: 'CUSTOM.DEBT.GDP.PCT',
+      title: 'Government Debt (% of GDP)',
+      categoryId: 'public-finance',
+      frequency: 'Annual',
+      unit: '% of GDP',
+      description: 'Public debt ratio',
+      isPopulated: true,
+      seriesCount: 1,
+      observationsCount: 1,
+      lastRetrievedAt: null,
+    });
+    assert.ok(unpopScore.score > popScore.score);
+
+    // Verify dynamic buildUniversalCampaignTasks picks up non-curated DB indicator
+    const tasks = buildUniversalCampaignTasks(unpopulated, {
+      providerFilter: ['world_bank', 'who_gho'],
+      includeDiscovery: false,
+      maxCatalog: 60,
+    });
+    assert.ok(tasks.some((t) => t.indicatorCode === 'CUSTOM.CPI.INFLATION.YOY'));
+  });
+});
+
+test('Universal campaign executes phased discovery-to-ingestion expansion and reaches reporting phase', async () => {
+  await withTempDb(async () => {
+    const phasesSeen = new Set<string>();
+    let discoveredFlag = false;
+
+    const res = await startCampaign({
+      profile: 'universal',
+      providerFilter: ['world_bank'],
+      includeDiscovery: true,
+      maxCatalog: 60,
+      maxTasks: 5,
+      _healthOverride: async () => ({
+        ok: true,
+        status: 'verified_live',
+        latencyMs: 2,
+        message: 'ok',
+      }),
+      _discoveryOverride: async () => {
+        discoveredFlag = true;
+        upsertIndicators([makeIndicatorMeta('world_bank', 'UNIV.NEW.DISC', 'USD')]);
+        return { discovered: 1, validated: 1 };
+      },
+      _catalogOverride: () =>
+        discoveredFlag
+          ? [
+              {
+                id: 'world_bank:UNIV.NEW.DISC',
+                providerId: 'world_bank',
+                datasetId: null,
+                sourceIndicatorId: 'UNIV.NEW.DISC',
+                title: 'Newly Discovered GDP Indicator',
+                categoryId: 'national-accounts',
+                frequency: 'Annual',
+                unit: 'USD',
+                description: null,
+                isPopulated: false,
+                seriesCount: 0,
+                observationsCount: 0,
+                lastRetrievedAt: null,
+              },
+            ]
+          : [],
+      _metaOverride: async (providerId, code) => makeIndicatorMeta(providerId, code, 'USD'),
+      _fetchOverride: async ({ providerId, sourceIndicatorId }) => [
+        makeObsBatch(providerId, sourceIndicatorId, 'IND', [{ period: '2023', valueNum: 100.5 }]),
+      ],
+      onProgress: (ev) => {
+        const cur = getCampaignStatus(ev.campaignId).latestCampaign?.phase;
+        if (cur) phasesSeen.add(cur);
+      },
+    });
+
+    assert.equal(res.campaign.phase, 'reporting');
+    assert.ok(phasesSeen.has('provider_verification'));
+    assert.ok(phasesSeen.has('catalogue_discovery'));
+    assert.ok(phasesSeen.has('observation_ingestion'));
+    assert.ok(res.campaign.totalTasks > 0);
+  });
+});
+
+test('permanent HTTP 400 fails only that indicator without tripping provider isolation; HTTP 403 isolates provider immediately', async () => {
+  assert.equal(new EconomiaHttpError('who_gho', 400, 'Bad Request').isPermanent, true);
+  assert.equal(new EconomiaHttpError('imf', 403, 'Forbidden').isPermanent, true);
+  assert.equal(new EconomiaHttpError('imf', 429, 'Too Many Requests').isPermanent, false);
+  assert.equal(new EconomiaHttpError('bis', 503, 'Unavailable').isPermanent, false);
+
+  await withTempDb(async () => {
+    const res = await startCampaign({
+      profile: 'core',
+      providerFilter: ['world_bank', 'imf'],
+      includeDiscovery: false,
+      maxTasks: 10,
+      _healthOverride: async () => ({
+        ok: true,
+        status: 'verified_live',
+        latencyMs: 1,
+        message: 'ok',
+      }),
+      _metaOverride: async (providerId, code) => makeIndicatorMeta(providerId, code),
+      _fetchOverride: async ({ providerId, sourceIndicatorId }) => {
+        if (providerId === 'world_bank' && sourceIndicatorId === 'NY.GDP.MKTP.CD') {
+          throw new EconomiaHttpError('world_bank', 400, 'Invalid $top value');
+        }
+        if (providerId === 'imf') {
+          throw new EconomiaHttpError('imf', 403, 'Access forbidden');
+        }
+        return [makeObsBatch(providerId, sourceIndicatorId, 'IND', [{ period: '2023', valueNum: 6.8 }])];
+      },
+    });
+
+    // Healthy WB indicators after the 400 must still succeed
+    assert.ok(res.campaign.recordsInserted >= 2);
+    assert.ok(res.tasksFailed >= 1);
+    const status = getCampaignStatus(res.campaign.id);
+    const failed400 = status.recentTasks.find(
+      (t) => t.providerId === 'world_bank' && t.indicatorCode === 'NY.GDP.MKTP.CD'
+    );
+    assert.ok(failed400?.errorDetails?.includes('permanent request error'));
+  });
+});
+
+test('storage-limit and memory-limit safeguards persist exact stop statuses', async () => {
+  await withTempDb(async () => {
+    const storageStop = await startCampaign({
+      profile: 'universal',
+      providerFilter: ['world_bank'],
+      includeDiscovery: false,
+      _storageOverride: () => ({
+        dbPath: '/tmp/fake.sqlite',
+        directory: '/tmp',
+        dbBytes: 375 * 1024 * 1024,
+        walBytes: 12 * 1024 * 1024,
+        shmBytes: 0,
+        totalEconomiaBytes: 387 * 1024 * 1024,
+        dataDirTotalBytes: 387 * 1024 * 1024,
+        otherDataDirBytes: 0,
+        freeBytes: 80 * 1024 * 1024,
+        maxDbBytes: 380 * 1024 * 1024,
+        minFreeBytes: 96 * 1024 * 1024,
+        utilizationPctOfCap: 101.8,
+        status: 'critical',
+        canIngest: false,
+        reason: 'Storage cap reached',
+      }),
+    });
+    assert.equal(storageStop.status, 'stopped_by_storage_limit');
+    assert.equal(storageStop.campaign.status, 'stopped_by_storage_limit');
+    assert.equal(storageStop.tasksAttempted, 0);
+
+    const memoryStop = await startCampaign({
+      profile: 'universal',
+      providerFilter: ['world_bank'],
+      includeDiscovery: false,
+      maxRssMb: 100,
+      _rssBytesOverride: () => 180 * 1024 * 1024,
+    });
+    assert.equal(memoryStop.status, 'stopped_by_memory_limit');
+    assert.equal(memoryStop.campaign.status, 'stopped_by_memory_limit');
+    assert.equal(memoryStop.tasksAttempted, 0);
+  });
+});
+
+test('vintage revisions, unit/currency preservation, partial-batch range recomputation, and DB audit reconciliation', async () => {
+  await withTempDb(async () => {
+    upsertIndicators([makeIndicatorMeta('world_bank', 'NY.GDP.CURR', 'Current USD')]);
+
+    // First insert 2020-2022 in USD with official + forecast + revised statuses
+    upsertObservationBatches([
+      {
+        series: {
+          id: 'world_bank:NY.GDP.CURR:ind',
+          indicatorId: 'world_bank:NY.GDP.CURR',
+          entityId: 'ind',
+          providerId: 'world_bank',
+          sourceSeriesId: 'NY.GDP.CURR.IND',
+          title: 'GDP — India',
+          frequency: 'Annual',
+          unit: 'Current USD',
+          currency: 'USD',
+          seasonalAdjustment: null,
+          methodology: null,
+          dimensions: {},
+          rightsClassification: 'open_redistribution',
+          canExport: true,
+          attributionText: 'Source: World Bank',
+        },
+        observations: [
+          {
+            period: '2020',
+            periodSort: 20200000,
+            valueNum: 2.67e12,
+            valueText: null,
+            unit: 'Current USD',
+            currency: 'USD',
+            statusFlag: 'official',
+            obsFlags: null,
+            publicationDate: null,
+            vintageId: '2024-Q1',
+          },
+          {
+            period: '2022',
+            periodSort: 20220000,
+            valueNum: 3.35e12,
+            valueText: null,
+            unit: 'Current USD',
+            currency: 'USD',
+            statusFlag: 'revised',
+            obsFlags: 'R',
+            publicationDate: null,
+            vintageId: '2024-Q1',
+          },
+          {
+            period: '2026',
+            periodSort: 20260000,
+            valueNum: 4.2e12,
+            valueText: null,
+            unit: 'Current USD',
+            currency: 'USD',
+            statusFlag: 'forecast',
+            obsFlags: 'F',
+            publicationDate: null,
+            vintageId: '2024-Q1',
+          },
+        ],
+      },
+    ]);
+
+    // Partial batch update containing only 2021 — must NOT shrink series earliest/latest range!
+    upsertObservationBatches([
+      {
+        series: {
+          id: 'world_bank:NY.GDP.CURR:ind',
+          indicatorId: 'world_bank:NY.GDP.CURR',
+          entityId: 'ind',
+          providerId: 'world_bank',
+          sourceSeriesId: 'NY.GDP.CURR.IND',
+          title: 'GDP — India',
+          frequency: 'Annual',
+          unit: 'Current USD',
+          currency: 'USD',
+          seasonalAdjustment: null,
+          methodology: null,
+          dimensions: {},
+          rightsClassification: 'open_redistribution',
+          canExport: true,
+          attributionText: 'Source: World Bank',
+        },
+        observations: [
+          {
+            period: '2021',
+            periodSort: 20210000,
+            valueNum: 3.15e12,
+            valueText: null,
+            unit: 'Current USD',
+            currency: 'USD',
+            statusFlag: 'estimate',
+            obsFlags: 'E',
+            publicationDate: null,
+            vintageId: '2024-Q1',
+          },
+          // Also a newer vintage revision for 2022 must coexist cleanly
+          {
+            period: '2022',
+            periodSort: 20220000,
+            valueNum: 3.39e12,
+            valueText: null,
+            unit: 'Current USD',
+            currency: 'USD',
+            statusFlag: 'revised',
+            obsFlags: 'R',
+            publicationDate: null,
+            vintageId: '2024-Q4',
+          },
+        ],
+      },
+    ]);
+
+    const series = getSeriesById('world_bank:NY.GDP.CURR:ind');
+    assert.equal(series?.unit, 'Current USD');
+    assert.equal(series?.currency, 'USD');
+    assert.equal(series?.earliestPeriod, '2020');
+    assert.equal(series?.latestPeriod, '2026');
+    assert.equal(series?.observationsCount, 5);
+
+    const audit = getCampaignAudit();
+    assert.equal(audit.observationCounts.observationsPersisted, 5);
+    assert.equal(audit.observationCounts.duplicateObservations, 0);
+    assert.equal(audit.observationCounts.byStatusFlag.official, 1);
+    assert.equal(audit.observationCounts.byStatusFlag.estimate, 1);
+    assert.equal(audit.observationCounts.byStatusFlag.revised, 2);
+    assert.equal(audit.observationCounts.byStatusFlag.forecast, 1);
+  });
+});
+
+test('WHO GHO parser filters non-country/non-both-sex rows, preserves nulls, and marks statusFlag unknown', () => {
+  const batches = parseWhoObservationRows(
+    [
+      { SpatialDim: 'IND', SpatialDimType: 'COUNTRY', TimeDim: 2021, NumericValue: 67.2, Dim1Type: 'SEX', Dim1: 'SEX_BTSX' },
+      { SpatialDim: 'IND', SpatialDimType: 'COUNTRY', TimeDim: 2022, NumericValue: null, Dim1Type: 'SEX', Dim1: 'SEX_BTSX' },
+      { SpatialDim: 'IND', SpatialDimType: 'COUNTRY', TimeDim: 2021, NumericValue: 69.0, Dim1Type: 'SEX', Dim1: 'SEX_FMLE' },
+      { SpatialDim: 'SEAR', SpatialDimType: 'REGION', TimeDim: 2021, NumericValue: 71.0, Dim1Type: 'SEX', Dim1: 'SEX_BTSX' },
+    ],
+    'WHOSIS_000001',
+    { startYear: 2020, endYear: 2023 }
+  );
+
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].series.entityId, 'ind');
+  assert.equal(batches[0].observations.length, 2);
+  assert.equal(batches[0].observations[0].valueNum, 67.2);
+  assert.equal(batches[0].observations[0].statusFlag, 'unknown');
+  assert.equal(batches[0].observations[1].valueNum, null);
 });
