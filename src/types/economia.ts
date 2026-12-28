@@ -75,6 +75,15 @@ export interface EconomiaEntity {
   sourceIds: Record<string, string>;
 }
 
+export type EconomiaProviderOperationalState =
+  | 'observations_ingested'
+  | 'ready_for_ingestion'
+  | 'metadata_only'
+  | 'requires_credentials'
+  | 'temporarily_unavailable'
+  | 'planned'
+  | 'disabled';
+
 export interface EconomiaProviderRecord {
   id: string;
   name: string;
@@ -106,6 +115,13 @@ export interface EconomiaProviderRecord {
     incrementalRefresh: boolean;
     provenanceMetadata?: boolean;
   };
+  apiHealthVerified?: boolean;
+  catalogueDiscoveryAvailable?: boolean;
+  observationRetrievalSupported?: boolean;
+  observationIngestionSuccessful?: boolean;
+  metadataOnly?: boolean;
+  operationalState?: EconomiaProviderOperationalState;
+  statusReason?: string;
   lastHealthCheckAt: string | null;
   lastHealthOk: boolean | null;
   lastHealthLatencyMs: number | null;
@@ -164,11 +180,13 @@ export interface EconomiaIndicatorRecord {
   aliases: string[];
   dimensionsAvailable: string[];
   seriesCount: number;
+  seriesWithObservationsCount?: number;
   observationsCount: number;
   countriesCount: number;
   earliestPeriod: string | null;
   latestPeriod: string | null;
   lastRetrievedAt: string | null;
+  unavailableReason?: string | null;
 }
 
 export interface EconomiaSeriesRecord {
@@ -568,6 +586,16 @@ export interface EconomiaCampaignRecord {
   options: Record<string, unknown>;
 }
 
+export interface EconomiaCampaignTaskCounts {
+  total: number;
+  queued: number;
+  running: number;
+  completed: number;
+  failed: number;
+  skipped: number;
+  cancelled: number;
+}
+
 export interface EconomiaCampaignTaskRecord {
   id: string;
   campaignId: string;
@@ -655,6 +683,15 @@ export interface EconomiaCampaignStatusPayload {
   nextTask: EconomiaCampaignTaskRecord | null;
   recentTasks: EconomiaCampaignTaskRecord[];
   recentCampaigns: EconomiaCampaignRecord[];
+  taskCounts?: EconomiaCampaignTaskCounts;
+  retryableFailedTasksCount?: number;
+  permanentFailedTasksCount?: number;
+  backgroundWorkerActive?: boolean;
+  batchSize?: number;
+  currentBatch?: number;
+  currentDataset?: string | null;
+  lastCheckpointAt?: string | null;
+  unpopulatedEligibleCount?: number;
   auditSummary?: {
     duplicateObservations: number;
     observationsByStatus: Record<string, number>;

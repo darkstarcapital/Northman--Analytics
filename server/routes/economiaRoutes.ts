@@ -27,15 +27,17 @@ import {
   cancelCampaign,
   getCampaignAudit,
   getCampaignStatus,
+  launchCampaignInBackground,
   pauseCampaign,
   planCampaign,
-  resumeCampaign,
-  startCampaign,
+  resumeCampaignInBackground,
+  retryEligibleCampaignFailures,
 } from '../services/economia/economiaCampaign.ts';
 import {
   getActiveCampaignLock,
   getCountryCoverage,
   getEntityBySlugOrId,
+  listCampaigns,
 } from '../services/economia/economiaStore.ts';
 import type { EconomiaCampaignProfile } from '../../src/types/economia.ts';
 
@@ -451,6 +453,18 @@ function parseCampaignBodyOptions(body: Record<string, unknown> | undefined) {
       : undefined;
   const includeDiscovery =
     typeof body?.includeDiscovery === 'boolean' ? body.includeDiscovery : true;
+  const continuous =
+    typeof body?.continuous === 'boolean' ? body.continuous : true;
+  const rawBatch =
+    typeof body?.batchSize === 'number' && Number.isFinite(body.batchSize)
+      ? body.batchSize
+      : typeof body?.maxCatalog === 'number' && Number.isFinite(body.maxCatalog)
+        ? body.maxCatalog
+        : undefined;
+  const batchSize =
+    rawBatch !== undefined ? Math.min(Math.max(10, Math.floor(rawBatch)), 500) : undefined;
+  const unpopulatedOnly =
+    typeof body?.unpopulatedOnly === 'boolean' ? body.unpopulatedOnly : false;
   const campaignId =
     typeof body?.campaignId === 'string' && /^cmp_[a-z0-9_]+$/i.test(body.campaignId.trim())
       ? body.campaignId.trim()
@@ -464,6 +478,10 @@ function parseCampaignBodyOptions(body: Record<string, unknown> | undefined) {
     startYear,
     endYear,
     includeDiscovery,
+    continuous,
+    batchSize,
+    maxCatalog: batchSize,
+    unpopulatedOnly,
     campaignId,
   };
 }
@@ -480,9 +498,30 @@ router.get('/admin/campaign/status', requireEconomiaAdmin, (req, res) => {
 router.get('/admin/campaign/audit', requireEconomiaAdmin, (req, res) => {
   try {
     const campaignId = sanitizeParam(req.query.campaignId, 80) || undefined;
-    res.json(getCampaignAudit(campaignId));
+    const audit = getCampaignAudit(campaignId);
+    if (req.query.download === '1' || req.query.download === 'true') {
+      const dateStr = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="northman-economia-audit-${dateStr}.json"`
+      );
+      res.send(JSON.stringify(audit, null, 2));
+      return;
+    }
+    res.json(audit);
   } catch {
     res.status(500).json({ error: 'Unable to load campaign ingestion audit.' });
+  }
+});
+
+router.get('/admin/campaign/history', requireEconomiaAdmin, (req, res) => {
+  try {
+    const limitRaw = Number(req.query.limit);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 50) : 30;
+    res.json({ campaigns: listCampaigns(limit) });
+  } catch {
+    res.status(500).json({ error: 'Unable to load campaign history.' });
   }
 });
 
@@ -510,33 +549,21 @@ router.get('/admin/campaign/plan', requireEconomiaAdmin, (req, res) => {
 router.post('/admin/campaign/start', requireEconomiaAdmin, (req, res) => {
   if (!checkAdminMutationCooldown(req, res)) return;
   try {
-    const lock = getActiveCampaignLock();
-    if (lock.active) {
+    const opts = parseCampaignBodyOptions(req.body as Record<string, unknown> | undefined);
+    const launched = launchCampaignInBackground(opts);
+    if (launched.lockBlocked) {
       res.status(409).json({
-        error: `A campaign (${lock.campaignId}) is already running.`,
-        lock,
+        error: `A campaign (${launched.campaignId}) is already running.`,
+        lock: launched.lock,
       });
       return;
     }
-    const opts = parseCampaignBodyOptions(req.body as Record<string, unknown> | undefined);
-    // Start asynchronously in-process so HTTP responds immediately with 202
-    const execution = startCampaign(opts);
-    execution.catch((err) => {
-      console.error('[Economia] Async campaign execution error:', (err as Error).message);
+    res.status(202).json({
+      accepted: launched.accepted,
+      campaignId: launched.campaignId,
+      profile: launched.profile,
+      lock: launched.lock,
     });
-    // Wait briefly so DB campaign record/lock is created before replying
-    setTimeout(() => {
-      try {
-        const status = getCampaignStatus();
-        res.status(202).json({
-          accepted: true,
-          campaignId: status.activeCampaign?.id ?? status.latestCampaign?.id ?? null,
-          profile: opts.profile,
-        });
-      } catch {
-        res.status(202).json({ accepted: true, profile: opts.profile });
-      }
-    }, 60);
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
@@ -545,30 +572,48 @@ router.post('/admin/campaign/start', requireEconomiaAdmin, (req, res) => {
 router.post('/admin/campaign/resume', requireEconomiaAdmin, (req, res) => {
   if (!checkAdminMutationCooldown(req, res)) return;
   try {
+    const opts = parseCampaignBodyOptions(req.body as Record<string, unknown> | undefined);
+    const launched = resumeCampaignInBackground(opts);
+    if (launched.lockBlocked) {
+      res.status(409).json({
+        error: `A campaign (${launched.campaignId}) is already running.`,
+        lock: launched.lock,
+      });
+      return;
+    }
+    res.status(202).json({
+      accepted: launched.accepted,
+      campaignId: launched.campaignId,
+      profile: launched.profile,
+      lock: launched.lock,
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+router.post('/admin/campaign/retry-failures', requireEconomiaAdmin, (req, res) => {
+  if (!checkAdminMutationCooldown(req, res)) return;
+  try {
     const lock = getActiveCampaignLock();
     if (lock.active) {
       res.status(409).json({
-        error: `A campaign (${lock.campaignId}) is already running.`,
+        error: `Cannot retry failures while campaign (${lock.campaignId}) is running.`,
         lock,
       });
       return;
     }
     const opts = parseCampaignBodyOptions(req.body as Record<string, unknown> | undefined);
-    const execution = resumeCampaign(opts);
-    execution.catch((err) => {
-      console.error('[Economia] Async campaign resume error:', (err as Error).message);
+    const result = retryEligibleCampaignFailures(opts.campaignId, {
+      batchSize: opts.batchSize,
+      continuous: opts.continuous,
     });
-    setTimeout(() => {
-      try {
-        const status = getCampaignStatus(opts.campaignId);
-        res.status(202).json({
-          accepted: true,
-          campaignId: status.activeCampaign?.id ?? status.latestCampaign?.id ?? opts.campaignId ?? null,
-        });
-      } catch {
-        res.status(202).json({ accepted: true });
-      }
-    }, 60);
+    res.status(result.launched ? 202 : 200).json({
+      accepted: result.launched,
+      campaignId: result.campaign.id,
+      resetCount: result.resetCount,
+      permanentSkippedCount: result.permanentSkippedCount,
+    });
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

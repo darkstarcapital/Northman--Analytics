@@ -49,7 +49,7 @@ export function getCanonicalSiteOrigin(configuredOrigin?: string): string {
   return DEFAULT_PUBLIC_ORIGIN;
 }
 
-const NOINDEX_PREFIXES = ['/paper', '/portfolio', '/watchlist', '/settings', '/ai'];
+const NOINDEX_PREFIXES = ['/paper', '/portfolio', '/watchlist', '/settings', '/ai', '/economia/intro'];
 
 export function isNoIndexPath(pathname: string): boolean {
   const clean = pathname.split('?')[0] || '/';
@@ -187,15 +187,83 @@ export function buildWebSiteJsonLd(origin: string): Record<string, unknown> {
   return {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
+    '@id': `${origin}/#website`,
     name: NORTHMAN_ORGANIZATION_FACTS.enterpriseName,
     url: origin,
+    inLanguage: 'en-IN',
+    publisher: {
+      '@id': `${origin}/#organization`,
+    },
     description:
-      'Financial research, multi-asset intelligence, proprietary indices, RiskRay diagnostics, and video-first financial learning.',
+      'Financial research, macroeconomic observatory (NorthMan Economia), multi-asset intelligence, proprietary sector indices, RiskRay diagnostics, and video-first financial learning.',
     potentialAction: {
       '@type': 'SearchAction',
       target: `${origin}/research?q={search_term_string}`,
       'query-input': 'required name=search_term_string',
     },
+  };
+}
+
+export function buildWebApplicationJsonLd(
+  origin: string,
+  opts: {
+    idFragment: string;
+    name: string;
+    url: string;
+    description: string;
+    featureList?: string[];
+  }
+): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    '@id': `${origin}${opts.idFragment}`,
+    name: opts.name,
+    url: opts.url,
+    description: opts.description,
+    applicationCategory: 'FinanceApplication',
+    operatingSystem: 'All',
+    browserRequirements: 'Requires a modern web browser',
+    isAccessibleForFree: true,
+    provider: {
+      '@id': `${origin}/#organization`,
+    },
+    publisher: {
+      '@id': `${origin}/#organization`,
+    },
+    ...(opts.featureList && opts.featureList.length > 0 ? { featureList: opts.featureList } : {}),
+  };
+}
+
+export function buildDatasetJsonLd(
+  origin: string,
+  opts: {
+    idFragment: string;
+    name: string;
+    url: string;
+    description: string;
+    variableMeasured?: string[];
+    license?: string;
+  }
+): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Dataset',
+    '@id': `${origin}${opts.idFragment}`,
+    name: opts.name,
+    url: opts.url,
+    description: opts.description,
+    isAccessibleForFree: true,
+    creator: {
+      '@id': `${origin}/#organization`,
+    },
+    publisher: {
+      '@id': `${origin}/#organization`,
+    },
+    ...(opts.variableMeasured && opts.variableMeasured.length > 0
+      ? { variableMeasured: opts.variableMeasured }
+      : {}),
+    ...(opts.license ? { license: opts.license } : {}),
   };
 }
 
@@ -224,9 +292,9 @@ interface StaticSeoEntry {
 
 const STATIC_ROUTE_SEO: Record<string, StaticSeoEntry> = {
   '/': {
-    title: 'NorthMan Analytics — Multi-Asset Financial Research & Market Intelligence Terminal',
+    title: 'NorthMan Analytics — Financial Research, Economia & Multi-Asset Intelligence Terminal',
     description:
-      'Explore Indian & global equities, proprietary Defense/Bank/IT indices, AMFI mutual funds, ETFs, debt ISIN valuations, Shark Lens disclosures, RiskRay diagnostics, and finance lessons.',
+      'Explore NorthMan Terminal (Indian & global equities, proprietary Defense/Bank/IT indices, mutual funds, ETFs, debt ISINs, Shark Lens, IPO Centre, RiskRay) and NorthMan Economia (official global macroeconomic observatory).',
     crumb: 'Terminal Overview',
   },
   '/about': {
@@ -500,7 +568,7 @@ const STATIC_ROUTE_SEO: Record<string, StaticSeoEntry> = {
   '/economia/indicators': {
     title: 'Global Economic Indicator Explorer | NorthMan Economia',
     description:
-      'Search 35,000+ official macroeconomic, labour, inflation, trade, demographic, energy, and health indicators across global statistical providers.',
+      'Search official macroeconomic, labour, inflation, trade, demographic, energy, and health indicators across global statistical providers with unit and source metadata.',
     crumb: 'Indicators',
     parentCrumb: { name: 'Economia', path: '/economia' },
   },
@@ -586,6 +654,117 @@ export function buildRouteSeoMetadata(
           : {}),
     };
 
+    const productEntities: Array<Record<string, unknown>> = [];
+    if (canonicalPath === '/') {
+      productEntities.push(
+        buildWebApplicationJsonLd(origin, {
+          idFragment: '/#terminal',
+          name: 'NorthMan Terminal',
+          url: `${origin}/`,
+          description:
+            'Unified financial research web terminal covering Indian and global equities, proprietary sector indices, mutual funds, ETFs, debt ISIN valuations, Shark Lens institutional disclosures, IPO research, RiskRay diagnostics, and financial education.',
+          featureList: [
+            'Indian (NSE/BSE) & Global Equity Monitor',
+            'NorthMan Defense, Bank & IT Sector Indices',
+            'Multi-Asset Intelligence (Mutual Funds, ETFs, Debt ISIN DCF, Yield Curves)',
+            'Shark Lens Institutional Disclosures',
+            'RiskRay Multi-Factor Risk Framework',
+            'NorthMan Economia Global Macroeconomic Observatory',
+          ],
+        }),
+        buildWebApplicationJsonLd(origin, {
+          idFragment: '/economia#app',
+          name: 'NorthMan Economia',
+          url: `${origin}/economia`,
+          description:
+            'Global economic observatory indexing official macroeconomic indicators, country profiles, comparisons, and rankings from World Bank, IMF, Eurostat, UN SDG, WHO GHO, ILOSTAT, and OECD.',
+        })
+      );
+    } else if (canonicalPath === '/economia') {
+      productEntities.push(
+        buildWebApplicationJsonLd(origin, {
+          idFragment: '/economia#app',
+          name: 'NorthMan Economia',
+          url: `${origin}/economia`,
+          description,
+          featureList: [
+            'Official Country Economic Profiles',
+            'Searchable Macroeconomic Indicator Explorer',
+            'Cross-Country Comparisons with Comparability Warnings',
+            'Sovereign Rankings Separated from Aggregates',
+            'Transparent Provider Licensing & Status Registry',
+          ],
+        }),
+        buildDatasetJsonLd(origin, {
+          idFragment: '/economia#dataset',
+          name: 'NorthMan Economia — Official Global Macroeconomic Data Catalogue',
+          url: `${origin}/economia`,
+          description,
+          variableMeasured: ['GDP', 'Inflation', 'Population', 'Labour Market', 'Trade', 'Public Finance', 'Health'],
+        })
+      );
+    } else if (
+      canonicalPath === '/economia/countries' ||
+      canonicalPath === '/economia/indicators' ||
+      canonicalPath === '/economia/rankings' ||
+      canonicalPath === '/economia/sources'
+    ) {
+      productEntities.push(
+        buildDatasetJsonLd(origin, {
+          idFragment: `${canonicalPath}#dataset`,
+          name: title,
+          url: canonicalUrl,
+          description,
+        })
+      );
+    } else if (canonicalPath === '/riskray') {
+      productEntities.push(
+        buildWebApplicationJsonLd(origin, {
+          idFragment: '/riskray#app',
+          name: 'RiskRay — Multi-Asset Risk Intelligence Framework',
+          url: `${origin}/riskray`,
+          description,
+          featureList: [
+            'Universal Risk Layer (Earnings Quality, Leverage, Governance)',
+            'Conditional Risk Layer (Concentration, FX Exposure)',
+            'Industry-Specific Risk Layer (Defence, Banking, IT)',
+          ],
+        })
+      );
+    } else if (
+      canonicalPath === '/index/defense' ||
+      canonicalPath === '/index/bank' ||
+      canonicalPath === '/index/it'
+    ) {
+      productEntities.push(
+        buildDatasetJsonLd(origin, {
+          idFragment: `${canonicalPath}#dataset`,
+          name: staticEntry.crumb === 'Defense Index'
+            ? 'NorthMan Defense Index'
+            : staticEntry.crumb === 'Bank Index'
+              ? 'NorthMan Bank Index'
+              : 'NorthMan IT Index',
+          url: canonicalUrl,
+          description,
+        })
+      );
+    } else if (
+      canonicalPath === '/markets' ||
+      canonicalPath === '/research' ||
+      canonicalPath === '/asset-intelligence' ||
+      canonicalPath === '/shark-lens' ||
+      canonicalPath === '/ipo'
+    ) {
+      productEntities.push(
+        buildWebApplicationJsonLd(origin, {
+          idFragment: `${canonicalPath}#app`,
+          name: staticEntry.crumb,
+          url: canonicalUrl,
+          description,
+        })
+      );
+    }
+
     const jsonLd: Array<Record<string, unknown>> = noindex
       ? []
       : [
@@ -597,6 +776,7 @@ export function buildRouteSeoMetadata(
             ? [buildFounderPersonJsonLd(origin)]
             : []),
           ...(canonicalPath === '/' ? [websiteJsonLd] : []),
+          ...productEntities,
           pageEntity,
           buildBreadcrumbJsonLd(origin, breadcrumbs),
         ];

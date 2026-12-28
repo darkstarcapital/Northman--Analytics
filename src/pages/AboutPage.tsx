@@ -6,6 +6,7 @@ import {
   BarChart3,
   Building2,
   CandlestickChart,
+  Globe2,
   GraduationCap,
   Landmark,
   Layers,
@@ -19,11 +20,18 @@ import { NORTHMAN_ORGANIZATION_FACTS } from '../data/aboutNorthManData';
 
 const CAPABILITY_CARDS = [
   {
-    title: 'Equities & Proprietary Indices',
+    title: 'NorthMan Terminal — Equities & Indices',
     description:
-      'NSE/BSE and global equity research paired with NorthMan Defense (36), Bank (18), and IT (13) benchmarks and sector heatmaps.',
+      'NSE/BSE and global equity research paired with NorthMan Defense (36), NorthMan Bank (18), and NorthMan IT (13) benchmarks and sector heatmaps.',
     to: '/markets',
     icon: <Activity className="h-4 w-4 text-nm-green" aria-hidden="true" />,
+  },
+  {
+    title: 'NorthMan Economia — Global Macro',
+    description:
+      'Official global macroeconomic observatory aggregating indicators, country profiles, comparisons, and rankings from World Bank, IMF, Eurostat, UN SDG, WHO GHO, ILOSTAT, and OECD.',
+    to: '/economia',
+    icon: <Globe2 className="h-4 w-4 text-nm-blue" aria-hidden="true" />,
   },
   {
     title: 'Multi-Asset Intelligence',
@@ -85,8 +93,11 @@ export function AboutPage() {
 
         <p className="max-w-3xl text-sm sm:text-[15px] leading-relaxed text-nm-text-secondary">
           <strong className="text-nm-text-primary">{facts.enterpriseName}</strong> is a financial intelligence
-          and web-portal platform engineered to bring verifiable market telemetry, disciplined quantitative
-          models, multi-asset analytics, and visual financial education into one unified terminal.
+          and web-portal platform uniting <strong className="text-nm-text-primary">NorthMan Terminal</strong>{' '}
+          (equities, proprietary Defense/Bank/IT indices, multi-asset research, Shark Lens, IPO Centre, and
+          Learning Academy), <strong className="text-nm-text-primary">NorthMan Economia</strong> (official
+          global macroeconomic observatory), and <strong className="text-nm-text-primary">RiskRay</strong>{' '}
+          (structured multi-factor risk intelligence).
         </p>
 
         <div className="border-l-2 border-nm-green bg-nm-bg-elevated px-4 py-3 rounded-r-lg">

@@ -112,6 +112,25 @@ test('buildRouteSeoMetadata emits Learning VideoObject, NewsArticle, and noindex
   assert.equal(paperSeo.robots, 'noindex, nofollow');
   assert.equal(paperSeo.jsonLd.length, 0);
 
+  const economiaIntroSeo = buildRouteSeoMetadata('/economia/intro', 'https://northmananalytics.in');
+  assert.equal(economiaIntroSeo.robots, 'noindex, nofollow');
+  assert.equal(economiaIntroSeo.jsonLd.length, 0);
+
+  const homeSeo = buildRouteSeoMetadata('/', 'https://northmananalytics.in');
+  assert.ok(homeSeo.jsonLd.some((d) => d['@type'] === 'WebSite' && d['@id'] === 'https://northmananalytics.in/#website'));
+  assert.ok(homeSeo.jsonLd.some((d) => d['@type'] === 'WebApplication' && d.name === 'NorthMan Terminal'));
+  assert.ok(homeSeo.jsonLd.some((d) => d['@type'] === 'WebApplication' && d.name === 'NorthMan Economia'));
+
+  const economiaSeo = buildRouteSeoMetadata('/economia', 'https://northmananalytics.in');
+  assert.ok(economiaSeo.jsonLd.some((d) => d['@type'] === 'Dataset'));
+  assert.ok(economiaSeo.jsonLd.some((d) => d['@type'] === 'WebApplication' && d.name === 'NorthMan Economia'));
+
+  const riskRaySeo = buildRouteSeoMetadata('/riskray', 'https://northmananalytics.in');
+  assert.ok(riskRaySeo.jsonLd.some((d) => d['@type'] === 'WebApplication'));
+
+  const defenseSeo = buildRouteSeoMetadata('/index/defense', 'https://northmananalytics.in');
+  assert.ok(defenseSeo.jsonLd.some((d) => d['@type'] === 'Dataset' && d.name === 'NorthMan Defense Index'));
+
   const notFound = buildNotFoundSeoMetadata('https://www.northmananalytics.in');
   assert.equal(notFound.robots, 'noindex, nofollow');
   assert.equal(notFound.jsonLd.length, 0);
@@ -119,4 +138,3 @@ test('buildRouteSeoMetadata emits Learning VideoObject, NewsArticle, and noindex
 
   assert.equal(normalizeCanonicalPath('/about/'), '/about');
 });
-

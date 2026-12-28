@@ -7,9 +7,12 @@ import {
   cancelCampaign,
   getCampaignAudit,
   getCampaignStatus,
+  launchCampaignInBackground,
   pauseCampaign,
   planCampaign,
+  recoverUnfinishedCampaignOnStartup,
   resumeCampaign,
+  retryEligibleCampaignFailures,
   startCampaign,
 } from './economiaCampaign.ts';
 import {
@@ -26,11 +29,18 @@ import {
 import {
   acquireCampaignLock,
   closeEconomiaDb,
+  createCampaignRecord,
+  getCampaignTasks,
   getCatalogIndicatorsForUniversalPlanning,
   getEconomiaDb,
   getGlobalTotals,
+  getIndicatorById,
   getSeriesById,
+  insertCampaignTasks,
+  listProviders,
   releaseCampaignLock,
+  updateCampaignRecord,
+  updateCampaignTask,
   upsertEntities,
   upsertIndicators,
   upsertObservationBatches,
@@ -943,3 +953,302 @@ test('WHO GHO parser filters non-country/non-both-sex rows, preserves nulls, and
   assert.equal(batches[0].observations[0].statusFlag, 'unknown');
   assert.equal(batches[0].observations[1].valueNum, null);
 });
+
+test('continuous Universal ingestion processes multiple sequential batches beyond batchSize until exhausted with zero duplicates', async () => {
+  await withTempDb(async () => {
+    const codes = ['WAVE.IND.1', 'WAVE.IND.2', 'WAVE.IND.3', 'WAVE.IND.4', 'WAVE.IND.5'];
+    upsertIndicators(codes.map((c) => makeIndicatorMeta('world_bank', c, 'USD')));
+
+    const fetchedCodes: string[] = [];
+    const res = await startCampaign({
+      profile: 'universal',
+      providerFilter: ['world_bank'],
+      includeDiscovery: false,
+      batchSize: 2,
+      continuous: true,
+      unpopulatedOnly: true,
+      _healthOverride: async () => ({
+        ok: true,
+        status: 'verified_live',
+        latencyMs: 1,
+        message: 'ok',
+      }),
+      _metaOverride: async (providerId, code) => makeIndicatorMeta(providerId, code, 'USD'),
+      _fetchOverride: async ({ providerId, sourceIndicatorId }) => {
+        fetchedCodes.push(sourceIndicatorId);
+        return [
+          makeObsBatch(providerId, sourceIndicatorId, 'IND', [{ period: '2023', valueNum: 42 }]),
+        ];
+      },
+    });
+
+    assert.equal(res.status, 'completed');
+    // Must ingest all 5 indicators across sequential batches of 2 (not capped at 2)
+    for (const code of codes) {
+      assert.ok(fetchedCodes.includes(code), `Expected ${code} to be ingested in continuous waves`);
+    }
+    const uniqueFetched = new Set(fetchedCodes);
+    assert.equal(uniqueFetched.size, fetchedCodes.length, 'No indicator should be duplicated across waves');
+    assert.ok(fetchedCodes.length >= codes.length);
+
+    const audit = getCampaignAudit(res.campaign.id);
+    assert.equal(audit.observationCounts.duplicateObservations, 0);
+    assert.equal(audit.observationCounts.observationsPersisted, fetchedCodes.length);
+
+    const status = getCampaignStatus(res.campaign.id);
+    assert.equal(status.batchSize, 2);
+    assert.ok((status.currentBatch ?? 0) >= 3);
+    assert.equal(status.taskCounts?.failed, 0);
+    assert.ok((status.taskCounts?.completed ?? 0) >= 6); // 1 health + 5 obs
+  });
+});
+
+test('continuous Universal ingestion resumes truncated discovery pages automatically across waves', async () => {
+  await withTempDb(async () => {
+    let discCalls = 0;
+    const res = await startCampaign({
+      profile: 'universal',
+      providerFilter: ['world_bank'],
+      includeDiscovery: true,
+      batchSize: 10,
+      continuous: true,
+      maxDiscoveryWaves: 4,
+      _healthOverride: async () => ({
+        ok: true,
+        status: 'verified_live',
+        latencyMs: 1,
+        message: 'ok',
+      }),
+      _discoveryOverride: async () => {
+        discCalls += 1;
+        const code = `DISC.PAGE.${discCalls}`;
+        upsertIndicators([makeIndicatorMeta('world_bank', code, 'USD')]);
+        return {
+          discovered: 1,
+          validated: 1,
+          truncated: discCalls < 2,
+          stoppedEarly: false,
+        };
+      },
+      _metaOverride: async (providerId, code) => makeIndicatorMeta(providerId, code, 'USD'),
+      _fetchOverride: async ({ providerId, sourceIndicatorId }) => [
+        makeObsBatch(providerId, sourceIndicatorId, 'IND', [{ period: '2023', valueNum: 10 }]),
+      ],
+    });
+
+    assert.equal(discCalls, 2);
+    assert.equal(res.status, 'completed');
+    const totals = getGlobalTotals();
+    assert.ok(totals.indicatorsWithObservationsCount >= 2);
+  });
+});
+
+test('recoverUnfinishedCampaignOnStartup resumes only running campaigns and skips paused/cancelled/limit-stopped', async () => {
+  await withTempDb(async () => {
+    // Seed a paused campaign — must NOT auto-resume
+    createCampaignRecord({ id: 'cmp_paused_1', profile: 'universal', phase: 'observation_ingestion', totalTasks: 1, options: {} });
+    updateCampaignRecord('cmp_paused_1', { status: 'paused' });
+    let rec = recoverUnfinishedCampaignOnStartup();
+    assert.equal(rec.recovered, false);
+
+    // Seed a storage-limit stopped campaign — must NOT auto-resume
+    createCampaignRecord({ id: 'cmp_storage_1', profile: 'universal', phase: 'observation_ingestion', totalTasks: 1, options: {} });
+    updateCampaignRecord('cmp_storage_1', { status: 'stopped_by_storage_limit' });
+    rec = recoverUnfinishedCampaignOnStartup();
+    assert.equal(rec.recovered, false);
+
+    // Seed a cancelled campaign — must NOT auto-resume
+    createCampaignRecord({ id: 'cmp_cancel_1', profile: 'universal', phase: 'observation_ingestion', totalTasks: 1, options: {} });
+    updateCampaignRecord('cmp_cancel_1', { status: 'cancelled' });
+    rec = recoverUnfinishedCampaignOnStartup();
+    assert.equal(rec.recovered, false);
+
+    // Seed an explicitly started interrupted 'running' campaign — MUST recover
+    upsertIndicators([makeIndicatorMeta('world_bank', 'REC.IND.1', 'USD')]);
+    createCampaignRecord({
+      id: 'cmp_running_1',
+      profile: 'core',
+      phase: 'observation_ingestion',
+      totalTasks: 1,
+      options: { continuous: false, includeDiscovery: false },
+    });
+    insertCampaignTasks('cmp_running_1', [
+      {
+        seq: 1,
+        priorityScore: 100,
+        providerId: 'world_bank',
+        taskType: 'observations',
+        categoryId: 'national-accounts',
+        indicatorCode: 'REC.IND.1',
+        entityFilter: null,
+        startYear: 2020,
+        endYear: 2023,
+      },
+    ]);
+    const tasks = getCampaignTasks('cmp_running_1');
+    updateCampaignTask(tasks[0].id, { status: 'running' }); // simulate crash mid-task
+    updateCampaignRecord('cmp_running_1', { status: 'running' });
+
+    rec = recoverUnfinishedCampaignOnStartup({
+      _metaOverride: async (providerId, code) => makeIndicatorMeta(providerId, code, 'USD'),
+      _fetchOverride: async ({ providerId, sourceIndicatorId }) => [
+        makeObsBatch(providerId, sourceIndicatorId, 'IND', [{ period: '2023', valueNum: 99 }]),
+      ],
+    });
+    assert.equal(rec.recovered, true);
+    assert.equal(rec.campaignId, 'cmp_running_1');
+    const finished = await rec.done;
+    assert.equal(finished?.status, 'completed');
+    assert.equal(finished?.campaign.recordsInserted, 1);
+  });
+});
+
+test('retryEligibleCampaignFailures resets transient failures and skips permanent HTTP 400/403 failures', async () => {
+  await withTempDb(async () => {
+    upsertIndicators([
+      makeIndicatorMeta('world_bank', 'RETRY.TRANSIENT', 'USD'),
+      makeIndicatorMeta('world_bank', 'RETRY.PERM400', 'USD'),
+    ]);
+    createCampaignRecord({
+      id: 'cmp_retry_1',
+      profile: 'core',
+      phase: 'reporting',
+      totalTasks: 2,
+      options: { continuous: false, includeDiscovery: false },
+    });
+    insertCampaignTasks('cmp_retry_1', [
+      {
+        seq: 1,
+        priorityScore: 100,
+        providerId: 'world_bank',
+        taskType: 'observations',
+        categoryId: 'national-accounts',
+        indicatorCode: 'RETRY.TRANSIENT',
+        entityFilter: null,
+        startYear: 2020,
+        endYear: 2023,
+      },
+      {
+        seq: 2,
+        priorityScore: 90,
+        providerId: 'world_bank',
+        taskType: 'observations',
+        categoryId: 'national-accounts',
+        indicatorCode: 'RETRY.PERM400',
+        entityFilter: null,
+        startYear: 2020,
+        endYear: 2023,
+      },
+    ]);
+    const tasks = getCampaignTasks('cmp_retry_1');
+    updateCampaignTask(tasks[0].id, { status: 'failed', errorDetails: 'HTTP 503 Service Unavailable' });
+    updateCampaignTask(tasks[1].id, { status: 'failed', errorDetails: 'HTTP 400 permanent request error (not retried)' });
+    updateCampaignRecord('cmp_retry_1', { status: 'failed', failedTasks: 2 });
+
+    const preStatus = getCampaignStatus('cmp_retry_1');
+    assert.equal(preStatus.retryableFailedTasksCount, 1);
+    assert.equal(preStatus.permanentFailedTasksCount, 1);
+
+    const retry = retryEligibleCampaignFailures('cmp_retry_1', {
+      _metaOverride: async (providerId, code) => makeIndicatorMeta(providerId, code, 'USD'),
+      _fetchOverride: async ({ providerId, sourceIndicatorId }) => [
+        makeObsBatch(providerId, sourceIndicatorId, 'IND', [{ period: '2023', valueNum: 55 }]),
+      ],
+    });
+    assert.equal(retry.resetCount, 1);
+    assert.equal(retry.permanentSkippedCount, 1);
+    assert.equal(retry.launched, true);
+
+    const done = await retry.done;
+    assert.equal(done?.campaign.recordsInserted, 1);
+    const afterTasks = getCampaignTasks('cmp_retry_1');
+    assert.equal(afterTasks.find((t) => t.indicatorCode === 'RETRY.TRANSIENT')?.status, 'completed');
+    assert.equal(afterTasks.find((t) => t.indicatorCode === 'RETRY.PERM400')?.status, 'failed');
+  });
+});
+
+test('launchCampaignInBackground acquires lock synchronously, blocks duplicates, and finishes outside HTTP lifecycle', async () => {
+  await withTempDb(async () => {
+    upsertIndicators([makeIndicatorMeta('world_bank', 'BG.IND.1', 'USD')]);
+    const first = launchCampaignInBackground({
+      profile: 'universal',
+      providerFilter: ['world_bank'],
+      includeDiscovery: false,
+      batchSize: 5,
+      continuous: true,
+      _healthOverride: async () => ({
+        ok: true,
+        status: 'verified_live',
+        latencyMs: 1,
+        message: 'ok',
+      }),
+      _metaOverride: async (providerId, code) => makeIndicatorMeta(providerId, code, 'USD'),
+      _fetchOverride: async ({ providerId, sourceIndicatorId }) => [
+        makeObsBatch(providerId, sourceIndicatorId, 'IND', [{ period: '2023', valueNum: 12.3 }]),
+      ],
+    });
+
+    assert.equal(first.accepted, true);
+    assert.equal(first.lock.active, true);
+    assert.ok(first.campaignId);
+
+    // Concurrent launch must be blocked immediately
+    const second = launchCampaignInBackground({
+      profile: 'universal',
+      providerFilter: ['world_bank'],
+    });
+    assert.equal(second.accepted, false);
+    assert.equal(second.lockBlocked, true);
+
+    const res = await first.done;
+    assert.equal(res?.status, 'completed');
+    assert.equal(getCampaignStatus(first.campaignId!).lock.active, false);
+  });
+});
+
+test('listProviders separates operational states accurately and getIndicatorById provides honest unavailableReason', async () => {
+  await withTempDb(() => {
+    upsertIndicators([
+      makeIndicatorMeta('who_gho', 'WHO.EMPTY.1', 'years'),
+      makeIndicatorMeta('oecd', 'OECD.META.1', 'index'),
+      makeIndicatorMeta('bis', 'BIS.EMPTY.1', 'index'),
+      makeIndicatorMeta('un_comtrade', 'COMTRADE.EMPTY.1', 'USD'),
+      makeIndicatorMeta('world_bank', 'WB.POP.1', 'USD'),
+    ]);
+    upsertObservationBatches([
+      makeObsBatch('world_bank', 'WB.POP.1', 'IND', [{ period: '2023', valueNum: 100 }]),
+    ]);
+
+    const providers = listProviders();
+    const byId = new Map(providers.map((p) => [p.id, p]));
+
+    assert.equal(byId.get('world_bank')?.operationalState, 'observations_ingested');
+    assert.equal(byId.get('world_bank')?.observationIngestionSuccessful, true);
+
+    // WHO with 0 obs must NOT be reported as observations_ingested
+    assert.equal(byId.get('who_gho')?.operationalState, 'ready_for_ingestion');
+    assert.equal(byId.get('who_gho')?.observationIngestionSuccessful, false);
+    assert.equal(byId.get('who_gho')?.observationRetrievalSupported, true);
+
+    assert.equal(byId.get('oecd')?.operationalState, 'metadata_only');
+    assert.equal(byId.get('oecd')?.metadataOnly, true);
+
+    assert.equal(byId.get('bis')?.operationalState, 'temporarily_unavailable');
+    assert.equal(byId.get('un_comtrade')?.operationalState, 'requires_credentials');
+    assert.equal(byId.get('wto')?.operationalState, 'requires_credentials');
+    assert.equal(byId.get('faostat')?.operationalState, 'requires_credentials');
+
+    const wbInd = getIndicatorById('world_bank:WB.POP.1');
+    assert.equal(wbInd?.seriesWithObservationsCount, 1);
+    assert.ok(!wbInd?.unavailableReason);
+
+    const oecdInd = getIndicatorById('oecd:OECD.META.1');
+    assert.equal(oecdInd?.seriesWithObservationsCount, 0);
+    assert.ok(oecdInd?.unavailableReason && oecdInd.unavailableReason.length > 10);
+
+    const whoInd = getIndicatorById('who_gho:WHO.EMPTY.1');
+    assert.equal(whoInd?.seriesWithObservationsCount, 0);
+    assert.ok(whoInd?.unavailableReason && whoInd.unavailableReason.length > 10);
+  });
+});
+

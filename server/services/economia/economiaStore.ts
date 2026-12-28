@@ -1459,6 +1459,13 @@ function mapEntityRow(r: Record<string, unknown>): EconomiaEntity {
 
 function mapIndicatorRow(r: Record<string, unknown>): EconomiaIndicatorRecord {
   const categoryId = (r.category_id as EconomiaCategoryId) ?? 'additional-statistics';
+  const obsCount = Number(r.observations_count ?? 0);
+  const seriesWithObs =
+    r.series_with_obs_count !== undefined && r.series_with_obs_count !== null
+      ? Number(r.series_with_obs_count)
+      : obsCount > 0
+        ? Number(r.series_count ?? 0)
+        : 0;
   return {
     id: String(r.id),
     providerId: String(r.provider_id),
@@ -1486,7 +1493,8 @@ function mapIndicatorRow(r: Record<string, unknown>): EconomiaIndicatorRecord {
     aliases: parseJson<string[]>(r.aliases_json, []),
     dimensionsAvailable: parseJson<string[]>(r.dimensions_available_json, []),
     seriesCount: Number(r.series_count ?? 0),
-    observationsCount: Number(r.observations_count ?? 0),
+    seriesWithObservationsCount: seriesWithObs,
+    observationsCount: obsCount,
     countriesCount: Number(r.countries_count ?? 0),
     earliestPeriod: (r.earliest_period as string | null) ?? null,
     latestPeriod: (r.latest_period as string | null) ?? null,
@@ -1641,6 +1649,71 @@ export function listProviders(): EconomiaProviderRecord[] {
     const storedStatus = r.status as EconomiaProviderStatus;
     const effectiveStatus: EconomiaProviderStatus =
       requiresCreds && !creds ? 'requires_credentials' : storedStatus;
+    const capabilities = parseJson<EconomiaProviderRecord['capabilities']>(r.capabilities_json, {
+      healthCheck: false,
+      datasetDiscovery: false,
+      indicatorDiscovery: false,
+      countryDiscovery: false,
+      observationFetch: false,
+      incrementalRefresh: false,
+    });
+    const enabled = Number(r.enabled) === 1;
+    const obsCount = obsCounts.get(id) ?? 0;
+    const indCount = indCounts.get(id) ?? 0;
+    const lastHealthOk =
+      r.last_health_ok === null || r.last_health_ok === undefined
+        ? null
+        : Number(r.last_health_ok) === 1;
+
+    const apiHealthVerified = lastHealthOk === true;
+    const catalogueDiscoveryAvailable = Boolean(
+      capabilities.datasetDiscovery ||
+        capabilities.indicatorDiscovery ||
+        capabilities.dataflowDiscovery
+    );
+    const observationRetrievalSupported = Boolean(capabilities.observationFetch);
+    const observationIngestionSuccessful = obsCount > 0;
+    const metadataOnly = catalogueDiscoveryAvailable && !observationRetrievalSupported;
+
+    let operationalState: EconomiaProviderRecord['operationalState'];
+    let statusReason: string;
+    if (!enabled) {
+      operationalState = 'disabled';
+      statusReason = 'Disabled by administrator.';
+    } else if (effectiveStatus === 'planned') {
+      operationalState = 'planned';
+      statusReason = 'Planned integration placeholder — no live connector enabled yet.';
+    } else if (requiresCreds && !creds) {
+      operationalState = 'requires_credentials';
+      statusReason = `Requires free-tier credentials (${envVar}).`;
+    } else if (effectiveStatus === 'temporarily_unavailable') {
+      operationalState = 'temporarily_unavailable';
+      statusReason =
+        String(r.last_health_message || '').trim() ||
+        'Upstream API returned an outage or error during the latest check.';
+    } else if (observationIngestionSuccessful) {
+      operationalState = 'observations_ingested';
+      statusReason = `${obsCount.toLocaleString()} observations persisted across ${indCount.toLocaleString()} catalogued indicators.`;
+    } else if (metadataOnly) {
+      operationalState = 'metadata_only';
+      statusReason =
+        id === 'oecd'
+          ? 'Metadata/dataflow discovery only. SDMX observation queries return HTTP 403 without exact DSD dimension key count.'
+          : 'Catalogue metadata discovery only; observation retrieval not yet enabled.';
+    } else if (observationRetrievalSupported) {
+      operationalState = 'ready_for_ingestion';
+      statusReason =
+        indCount > 0
+          ? `Observation retrieval supported; ${indCount.toLocaleString()} metadata indicators catalogued, 0 observations ingested yet.`
+          : 'Observation retrieval supported; awaiting Universal ingestion batch.';
+    } else if (requiresCreds && creds) {
+      operationalState = 'metadata_only';
+      statusReason = 'Credentials configured for health probe; observation ingestion adapter not yet enabled.';
+    } else {
+      operationalState = 'temporarily_unavailable';
+      statusReason = 'Observation ingestion not yet available.';
+    }
+
     return {
       id,
       name: String(r.name),
@@ -1659,16 +1732,16 @@ export function listProviders(): EconomiaProviderRecord[] {
       licenseLabel: String(r.license_label),
       attributionText: String(r.attribution_text),
       rateLimitNote: String(r.rate_limit_note),
-      capabilities: parseJson<EconomiaProviderRecord['capabilities']>(r.capabilities_json, {
-        healthCheck: false,
-        datasetDiscovery: false,
-        indicatorDiscovery: false,
-        countryDiscovery: false,
-        observationFetch: false,
-        incrementalRefresh: false,
-      }),
+      capabilities,
+      apiHealthVerified,
+      catalogueDiscoveryAvailable,
+      observationRetrievalSupported,
+      observationIngestionSuccessful,
+      metadataOnly,
+      operationalState,
+      statusReason,
       lastHealthCheckAt: (r.last_health_check_at as string | null) ?? null,
-      lastHealthOk: r.last_health_ok === null || r.last_health_ok === undefined ? null : Number(r.last_health_ok) === 1,
+      lastHealthOk,
       lastHealthLatencyMs:
         r.last_health_latency_ms === null || r.last_health_latency_ms === undefined
           ? null
@@ -1676,11 +1749,11 @@ export function listProviders(): EconomiaProviderRecord[] {
       lastHealthMessage: (r.last_health_message as string | null) ?? null,
       lastIngestionAt: (r.last_ingestion_at as string | null) ?? null,
       datasetsCount: dsCounts.get(id) ?? 0,
-      indicatorsCount: indCounts.get(id) ?? 0,
+      indicatorsCount: indCount,
       seriesCount: serCounts.get(id) ?? 0,
-      observationsCount: obsCounts.get(id) ?? 0,
+      observationsCount: obsCount,
       failedJobsCount: failCounts.get(id) ?? 0,
-      enabled: Number(r.enabled) === 1,
+      enabled,
     };
   });
 }
@@ -2048,9 +2121,14 @@ export function getIndicatorById(indicatorId: string): EconomiaIndicatorRecord |
   const row = db
     .prepare(`
       SELECT i.*, p.short_name AS provider_name,
+             p.status AS provider_status,
+             p.capabilities_json AS provider_capabilities_json,
+             p.env_var_name AS provider_env_var_name,
+             p.auth_requirement AS provider_auth_requirement,
              COUNT(DISTINCT s.id) AS series_count,
+             COUNT(DISTINCT CASE WHEN s.observations_count > 0 THEN s.id END) AS series_with_obs_count,
              COALESCE(SUM(s.observations_count), 0) AS observations_count,
-             COUNT(DISTINCT CASE WHEN e.entity_type IN ('country','territory','other_area') THEN s.entity_id END) AS countries_count,
+             COUNT(DISTINCT CASE WHEN e.entity_type IN ('country','territory','other_area') AND s.observations_count > 0 THEN s.entity_id END) AS countries_count,
              MIN(s.earliest_period) AS earliest_period,
              MAX(s.latest_period) AS latest_period
       FROM economia_indicators i
@@ -2063,7 +2141,34 @@ export function getIndicatorById(indicatorId: string): EconomiaIndicatorRecord |
     `)
     .get(indicatorId, indicatorId) as Record<string, unknown> | undefined;
 
-  return row ? mapIndicatorRow(row) : null;
+  if (!row) return null;
+  const indicator = mapIndicatorRow(row);
+  if (indicator.observationsCount === 0) {
+    const caps = parseJson<Partial<EconomiaProviderRecord['capabilities']>>(
+      row.provider_capabilities_json,
+      {}
+    );
+    const pStatus = String(row.provider_status ?? '');
+    const envVar = (row.provider_env_var_name as string | null) ?? null;
+    const authReq = String(row.provider_auth_requirement ?? '');
+    const needsCreds =
+      Boolean(envVar) && (authReq === 'required_free_key' || authReq === 'token_or_portal');
+    if (needsCreds && !areProviderEnvVarsConfigured(envVar)) {
+      indicator.unavailableReason = `Provider requires free-tier credentials (${envVar}) before observations can be retrieved.`;
+    } else if (pStatus === 'temporarily_unavailable') {
+      indicator.unavailableReason = `${indicator.providerName ?? indicator.providerId} API is currently reporting an upstream outage.`;
+    } else if (!caps.observationFetch) {
+      indicator.unavailableReason =
+        indicator.providerId === 'oecd'
+          ? 'OECD is integrated for metadata/dataflow discovery only (SDMX observation queries return HTTP 403 without exact DSD dimension key count).'
+          : `Observation retrieval is not yet enabled for ${indicator.providerName ?? indicator.providerId}.`;
+    } else {
+      indicator.unavailableReason = `Metadata discovered from ${indicator.providerName ?? indicator.providerId}, but observations have not yet been retrieved by the Universal campaign.`;
+    }
+  } else {
+    indicator.unavailableReason = null;
+  }
+  return indicator;
 }
 
 export function getSeriesById(seriesId: string): EconomiaSeriesRecord | null {
@@ -2976,6 +3081,59 @@ export function getLatestResumableCampaign(): EconomiaCampaignRecord | null {
   return row ? mapCampaignRow(row) : null;
 }
 
+/**
+ * Returns ONLY an explicitly started campaign left in 'running' state after a process restart/crash.
+ * Never auto-resumes paused, cancelled, completed, failed, or limit-stopped campaigns.
+ */
+export function getLatestInterruptedRunningCampaign(): EconomiaCampaignRecord | null {
+  const db = getEconomiaDb();
+  const row = db
+    .prepare(
+      "SELECT * FROM economia_campaigns WHERE status = 'running' ORDER BY updated_at DESC LIMIT 1"
+    )
+    .get() as Record<string, unknown> | undefined;
+  return row ? mapCampaignRow(row) : null;
+}
+
+/**
+ * Resets retryable failed tasks (excludes permanent HTTP 400/401/403/404 and missing-mapping errors)
+ * back to 'queued' so the campaign can safely retry transient failures.
+ */
+export function retryEligibleTasksForCampaign(campaignId: string): {
+  resetCount: number;
+  permanentSkippedCount: number;
+} {
+  const db = getEconomiaDb();
+  const rows = db
+    .prepare("SELECT id, error_details FROM economia_campaign_tasks WHERE campaign_id = ? AND status = 'failed'")
+    .all(campaignId) as Array<{ id: string; error_details: string | null }>;
+
+  let resetCount = 0;
+  let permanentSkippedCount = 0;
+  const resetStmt = db.prepare(
+    "UPDATE economia_campaign_tasks SET status = 'queued', attempts = 0, completed_at = NULL, error_details = NULL WHERE id = ?"
+  );
+
+  for (const r of rows) {
+    const err = String(r.error_details ?? '').toLowerCase();
+    const isPermanent =
+      err.includes('permanent request error') ||
+      err.includes('permanent auth/access error') ||
+      err.includes('http 400') ||
+      err.includes('http 401') ||
+      err.includes('http 403') ||
+      err.includes('http 404') ||
+      err.includes('missingindicatormapping');
+    if (isPermanent) {
+      permanentSkippedCount += 1;
+    } else {
+      resetStmt.run(r.id);
+      resetCount += 1;
+    }
+  }
+  return { resetCount, permanentSkippedCount };
+}
+
 export function listCampaigns(limit = 15): EconomiaCampaignRecord[] {
   const db = getEconomiaDb();
   const rows = db
@@ -3157,6 +3315,7 @@ export function getCatalogIndicatorsForUniversalPlanning(options: {
   providerIds?: string[];
   limit?: number;
   unpopulatedOnly?: boolean;
+  excludeKeys?: Set<string>;
 } = {}): CatalogIndicatorCandidate[] {
   const db = getEconomiaDb();
   const where: string[] = ['1=1'];
@@ -3172,7 +3331,10 @@ export function getCatalogIndicatorsForUniversalPlanning(options: {
     where.push('COALESCE(s.obs_cnt, 0) = 0');
   }
 
-  const safeLimit = Math.min(Math.max(1, options.limit ?? 1500), 10_000);
+  const desiredLimit = Math.min(Math.max(1, options.limit ?? 1500), 10_000);
+  const excludeCount = options.excludeKeys?.size ?? 0;
+  // Query enough rows to still return desiredLimit unseen candidates after JS-side exclusion
+  const sqlLimit = Math.min(desiredLimit + excludeCount + 50, 50_000);
 
   const rows = db
     .prepare(`
@@ -3199,23 +3361,51 @@ export function getCatalogIndicatorsForUniversalPlanning(options: {
       ORDER BY COALESCE(s.obs_cnt, 0) ASC, i.provider_id ASC, i.source_indicator_id ASC
       LIMIT ?
     `)
-    .all(...params, safeLimit) as Array<Record<string, unknown>>;
+    .all(...params, sqlLimit) as Array<Record<string, unknown>>;
 
-  return rows.map((r) => ({
-    id: String(r.id),
-    providerId: String(r.provider_id),
-    datasetId: (r.dataset_id as string | null) ?? null,
-    sourceIndicatorId: String(r.source_indicator_id),
-    title: String(r.title),
-    categoryId: (String(r.category_id || 'additional-statistics') as EconomiaCategoryId),
-    frequency: String(r.frequency || 'Annual'),
-    unit: (r.unit as string | null) ?? null,
-    description: (r.description as string | null) ?? null,
-    isPopulated: Number(r.obs_cnt ?? 0) > 0,
-    seriesCount: Number(r.series_cnt ?? 0),
-    observationsCount: Number(r.obs_cnt ?? 0),
-    lastRetrievedAt: (r.last_retrieved_at as string | null) ?? null,
-  }));
+  const results: CatalogIndicatorCandidate[] = [];
+  for (const r of rows) {
+    const pid = String(r.provider_id);
+    const code = String(r.source_indicator_id);
+    if (options.excludeKeys?.has(`${pid}:${code}`)) continue;
+    results.push({
+      id: String(r.id),
+      providerId: pid,
+      datasetId: (r.dataset_id as string | null) ?? null,
+      sourceIndicatorId: code,
+      title: String(r.title),
+      categoryId: (String(r.category_id || 'additional-statistics') as EconomiaCategoryId),
+      frequency: String(r.frequency || 'Annual'),
+      unit: (r.unit as string | null) ?? null,
+      description: (r.description as string | null) ?? null,
+      isPopulated: Number(r.obs_cnt ?? 0) > 0,
+      seriesCount: Number(r.series_cnt ?? 0),
+      observationsCount: Number(r.obs_cnt ?? 0),
+      lastRetrievedAt: (r.last_retrieved_at as string | null) ?? null,
+    });
+    if (results.length >= desiredLimit) break;
+  }
+  return results;
+}
+
+export function getUnpopulatedEligibleIndicatorsCount(providerIds: string[]): number {
+  if (!providerIds.length) return 0;
+  const db = getEconomiaDb();
+  const placeholders = providerIds.map(() => '?').join(',');
+  const row = db
+    .prepare(`
+      SELECT COUNT(*) AS cnt
+      FROM economia_indicators i
+      LEFT JOIN (
+        SELECT indicator_id, SUM(observations_count) AS obs_cnt
+        FROM economia_series
+        GROUP BY indicator_id
+      ) s ON s.indicator_id = i.id
+      WHERE i.provider_id IN (${placeholders})
+        AND COALESCE(s.obs_cnt, 0) = 0
+    `)
+    .get(...providerIds) as { cnt: number };
+  return Number(row?.cnt ?? 0);
 }
 
 export function getEconomiaIngestionAudit(campaignId?: string): EconomiaIngestionAuditPayload {

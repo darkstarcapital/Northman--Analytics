@@ -188,10 +188,153 @@ test('About and Founder SSR HTML and JSON-LD accurately identify Manas Shukla wi
 
   const robots = buildRobotsTxt('https://northmananalytics.in');
   assert.ok(robots.includes('User-agent: OAI-SearchBot\nAllow: /'));
+  assert.ok(robots.includes('User-agent: ChatGPT-User\nAllow: /'));
+  assert.ok(robots.includes('User-agent: Claude-SearchBot\nAllow: /'));
+  assert.ok(robots.includes('User-agent: Claude-User\nAllow: /'));
+  assert.ok(robots.includes('User-agent: Bingbot\nAllow: /'));
   assert.ok(robots.includes('User-agent: PerplexityBot\nAllow: /'));
   assert.ok(robots.includes('User-agent: GPTBot\nDisallow: /'));
   assert.ok(robots.includes('User-agent: CCBot\nDisallow: /'));
+  assert.ok(robots.includes('User-agent: Google-Extended\nDisallow: /'));
+  assert.ok(robots.includes('User-agent: anthropic-ai\nDisallow: /'));
+  assert.ok(robots.includes('User-agent: ClaudeBot\nDisallow: /'));
   assert.ok(robots.includes('Sitemap: https://northmananalytics.in/sitemap.xml'));
 });
 
+test('dynamic sitemap omits arbitrary changefreq/priority, excludes /economia/intro, includes Economia & valid XML', async () => {
+  const xml = await buildDynamicSitemapXml('https://northmananalytics.in');
+  assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+  assert.doesNotMatch(xml, /<changefreq>/i);
+  assert.doesNotMatch(xml, /<priority>/i);
+  assert.doesNotMatch(xml, /\/economia\/intro<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/northmananalytics\.in\/economia<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/northmananalytics\.in\/economia\/countries<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/northmananalytics\.in\/economia\/indicators<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/northmananalytics\.in\/economia\/sources<\/loc>/);
+  const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+  assert.equal(new Set(locs).size, locs.length, 'Sitemap must contain zero duplicate URLs');
+  for (const loc of locs) {
+    assert.ok(loc.startsWith('https://northmananalytics.in/'), `Non-canonical URL in sitemap: ${loc}`);
+    assert.ok(!loc.includes('?'), `Query parameter leaked into sitemap: ${loc}`);
+  }
+  const lastmods = [...xml.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]);
+  for (const d of lastmods) {
+    assert.match(d, /^\d{4}-\d{2}-\d{2}$/, `Invalid lastmod date format: ${d}`);
+  }
+});
 
+test('Economia SSR pages return rich crawlable HTML, valid JSON-LD entity links, and noindex on /economia/intro', async () => {
+  const economiaHome = await renderSsrPageHtml(
+    SAMPLE_HTML_TEMPLATE,
+    '/economia',
+    'https://northmananalytics.in'
+  );
+  assert.equal(economiaHome.httpStatus, 200);
+  assert.match(economiaHome.html, /NorthMan Economia/);
+  assert.match(economiaHome.html, /href="\/economia\/countries"/);
+  assert.match(economiaHome.html, /href="\/economia\/indicators"/);
+  assert.match(economiaHome.html, /href="\/economia\/sources"/);
+  assert.match(economiaHome.html, /"WebApplication"/);
+  assert.match(economiaHome.html, /"Dataset"/);
+  assert.match(economiaHome.html, /https:\/\/northmananalytics\.in\/#organization/);
+
+  const intro = await renderSsrPageHtml(
+    SAMPLE_HTML_TEMPLATE,
+    '/economia/intro',
+    'https://northmananalytics.in'
+  );
+  assert.match(intro.html, /<meta name="robots" content="noindex, nofollow"/);
+  assert.doesNotMatch(intro.html, /<link rel="canonical"/i);
+});
+
+test('public discovery files (robots.txt, llms.txt, llms-full.txt, sitemap.xml) exist and cover core products accurately', async () => {
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  const publicDir = path.resolve(process.cwd(), 'public');
+  const [robots, llms, llmsFull, staticSitemap] = await Promise.all([
+    fs.readFile(path.join(publicDir, 'robots.txt'), 'utf8'),
+    fs.readFile(path.join(publicDir, 'llms.txt'), 'utf8'),
+    fs.readFile(path.join(publicDir, 'llms-full.txt'), 'utf8'),
+    fs.readFile(path.join(publicDir, 'sitemap.xml'), 'utf8'),
+  ]);
+
+  assert.match(robots, /User-agent: Claude-SearchBot\nAllow: \//);
+  assert.match(robots, /User-agent: Claude-User\nAllow: \//);
+  assert.match(robots, /User-agent: ClaudeBot\nDisallow: \//);
+  assert.match(llms, /NorthMan Economia/);
+  assert.match(llms, /NorthMan Defense Index/);
+  assert.match(llms, /RiskRay/);
+  assert.match(llms, /NorthMan Terminal/);
+  assert.match(llmsFull, /World Bank Open Data/);
+  assert.match(llmsFull, /Requires Credentials/);
+  assert.match(llmsFull, /Planned/);
+  assert.doesNotMatch(staticSitemap, /<changefreq>|<priority>/i);
+  assert.match(staticSitemap, /https:\/\/northmananalytics\.in\/economia<\/loc>/);
+});
+
+test('IndexNow service filters canonical public URLs, enforces cooldown, and builds valid payload without leaking requests', async () => {
+  const {
+    filterCanonicalIndexNowUrls,
+    isValidIndexNowKeyFileRequest,
+    resetIndexNowStateForTests,
+    submitUrlsToIndexNow,
+  } = await import('./indexNowService.ts');
+
+  const origKey = process.env.INDEXNOW_KEY;
+  resetIndexNowStateForTests();
+  try {
+    process.env.INDEXNOW_KEY = '0123456789abcdef0123456789abcdef';
+    assert.equal(
+      isValidIndexNowKeyFileRequest('/0123456789abcdef0123456789abcdef.txt'),
+      '0123456789abcdef0123456789abcdef'
+    );
+    assert.equal(isValidIndexNowKeyFileRequest('/wrong.txt'), null);
+
+    const { accepted, skipped } = filterCanonicalIndexNowUrls(
+      [
+        'https://northmananalytics.in/economia',
+        'https://northmananalytics.in/economia/',
+        'https://northmananalytics.in/api/health',
+        'https://northmananalytics.in/paper/terminal',
+        'https://northmananalytics.in/economia/intro',
+        'https://northmananalytics.in/markets?tab=global',
+        'http://northmananalytics.in/about',
+        'https://evil.example.com/about',
+      ],
+      'https://northmananalytics.in',
+      { nowMs: 1000 }
+    );
+    assert.deepEqual(accepted, ['https://northmananalytics.in/economia']);
+    assert.equal(skipped.length, 7);
+
+    let capturedBody: string | undefined;
+    const mockFetch: typeof fetch = async (_url, init) => {
+      capturedBody = String(init?.body ?? '');
+      return new Response(null, { status: 202 });
+    };
+
+    const res = await submitUrlsToIndexNow(
+      ['https://northmananalytics.in/about', 'https://northmananalytics.in/economia'],
+      'https://northmananalytics.in',
+      { fetchImpl: mockFetch, nowMs: 5000 }
+    );
+    assert.equal(res.status, 'submitted');
+    assert.equal(res.submittedCount, 2);
+    const parsed = JSON.parse(capturedBody || '{}');
+    assert.equal(parsed.host, 'northmananalytics.in');
+    assert.equal(parsed.keyLocation, 'https://northmananalytics.in/0123456789abcdef0123456789abcdef.txt');
+    assert.equal(parsed.urlList.length, 2);
+
+    const cooldownRes = await submitUrlsToIndexNow(
+      ['https://northmananalytics.in/about'],
+      'https://northmananalytics.in',
+      { fetchImpl: mockFetch, nowMs: 6000 }
+    );
+    assert.equal(cooldownRes.status, 'skipped_cooldown');
+    assert.equal(cooldownRes.submittedCount, 0);
+  } finally {
+    resetIndexNowStateForTests();
+    if (origKey !== undefined) process.env.INDEXNOW_KEY = origKey;
+    else delete process.env.INDEXNOW_KEY;
+  }
+});

@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 import { NORTHMAN_ORGANIZATION_FACTS } from '../../src/data/aboutNorthManData.ts';
 import {
+  DATA_TIMESTAMPS,
   NORTHMAN_INDICES_SEED,
   REFERENCE_MARKET_TICKERS,
   RISKRAY_TAXONOMY,
@@ -44,7 +45,13 @@ import {
   ensureEconomiaInitialized,
   getCountryDetail as getEconomiaCountryDetail,
 } from './economia/economiaService.ts';
-import { getIndicatorById as getEconomiaIndicatorById } from './economia/economiaStore.ts';
+import {
+  getGlobalTotals as getEconomiaGlobalTotals,
+  getIndicatorById as getEconomiaIndicatorById,
+  listCountries as listEconomiaCountries,
+  listProviders as listEconomiaProviders,
+  searchIndicators as searchEconomiaIndicators,
+} from './economia/economiaStore.ts';
 
 export interface SsrPagePayload {
   httpStatus: number;
@@ -175,87 +182,125 @@ export function buildRobotsTxt(origin: string): string {
     ['User-agent: Googlebot', 'Allow: /', ...privateDisallows],
     ['User-agent: Googlebot-Image', 'Allow: /', 'Disallow: /api/', 'Disallow: /paper/', 'Disallow: /settings'],
     ['User-agent: Bingbot', 'Allow: /', ...privateDisallows],
+    ['User-agent: BingPreview', 'Allow: /', ...privateDisallows],
     ['User-agent: Applebot', 'Allow: /', ...privateDisallows],
     ['User-agent: OAI-SearchBot', 'Allow: /', ...privateDisallows],
     ['User-agent: ChatGPT-User', 'Allow: /', ...privateDisallows],
     ['User-agent: PerplexityBot', 'Allow: /', ...privateDisallows],
-    ['User-agent: ClaudeBot', 'Allow: /', ...privateDisallows],
+    ['User-agent: Claude-SearchBot', 'Allow: /', ...privateDisallows],
+    ['User-agent: Claude-User', 'Allow: /', ...privateDisallows],
     ['User-agent: GPTBot', 'Disallow: /'],
     ['User-agent: CCBot', 'Disallow: /'],
     ['User-agent: Google-Extended', 'Disallow: /'],
     ['User-agent: anthropic-ai', 'Disallow: /'],
+    ['User-agent: ClaudeBot', 'Disallow: /'],
     ['User-agent: *', 'Allow: /', 'Allow: /assets/', 'Allow: /llms.txt', 'Allow: /llms-full.txt', ...privateDisallows],
   ];
 
   return [
     ...blocks.map((lines) => lines.join('\n')),
-    '',
     `Sitemap: ${origin}/sitemap.xml`,
     '',
   ].join('\n\n');
 }
 
-export async function buildDynamicSitemapXml(origin: string): Promise<string> {
-  const urls = new Map<string, { changefreq: string; priority: string; lastmod?: string }>();
-  const todayIso = new Date().toISOString().slice(0, 10);
+function toIsoDateOnly(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    return trimmed.slice(0, 10);
+  }
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return undefined;
+  return new Date(parsed).toISOString().slice(0, 10);
+}
 
-  const add = (path: string, changefreq: string, priority: string, lastmod = todayIso) => {
+export async function buildDynamicSitemapXml(origin: string): Promise<string> {
+  const urls = new Map<string, { lastmod?: string }>();
+  const indexSnapshotDate = toIsoDateOnly(DATA_TIMESTAMPS.referenceSnapshotIso);
+  const registrationDate = '2026-12-09';
+
+  const add = (path: string, lastmod?: string) => {
     const clean = path === '/' ? '/' : path.replace(/\/+$/, '');
     if (isNoIndexPath(clean)) return;
     if (!urls.has(clean)) {
-      urls.set(clean, { changefreq, priority, lastmod });
+      urls.set(clean, { lastmod: toIsoDateOnly(lastmod) });
     }
   };
 
-  // Core Public Platform Routes
-  add('/', 'hourly', '1.0');
-  add('/about', 'monthly', '0.9');
-  add('/founder', 'monthly', '0.9');
-  add('/markets', 'hourly', '0.9');
-  add('/news', 'hourly', '0.8');
-  add('/ipo', 'daily', '0.85');
-  add('/ipo/upcoming', 'daily', '0.82');
-  add('/ipo/calendar', 'daily', '0.8');
-  add('/ipo/library', 'weekly', '0.8');
-  add('/ipo/subscription', 'daily', '0.75');
-  add('/ipo/performance', 'weekly', '0.75');
-  add('/ipo/learning', 'monthly', '0.75');
-  add('/indices', 'daily', '0.8');
-  add('/index/defense', 'daily', '0.8');
-  add('/index/bank', 'daily', '0.8');
-  add('/index/it', 'daily', '0.8');
-  add('/research', 'daily', '0.8');
-  add('/shark-lens', 'daily', '0.8');
-  add('/analytics', 'daily', '0.8');
-  add('/riskray', 'weekly', '0.8');
-  add('/asset-intelligence', 'daily', '0.9');
-  add('/asset-intelligence/mutual-funds', 'daily', '0.8');
-  add('/asset-intelligence/etfs', 'daily', '0.8');
-  add('/asset-intelligence/debt', 'daily', '0.8');
-  add('/asset-intelligence/fixed-income', 'daily', '0.8');
-  add('/learning', 'weekly', '0.9');
-  add('/contact', 'monthly', '0.6');
-  add('/methodology', 'monthly', '0.7');
-  add('/editorial-standards', 'monthly', '0.7');
-  add('/privacy', 'yearly', '0.4');
-  add('/terms', 'yearly', '0.4');
-  add('/risk-disclosure', 'yearly', '0.5');
-  add('/legal', 'monthly', '0.5');
-  add('/legal/ai-disclosure', 'monthly', '0.4');
-  add('/legal/cookies', 'yearly', '0.4');
-  add('/legal/market-data', 'yearly', '0.4');
-  add('/legal/privacy-rights', 'yearly', '0.4');
-  add('/economia', 'daily', '0.9');
-  add('/economia/countries', 'daily', '0.85');
-  add('/economia/indicators', 'daily', '0.85');
-  add('/economia/compare', 'weekly', '0.8');
-  add('/economia/rankings', 'daily', '0.8');
-  add('/economia/developments', 'daily', '0.75');
-  add('/economia/sources', 'weekly', '0.75');
+  // Core Public Platform Routes (only verified lastmod dates; never fictional timestamps)
+  add('/');
+  add('/about', registrationDate);
+  add('/founder', registrationDate);
+  add('/markets');
+  add('/news');
+  add('/ipo');
+  add('/ipo/upcoming');
+  add('/ipo/calendar');
+  add('/ipo/library');
+  add('/ipo/subscription');
+  add('/ipo/performance');
+  add('/ipo/learning');
+  add('/indices', indexSnapshotDate);
+  add('/index/defense', indexSnapshotDate);
+  add('/index/bank', indexSnapshotDate);
+  add('/index/it', indexSnapshotDate);
+  add('/research');
+  add('/shark-lens');
+  add('/analytics');
+  add('/riskray');
+  add('/asset-intelligence');
+  add('/asset-intelligence/mutual-funds');
+  add('/asset-intelligence/etfs');
+  add('/asset-intelligence/debt');
+  add('/asset-intelligence/fixed-income');
+  add('/learning');
+  add('/contact');
+  add('/methodology');
+  add('/editorial-standards');
+  add('/privacy');
+  add('/terms');
+  add('/risk-disclosure');
+  add('/legal');
+  add('/legal/ai-disclosure');
+  add('/legal/cookies');
+  add('/legal/market-data');
+  add('/legal/privacy-rights');
+  add('/economia');
+  add('/economia/countries');
+  add('/economia/indicators');
+  add('/economia/compare');
+  add('/economia/rankings');
+  add('/economia/developments');
+  add('/economia/sources');
 
   // All Learning Academy Lessons
   for (const concept of COMPLETED_LEARNING_CONCEPTS) {
-    add(`/learning/${encodeURIComponent(concept.slug)}`, 'monthly', '0.75');
+    add(`/learning/${encodeURIComponent(concept.slug)}`);
+  }
+
+  // Only include genuinely populated Economia country/indicator pages (observationsCount > 0)
+  try {
+    ensureEconomiaInitialized();
+    const populatedCountries = listEconomiaCountries({ entityType: 'countries', sortBy: 'series' });
+    for (const c of populatedCountries) {
+      if (c.observationsCount > 0) {
+        add(`/economia/countries/${encodeURIComponent(c.slug)}`);
+      }
+      if (urls.size >= 500) break;
+    }
+    const populatedIndicators = searchEconomiaIndicators({
+      hasDataOnly: true,
+      page: 1,
+      pageSize: 60,
+    });
+    for (const item of populatedIndicators.results) {
+      if (item.indicator.observationsCount > 0) {
+        add(`/economia/indicators/${encodeURIComponent(item.indicator.id)}`);
+      }
+    }
+  } catch {
+    // Skip dynamic Economia entries gracefully if database is unavailable
   }
 
   // Indian Benchmark Indices, Global Benchmarks, Tracked Institutions & Multi-Asset Entities
@@ -291,31 +336,31 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
     );
 
     for (const idx of indianIdx?.items ?? []) {
-      add(`/markets/indices/${encodeURIComponent(idx.slug)}`, 'daily', '0.7');
+      add(`/markets/indices/${encodeURIComponent(idx.slug)}`);
     }
     for (const gIdx of globalIdx?.items ?? []) {
-      add(`/global/indices/${encodeURIComponent(gIdx.id)}`, 'daily', '0.7');
+      add(`/global/indices/${encodeURIComponent(gIdx.id)}`);
     }
     for (const st of indiaStocks?.items ?? []) {
-      add(`/stocks/${encodeURIComponent(st.nseSymbol || st.primarySymbol)}`, 'daily', '0.7');
+      add(`/stocks/${encodeURIComponent(st.nseSymbol || st.primarySymbol)}`);
     }
     for (const gst of globalStocks?.items ?? []) {
-      add(`/global/stocks/${encodeURIComponent(gst.symbol)}`, 'daily', '0.7');
+      add(`/global/stocks/${encodeURIComponent(gst.symbol)}`);
     }
     for (const mf of mfDir?.items ?? []) {
-      add(`/asset-intelligence/mutual-funds/${encodeURIComponent(mf.schemeCode)}`, 'daily', '0.65');
+      add(`/asset-intelligence/mutual-funds/${encodeURIComponent(mf.schemeCode)}`);
     }
     for (const etf of etfDir?.items ?? []) {
-      add(`/asset-intelligence/etfs/${encodeURIComponent(etf.symbol)}`, 'daily', '0.65');
+      add(`/asset-intelligence/etfs/${encodeURIComponent(etf.symbol)}`);
     }
     for (const d of debtDir?.items ?? []) {
-      add(`/asset-intelligence/debt/${encodeURIComponent(d.isin)}`, 'daily', '0.65');
+      add(`/asset-intelligence/debt/${encodeURIComponent(d.isin)}`);
     }
     for (const inst of sharkOverview?.us.institutionsTracked ?? []) {
-      add(`/shark-lens/institutions/${encodeURIComponent(inst.id)}`, 'weekly', '0.65');
+      add(`/shark-lens/institutions/${encodeURIComponent(inst.id)}`, inst.latestReportPeriod ?? undefined);
     }
     for (const article of newsFeed?.articles.slice(0, 25) ?? []) {
-      add(`/news/${encodeURIComponent(buildNewsArticleSlug(article))}`, 'daily', '0.7');
+      add(`/news/${encodeURIComponent(buildNewsArticleSlug(article))}`, article.publishedAt);
     }
   } catch {
     // Serve core & learning sitemap entries reliably even if optional caches fail
@@ -329,8 +374,6 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
         '  <url>',
         `    <loc>${escapeXml(loc)}</loc>`,
         meta.lastmod ? `    <lastmod>${escapeXml(meta.lastmod)}</lastmod>` : '',
-        `    <changefreq>${meta.changefreq}</changefreq>`,
-        `    <priority>${meta.priority}</priority>`,
         '  </url>',
       ]
         .filter(Boolean)
@@ -349,14 +392,16 @@ export async function buildDynamicSitemapXml(origin: string): Promise<string> {
 function renderNavHeaderHtml(): string {
   return `<header style="border-bottom:1px solid #22262b;padding-bottom:16px;margin-bottom:24px">
     <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#00d084;margin-bottom:8px">
-      NorthMan Analytics — Financial Intelligence Terminal
+      NorthMan Analytics — Financial Intelligence Terminal &amp; Economia
     </div>
     <nav aria-label="Primary NorthMan Analytics Navigation" style="display:flex;flex-wrap:wrap;gap:12px;font-size:14px">
       <a href="/" style="color:#e8ecef">Overview</a>
+      <a href="/economia" style="color:#e8ecef">Economia</a>
       <a href="/markets" style="color:#e8ecef">Markets</a>
       <a href="/indices" style="color:#e8ecef">Indices</a>
       <a href="/research" style="color:#e8ecef">Company Research</a>
       <a href="/asset-intelligence" style="color:#e8ecef">Asset Intelligence</a>
+      <a href="/ipo" style="color:#e8ecef">IPO Centre</a>
       <a href="/shark-lens" style="color:#e8ecef">Shark Lens</a>
       <a href="/riskray" style="color:#e8ecef">RiskRay</a>
       <a href="/news" style="color:#e8ecef">Market News</a>
@@ -372,6 +417,9 @@ function renderFooterLinksHtml(): string {
     <nav aria-label="NorthMan Footer Navigation" style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px">
       <a href="/about" style="color:#9da5ae">About NorthMan</a>
       <a href="/founder" style="color:#9da5ae">Founder — Manas Shukla</a>
+      <a href="/economia" style="color:#9da5ae">NorthMan Economia</a>
+      <a href="/indices" style="color:#9da5ae">NorthMan Indices</a>
+      <a href="/riskray" style="color:#9da5ae">RiskRay</a>
       <a href="/methodology" style="color:#9da5ae">Methodology</a>
       <a href="/editorial-standards" style="color:#9da5ae">Editorial Standards</a>
       <a href="/risk-disclosure" style="color:#9da5ae">Risk Disclosure</a>
@@ -440,13 +488,15 @@ function renderAboutHtml(): string {
       </ul>
     </section>
     <section style="margin:20px 0">
-      <h2>Platform Capabilities</h2>
+      <h2>Platform Ecosystem &amp; Products</h2>
       <ul>
-        <li><a href="/markets" style="color:#00d084">Indian &amp; Global Equity Monitor</a>: Listed NSE/BSE universe coverage alongside US, European, and Asian equity markets with dual-currency INR equivalents.</li>
-        <li><a href="/indices" style="color:#00d084">Proprietary Sector Indices</a>: NorthMan Defense Index, Bank Index, and IT Index with constituent weights and benchmark comparisons.</li>
+        <li><a href="/markets" style="color:#00d084">NorthMan Terminal — Indian &amp; Global Equity Monitor</a>: Listed NSE/BSE universe coverage alongside US, European, and Asian equity markets with dual-currency INR equivalents.</li>
+        <li><a href="/economia" style="color:#00d084">NorthMan Economia — Global Economic Observatory</a>: Official macroeconomic indicators, country profiles, side-by-side comparisons, and rankings from World Bank, IMF, Eurostat, UN SDG, WHO GHO, ILOSTAT, and OECD (with credential-gated and planned sources labeled honestly).</li>
+        <li><a href="/indices" style="color:#00d084">Proprietary Sector Indices</a>: NorthMan Defense Index (36 constituents), NorthMan Bank Index (18 constituents), and NorthMan IT Index (13 constituents) with constituent weights and benchmark comparisons.</li>
         <li><a href="/asset-intelligence" style="color:#00d084">Multi-Asset Intelligence</a>: AMFI Mutual Funds, Exchange-Traded Funds (Price vs iNAV), ISIN-level Debt Securities (exact DCF/YTM/Duration/DV01), and Sovereign Yield Curves.</li>
         <li><a href="/shark-lens" style="color:#00d084">Shark Lens Institutional Intelligence</a>: India FII/DII flows, exchange bulk/block deals, AMFI disclosures, and SEC Form 13F institutional holdings.</li>
-        <li><a href="/riskray" style="color:#00d084">RiskRay Diagnostics</a>: Structured multi-factor risk intelligence across equities, funds, ETFs, and fixed-income instruments.</li>
+        <li><a href="/ipo" style="color:#00d084">IPO Intelligence Centre</a>: Source-backed Indian Mainboard and SME IPO research linking to official SEBI, NSE, BSE, and registrar sources with zero grey-market (GMP) data.</li>
+        <li><a href="/riskray" style="color:#00d084">RiskRay Diagnostics</a>: Three-layer multi-factor risk intelligence across equities, funds, ETFs, and fixed-income instruments.</li>
         <li><a href="/learning" style="color:#00d084">Learning Academy</a>: ${LEARNING_COVERAGE_MANIFEST.completedLessonsCount} structured financial lessons covering formulas, analogies, worked calculations, and risk interpretation.</li>
       </ul>
     </section>
@@ -852,15 +902,17 @@ async function renderHomeOverviewHtml(): Promise<string> {
     ${renderIndexSummaryTable('NorthMan Proprietary Sector Indices', indexBlocks)}
     ${renderIndexSummaryTable('Benchmark Market Pulse', benchmarkItems)}
     <section style="margin:20px 0">
-      <h2>Core Research Workspaces</h2>
+      <h2>Core Products &amp; Research Workspaces</h2>
       <ul>
+        <li><a href="/economia" style="color:#00d084">NorthMan Economia</a> — Global economic observatory indexing official World Bank, IMF, Eurostat, UN SDG, WHO GHO, ILOSTAT, and OECD indicators, country profiles, comparisons, and rankings.</li>
         <li><a href="/markets" style="color:#00d084">Indian &amp; Global Markets</a> — Equities, sector performance, benchmarks, and market breadth.</li>
         <li><a href="/research" style="color:#00d084">Company Research Screener</a> — Financial statements, capital efficiency (ROE/ROCE), and peer valuation comparisons.</li>
         <li><a href="/asset-intelligence" style="color:#00d084">Multi-Asset Intelligence</a> — <a href="/asset-intelligence/mutual-funds" style="color:#00d084">Mutual Funds</a>, <a href="/asset-intelligence/etfs" style="color:#00d084">ETFs</a>, <a href="/asset-intelligence/debt" style="color:#00d084">Debt ISINs</a>, and <a href="/asset-intelligence/fixed-income" style="color:#00d084">Fixed Income Yield Curves</a>.</li>
+        <li><a href="/ipo" style="color:#00d084">IPO Intelligence Centre</a> — Source-backed Indian Mainboard and SME IPO dossiers linked to official SEBI, NSE, BSE, and registrar sources.</li>
         <li><a href="/shark-lens" style="color:#00d084">Shark Lens Institutional Tracker</a> — FII/DII flows, exchange bulk/block deals, AMFI disclosures, and SEC Form 13F filings.</li>
         <li><a href="/riskray" style="color:#00d084">RiskRay Risk Intelligence</a> — Multi-layer financial integrity, balance sheet, and duration risk decomposition.</li>
         <li><a href="/news" style="color:#00d084">Categorized Market News</a> — Live RSS headlines across Indian markets, economy, and companies.</li>
-        <li><a href="/about" style="color:#00d084">About NorthMan Analytics</a> — Mission, methodology transparency, and Udyam registration (${escapeHtml(NORTHMAN_ORGANIZATION_FACTS.udyamRegistrationNumber)}).</li>
+        <li><a href="/about" style="color:#00d084">About NorthMan Analytics</a> — Mission, product ecosystem, methodology transparency, and Udyam registration (${escapeHtml(NORTHMAN_ORGANIZATION_FACTS.udyamRegistrationNumber)}).</li>
       </ul>
     </section>
     ${renderIndexSummaryTable('Featured Learning Academy Lessons', featuredLessons)}
@@ -1201,6 +1253,80 @@ async function renderDirectoryListHtml(
     <h1>Debt Securities &amp; Bond ISIN Analytics</h1>
     <p>Exact bond DCF cashflows, yield to maturity (YTM), Macaulay and Modified Duration, Convexity, DV01, and yield-shock analysis across Indian G-Secs, SDLs, T-Bills, and Corporate NCDs.</p>
     ${items.length > 0 ? renderIndexSummaryTable('Indexed Debt ISINs', items) : ''}
+  `);
+}
+
+function renderEconomiaHubHtml(pathname: string, meta: RouteSeoMetadata): string {
+  let totals: ReturnType<typeof getEconomiaGlobalTotals> | null = null;
+  let providers: ReturnType<typeof listEconomiaProviders> = [];
+  let sampleCountries: ReturnType<typeof listEconomiaCountries> = [];
+
+  try {
+    ensureEconomiaInitialized();
+    totals = getEconomiaGlobalTotals();
+    providers = listEconomiaProviders();
+    if (pathname === '/economia' || pathname === '/economia/countries') {
+      sampleCountries = listEconomiaCountries({ entityType: 'countries', sortBy: 'series' }).slice(0, 15);
+    }
+  } catch {
+    // Graceful fallback if Economia SQLite DB is temporarily unavailable
+  }
+
+  const navLinks = `<nav aria-label="NorthMan Economia Navigation" style="display:flex;flex-wrap:wrap;gap:12px;margin:14px 0;font-size:14px">
+    <a href="/economia" style="color:#00d084">Economia Overview</a>
+    <a href="/economia/countries" style="color:#00d084">Countries</a>
+    <a href="/economia/indicators" style="color:#00d084">Indicators</a>
+    <a href="/economia/compare" style="color:#00d084">Compare</a>
+    <a href="/economia/rankings" style="color:#00d084">Rankings</a>
+    <a href="/economia/developments" style="color:#00d084">Releases &amp; Updates</a>
+    <a href="/economia/sources" style="color:#00d084">Official Sources</a>
+  </nav>`;
+
+  const liveCountsHtml = totals
+    ? `<section style="margin:18px 0"><h2>Current Verified Catalogue Counts</h2><ul>
+        <li><strong>Registered Data Providers:</strong> ${totals.providersTotal} (${totals.providersLive} live / operational)</li>
+        <li><strong>Countries Tracked:</strong> ${totals.countriesCount.toLocaleString('en-IN')}</li>
+        <li><strong>Datasets Indexed:</strong> ${totals.datasetsCount.toLocaleString('en-IN')}</li>
+        <li><strong>Indicators Catalogued:</strong> ${totals.indicatorsCount.toLocaleString('en-IN')}</li>
+        <li><strong>Time Series Stored:</strong> ${totals.seriesCount.toLocaleString('en-IN')}</li>
+        <li><strong>Observations Persisted:</strong> ${totals.observationsCount.toLocaleString('en-IN')}</li>
+      </ul></section>`
+    : '';
+
+  const providersHtml =
+    (pathname === '/economia' || pathname === '/economia/sources') && providers.length > 0
+      ? renderIndexSummaryTable(
+          'Official Statistical Providers & Availability Status',
+          providers.map((p) => ({
+            label: p.name,
+            value: p.status.replace(/_/g, ' '),
+            sub: p.licenseLabel,
+          }))
+        )
+      : '';
+
+  const countriesHtml =
+    sampleCountries.length > 0
+      ? renderIndexSummaryTable(
+          'Featured Countries on NorthMan Economia',
+          sampleCountries.map((c) => ({
+            label: c.name,
+            value: `${c.seriesCount} series · ${c.observationsCount} observations`,
+            sub: c.region || c.entityType,
+            href: `/economia/countries/${encodeURIComponent(c.slug)}`,
+          }))
+        )
+      : '';
+
+  return wrapSsrMain(`
+    <nav aria-label="Breadcrumb"><a href="/" style="color:#00d084">NorthMan Analytics</a> &rsaquo; <a href="/economia" style="color:#00d084">NorthMan Economia</a></nav>
+    <h1>${escapeHtml(meta.title)}</h1>
+    <p>${escapeHtml(meta.description)}</p>
+    <p><strong>NorthMan Economia</strong> is a product of <a href="/about" style="color:#00d084">NorthMan Analytics</a> focused on official global macroeconomic statistics with strict entity separation (sovereign countries vs territories vs regional aggregates), explicit licensing disclosures, and source attribution.</p>
+    ${navLinks}
+    ${liveCountsHtml}
+    ${countriesHtml}
+    ${providersHtml}
   `);
 }
 
@@ -1945,7 +2071,6 @@ export async function buildSsrPagePayload(
         `),
       };
     case '/economia':
-    case '/economia/intro':
     case '/economia/countries':
     case '/economia/indicators':
     case '/economia/compare':
@@ -1955,12 +2080,7 @@ export async function buildSsrPagePayload(
       return {
         httpStatus: 200,
         meta,
-        bodyHtml: wrapSsrMain(`
-          <nav aria-label="Breadcrumb"><a href="/" style="color:#00d084">Home</a> &rsaquo; <a href="/economia" style="color:#00d084">NorthMan Economia</a></nav>
-          <h1>${escapeHtml(meta.title)}</h1>
-          <p>${escapeHtml(meta.description)}</p>
-          <p>Official global macroeconomic data sourced from World Bank, IMF, ILOSTAT, WHO, UN Statistics, Eurostat, and OECD with strict entity separation and source attribution.</p>
-        `),
+        bodyHtml: renderEconomiaHubHtml(cleanPath, meta),
       };
     default:
       return {
@@ -1984,8 +2104,8 @@ export function injectSsrPayloadIntoHtmlTemplate(
   const jsonLdStr =
     seo.jsonLd.length > 0
       ? JSON.stringify(seo.jsonLd.length === 1 ? seo.jsonLd[0] : seo.jsonLd).replace(
-          /<\//g,
-          '<\\/'
+          /</g,
+          '\\u003c'
         )
       : '';
 

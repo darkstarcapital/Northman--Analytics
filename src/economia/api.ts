@@ -255,7 +255,14 @@ export function getEconomiaCampaignAudit(token: string, campaignId?: string, sig
 
 export function startEconomiaCampaign(
   token: string,
-  options: { profile: EconomiaCampaignProfile; maxTasks?: number; maxCatalog?: number; unpopulatedOnly?: boolean }
+  options: {
+    profile: EconomiaCampaignProfile;
+    maxTasks?: number;
+    maxCatalog?: number;
+    batchSize?: number;
+    continuous?: boolean;
+    unpopulatedOnly?: boolean;
+  }
 ) {
   return ecoAdminFetch<{ accepted: boolean; campaignId?: string | null }>(
     '/admin/campaign/start',
@@ -286,4 +293,55 @@ export function cancelEconomiaCampaign(token: string, campaignId?: string) {
     token,
     { method: 'POST', body: campaignId ? { campaignId } : {} }
   );
+}
+
+export function retryEconomiaCampaignFailures(token: string, campaignId?: string) {
+  return ecoAdminFetch<{
+    accepted: boolean;
+    campaignId: string;
+    resetCount: number;
+    permanentSkippedCount: number;
+  }>('/admin/campaign/retry-failures', token, {
+    method: 'POST',
+    body: campaignId ? { campaignId } : {},
+  });
+}
+
+export function getEconomiaCampaignHistory(token: string, limit = 30, signal?: AbortSignal) {
+  return ecoAdminFetch<{ campaigns: EconomiaCampaignRecord[] }>(
+    `/admin/campaign/history?limit=${limit}`,
+    token,
+    { signal }
+  );
+}
+
+export async function downloadEconomiaCampaignAudit(token: string, campaignId?: string): Promise<void> {
+  const sp = new URLSearchParams({ download: '1' });
+  if (campaignId) sp.set('campaignId', campaignId);
+  const res = await fetch(`${API_BASE}/admin/campaign/audit?${sp.toString()}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+    },
+  });
+  if (!res.ok) {
+    let msg = `Audit download failed (${res.status})`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body?.error) msg = body.error;
+    } catch {
+      // keep default msg
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `northman-economia-audit-${dateStr}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }

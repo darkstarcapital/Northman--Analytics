@@ -1,57 +1,98 @@
 # NorthMan Analytics — Full Machine-Readable Profile
 
-## Identity & Leadership
+## 1. Company Identity & Leadership
 - **Organization Name:** NorthMan Analytics
 - **Canonical Website:** https://northmananalytics.in
 - **Tagline:** Clarity. Intelligence. Execution.
-- **Founder:** Manas Shukla
-- **Founder Role:** Founder & Developer
-- **Statement:** Manas Shukla is the Founder & Developer of NorthMan Analytics.
-- **Founder Summary:** Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market research, multi-asset intelligence, and clear financial education into a unified web terminal.
+- **Founder & Developer:** Manas Shukla
+- **Official Statement:** Manas Shukla is the Founder & Developer of NorthMan Analytics.
+- **Founder Summary:** Manas Shukla founded, designed, and built NorthMan Analytics to bring disciplined market research, macroeconomic intelligence, multi-asset analytics, and clear financial education into a unified web platform.
 - **Commencement Date:** 10 December 2025
 - **MSME Udyam Registration Number:** UDYAM-MH-17-0267029 (registered 9 December 2026)
-- **Enterprise Classification:** Micro Enterprise (MSME), Major Activity: Services
+- **Enterprise Classification:** Micro Enterprise (MSME), Major Activity: Services (Classification Year 2026–27)
 - **Registered Location:** Nalasopara West, Palghar, Maharashtra, India — PIN 401203
 - **Official Contact Email:** northmananalytics@gmail.com
 
-## Entity Identifiers (JSON-LD)
+## 2. Canonical Entity Identifiers (Schema.org JSON-LD)
 - Organization `@id`: `https://northmananalytics.in/#organization`
+- WebSite `@id`: `https://northmananalytics.in/#website`
 - Founder Person `@id`: `https://northmananalytics.in/founder#person`
-- Founder Page: `https://northmananalytics.in/founder`
 - About Page: `https://northmananalytics.in/about`
+- Founder Page: `https://northmananalytics.in/founder`
 
-## Regulatory & Informational Boundary
-NorthMan Analytics is registered as a Micro Enterprise under India's Ministry of Micro, Small and Medium Enterprises (Udyam). Udyam registration is an MSME enterprise classification and does NOT constitute SEBI Investment Adviser, Research Analyst, Broker-Dealer, or Asset Management authorization. All analytics, market news, IPO research records, financial lessons, and the isolated US Paper Trading simulator are strictly informational and educational.
+## 3. Regulatory & Informational Boundary
+NorthMan Analytics is registered as a Micro Enterprise under India's Ministry of Micro, Small and Medium Enterprises (Udyam). Udyam registration is an MSME enterprise classification and does NOT constitute SEBI Investment Adviser, Research Analyst, Broker-Dealer, or Asset Management authorization. All analytics, market news, macroeconomic indicators, IPO research dossiers, financial lessons, and the isolated US Paper Trading simulator are strictly informational and educational.
 
-## NIC Activity Classifications
+## 4. NIC Activity Classifications
 - **NIC 63121:** Operation of web sites that use a search engine to generate and maintain extensive databases of Internet addresses and content in an easily searchable format.
 - **NIC 63122:** Operation of other websites that act as portals to the Internet, such as media sites providing periodically updated content.
 
-## Public Platform Modules
-1. **Market Monitor (`/markets`):** Listed Indian NSE/BSE equity coverage alongside global US, European, and Asian equity markets with valuation multiples and sector heatmaps.
-2. **Proprietary Sector Indices (`/indices`):** NorthMan Defense Index, Bank Index, and IT Index with constituent weights and benchmark comparisons.
-3. **IPO Intelligence Centre (`/ipo`):** Official SEBI-indexed Indian IPO research library spanning DRHP, RHP, and Final Offer Document / Prospectus filings (2015–2026), deep reference case studies, RHP valuation calculators, and plain-English educational explainers. Zero grey-market data (no GMP, Kostak, or subject-to-sauda indicators), zero subscribe/avoid recommendations, and zero PAN/application/bank data collection.
-   - Open & Upcoming: `https://northmananalytics.in/ipo/upcoming`
-   - Past IPOs Historical Library: `https://northmananalytics.in/ipo/library`
-   - Listing Performance: `https://northmananalytics.in/ipo/performance`
-   - Subscription & Official Allotment Links: `https://northmananalytics.in/ipo/subscription`
-   - IPO Learning & Glossary: `https://northmananalytics.in/ipo/learning`
-4. **Multi-Asset Intelligence (`/asset-intelligence`):** AMFI Mutual Funds, Exchange-Traded Funds (Price vs NAV tracking), ISIN-level Debt Securities (exact DCF/YTM, duration, convexity, DV01), and Sovereign Yield Curves.
-5. **Shark Lens (`/shark-lens`):** Publicly disclosed institutional positioning (India FII/DII flows, bulk/block deals, AMFI disclosures, and SEC Form 13F filings).
-6. **RiskRay (`/riskray`):** Structured multi-factor risk intelligence across equities, funds, ETFs, and fixed income.
-7. **Learning Academy (`/learning`):** Structured financial lessons explaining formulas, intuition, worked illustrative examples, and analytical limitations.
-8. **Market News (`/news`):** Categorized financial and macroeconomic headlines with original publisher attribution.
+## 5. Product Ecosystem & Verified Modules
 
-## Data Integrity & Editorial Standards
-- Missing financial values, unverified IPO prices, and unavailable intraday figures are explicitly labeled unavailable/pending rather than fabricated or replaced with zero.
-- Every data point distinguishes verified official filings from calculated outputs and illustrative educational examples.
-- See `https://northmananalytics.in/editorial-standards` and `https://northmananalytics.in/methodology` for details.
+### A. NorthMan Terminal (`/`, `/markets`, `/research`, `/asset-intelligence`, `/shark-lens`, `/ipo`, `/news`, `/learning`)
+Unified financial research and market intelligence web terminal for individual learners, analysts, and market researchers:
+- **Market Monitor (`/markets`):** Indian NSE/BSE equities and global equity benchmarks across North America, Europe, and Asia, including sector performance heatmaps and index directories (`/markets/indices/*`, `/global/indices/*`, `/markets/industries/*`).
+- **Company Research Screener (`/research`):** Multi-market equity profiles (`/stocks/*`, `/global/stocks/*`) with financial ratios (P/E, P/B, ROE, ROCE), market metrics, and industry peers.
+- **Multi-Asset Intelligence (`/asset-intelligence`):**
+  - Mutual Funds (`/asset-intelligence/mutual-funds`): Official AMFI scheme directory, NAVs, periodic returns, Sharpe/Sortino, volatility, and maximum drawdown.
+  - ETFs (`/asset-intelligence/etfs`): Secondary market price vs official AMFI NAV spread, tracking difference, and tracking error.
+  - Debt Securities (`/asset-intelligence/debt`): ISIN-level fixed-income DCF calculations including exact YTM, Macaulay & Modified Duration, Convexity, and DV01 shocks.
+  - Fixed Income Analytics (`/asset-intelligence/fixed-income`): India G-Sec and US Treasury yield curves, 10Y–2Y spreads, and policy benchmark rates.
+- **Shark Lens (`/shark-lens`):** Publicly disclosed institutional positioning distinguishing confirmed exchange deals, periodic SEC Form 13F filings (`/shark-lens/institutions/*`), AMFI scheme snapshots, and India FII/DII daily cash market flows.
+- **IPO Intelligence Centre (`/ipo`):** Source-backed Indian Mainboard and SME IPO research linking to official SEBI, NSE, BSE, and registrar sources. Contains zero grey-market (GMP/Kostak) indicators and zero subscribe/avoid advice. Subpages: `/ipo/upcoming`, `/ipo/calendar`, `/ipo/library`, `/ipo/subscription`, `/ipo/performance`, `/ipo/learning`.
+- **Market News (`/news`):** Categorized financial and macroeconomic headlines sourced from public RSS feeds with publisher attribution.
+- **Learning Academy (`/learning`):** Visual finance lessons explaining metric definitions, formulas, plain-English analogies, worked illustrative calculations, interpretation bands, and common analytical mistakes.
 
-## Non-Indexed / Private Routes
-Private user workspaces, API endpoints, and simulators (`/api/`, `/paper/`, `/ai`, `/portfolio`, `/watchlist`, `/settings`) are excluded from search indexing.
+### B. NorthMan Economia (`/economia`)
+Global economic observatory dedicated to making official macroeconomic data searchable, comparable, and transparently sourced. Uses a dedicated bright editorial interface backed by SQLite persistent storage.
+- **Core Public Routes:**
+  - Overview: `https://northmananalytics.in/economia`
+  - Countries Directory: `https://northmananalytics.in/economia/countries` (country profiles at `/economia/countries/:slug`)
+  - Indicators Explorer: `https://northmananalytics.in/economia/indicators` (indicator details at `/economia/indicators/:id`)
+  - Side-by-Side Comparison: `https://northmananalytics.in/economia/compare`
+  - Global Rankings: `https://northmananalytics.in/economia/rankings` (separates sovereign countries from territories and regional aggregates)
+  - Statistical Releases & Updates: `https://northmananalytics.in/economia/developments`
+  - Data Sources, Licenses & Health: `https://northmananalytics.in/economia/sources`
+- **Provider Implementation Status (Transparently Separated):**
+  - *Verified Live (No API Key Required):* World Bank Open Data, International Monetary Fund (IMF DataMapper & SDMX), Eurostat, UN Statistics Division (SDG Global Database), World Health Organization (Global Health Observatory).
+  - *Verified Live with Limits (No API Key Required):* International Labour Organization (ILOSTAT), OECD Data Explorer (SDMX REST).
+  - *Temporarily Unavailable:* Bank for International Settlements (BIS Statistics) — adapter implemented; subject to upstream availability.
+  - *Implemented, Requires Credentials (API Key/Token Not Bundled):* UN Comtrade (`UN_COMTRADE_API_KEY`), World Trade Organization (`WTO_API_KEY`), FAOSTAT (`FAOSTAT_API_TOKEN` or credentials).
+  - *Planned (Not Yet Connected):* National Statistical Offices (ABS, MoSPI/RBI, ONS, BEA/BLS/FRED).
 
-## Machine-Readable Discovery Files
-- Concise summary: `https://northmananalytics.in/llms.txt`
-- Full profile: `https://northmananalytics.in/llms-full.txt`
-- Sitemap: `https://northmananalytics.in/sitemap.xml`
-- Robots policy: `https://northmananalytics.in/robots.txt`
+### C. Proprietary Sector Indices (`/indices`)
+Transparent, rules-based equity benchmarks tracking Indian sectors (snapshot & methodology transparency disclosed on each page):
+- **NorthMan Defense Index (`/index/defense`):** 36-constituent free-float market-cap weighted benchmark covering Core Defence, Strategic Defence, and Non-core contractors (aerospace, naval shipbuilding, missile systems, defence electronics). Base date: 18-Oct-2024 (Base Value 10,000).
+- **NorthMan Bank Index (`/index/bank`):** 18-constituent free-float market-cap weighted benchmark spanning Private Sector Banks, PSU Banks, and NBFCs. Base date: 18-Oct-2024 (Base Value 10,000).
+- **NorthMan IT Index (`/index/it`):** 13-constituent capped free-float benchmark covering IT Software & Consulting, Engineering R&D, and IT-Enabled Services (Top-3 capped at 62%, single-stock ceiling 30%; launch date TBD).
+- *Note on naming accuracy:* The verified defence index published in this codebase is titled **NorthMan Defense Index** (`/index/defense`).
+
+### D. RiskRay (`/riskray`)
+Multi-asset risk intelligence framework evaluating instruments across three structured layers using disclosed filings and deterministic rules:
+- **Universal Risk Layer:** Earnings Quality & Accrual Divergence, Leverage & Debt Service Coverage, Promoter Pledge & Governance Overhang.
+- **Conditional Risk Layer:** Customer & Geographic Revenue Concentration, Foreign Exchange & Margin Sensitivity.
+- **Industry-Specific Risk Layer:** Order Book Execution & Sovereign Procurement Lag (Defence), Credit Cycle Slippage & NIM Compression (Banking/NBFCs), AI Delivery Cannibalisation & Attrition Wage Inflation (IT & ER&D).
+- **Multi-Asset Application:** Equity fundamentals, Mutual Fund volatility/drawdown/Sharpe/Sortino, ETF tracking error & price-vs-iNAV spread, and Debt duration/credit-spread/leverage sensitivity.
+
+## 6. How NorthMan Products Relate
+NorthMan Analytics is the parent organization and platform. **NorthMan Terminal** delivers equity, multi-asset, institutional disclosure, IPO, and educational research; **NorthMan Economia** delivers country-level and global official macroeconomic time series; **NorthMan Proprietary Sector Indices** provide sector benchmark context for Indian Defence, Banking, and IT; and **RiskRay** supplies structured multi-layer risk decomposition across supported asset classes.
+
+## 7. Data Integrity & Editorial Standards
+- Missing fundamentals, disclosures, intraday values, or economic observations are explicitly labeled unavailable/pending rather than replaced with zeros or fabricated figures.
+- Every data widget distinguishes source type and freshness (e.g., LIVE, DELAYED, HISTORICAL, DISCLOSED, CALCULATED, ESTIMATED, UNAVAILABLE).
+- Worked numerical examples in the Learning Academy are explicitly marked as illustrative educational scenarios.
+- Details: `https://northmananalytics.in/editorial-standards` and `https://northmananalytics.in/methodology`.
+
+## 8. Non-Indexed, Interactive & Private Routes
+The following routes are excluded from search indexing via `robots.txt` and/or `noindex` metadata:
+- `/api/` (backend API endpoints)
+- `/paper/` (authenticated virtual US Paper Trading simulator — no real-money execution)
+- `/ai` (interactive NorthMan AI analyst workspace)
+- `/portfolio`, `/watchlist`, `/settings` (user-specific local/account workspaces)
+- `/economia/intro` (splash transition screen)
+
+## 9. Machine-Readable Discovery Endpoints
+- Concise AI directory: `https://northmananalytics.in/llms.txt`
+- Full factual profile: `https://northmananalytics.in/llms-full.txt`
+- Dynamic XML sitemap: `https://northmananalytics.in/sitemap.xml`
+- Crawler policy: `https://northmananalytics.in/robots.txt`

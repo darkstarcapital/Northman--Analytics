@@ -1,10 +1,10 @@
 # NorthMan Analytics
 
-> Financial research, multi-asset intelligence, Indian IPO archive, proprietary sector indices, institutional disclosure verification, RiskRay diagnostics, and financial education.
+> Independent financial intelligence, macroeconomic observatory, proprietary sector indices, multi-asset research, RiskRay diagnostics, and financial education platform built in India.
 
 - **Company:** NorthMan Analytics
-- **Founder:** Manas Shukla
-- **Role:** Founder & Developer
+- **Tagline:** Clarity. Intelligence. Execution.
+- **Founder:** Manas Shukla (Founder & Developer)
 - **Statement:** Manas Shukla is the Founder & Developer of NorthMan Analytics.
 - **Website:** https://northmananalytics.in
 - **Founder Profile:** https://northmananalytics.in/founder
@@ -14,21 +14,31 @@
 - **Regulatory Notice:** Informational and educational platform only. Udyam registration is an MSME classification and does NOT constitute SEBI Investment Adviser, Research Analyst, Broker-Dealer, or Asset Management authorization.
 
 ## Extended Reference
-- [Full Machine-Readable Profile](https://northmananalytics.in/llms-full.txt): Complete factual description of NorthMan Analytics, its founder Manas Shukla, platform modules, data integrity standards, and public pages.
+- [Full Machine-Readable Profile](https://northmananalytics.in/llms-full.txt): Detailed factual reference covering company identity, NorthMan Terminal, NorthMan Economia (with live vs credential-gated/planned data sources), proprietary indices, RiskRay, IPO Intelligence Centre, Shark Lens, Multi-Asset Intelligence, Learning Academy, and data integrity standards.
 
-## Key Public Pages
-- [Founder — Manas Shukla](https://northmananalytics.in/founder): Manas Shukla is the Founder & Developer of NorthMan Analytics. Verified facts and official links.
-- [About NorthMan Analytics](https://northmananalytics.in/about): Official company profile, Founder & Developer Manas Shukla, MSME Udyam registration, and regulatory boundary.
-- [IPO Intelligence Centre](https://northmananalytics.in/ipo): Official SEBI-indexed Indian IPO research archive (Mainboard & SME, DRHP/RHP/Prospectus filings, zero GMP/Kostak data).
-- [Open & Upcoming IPOs](https://northmananalytics.in/ipo/upcoming): Active pipeline separating RHP and DRHP filings from confirmed bidding dates.
-- [Past IPOs Archive](https://northmananalytics.in/ipo/library): Year-wise searchable historical Indian IPO archive.
-- [Markets & Equities](https://northmananalytics.in/markets): Indian NSE/BSE and global equity monitor with sector heatmaps.
-- [Proprietary Indices](https://northmananalytics.in/indices): NorthMan Defense, Bank, and IT sector indices.
-- [Multi-Asset Intelligence](https://northmananalytics.in/asset-intelligence): AMFI Mutual Funds, ETFs, ISIN-level Debt DCF valuations, and sovereign yield curves.
-- [Shark Lens](https://northmananalytics.in/shark-lens): Public institutional disclosures (FII/DII flows, bulk/block deals, SEC Form 13F).
-- [RiskRay](https://northmananalytics.in/riskray): Multi-factor risk diagnostics.
-- [Learning Academy](https://northmananalytics.in/learning): Structured financial literacy lessons and glossary.
-- [Methodology](https://northmananalytics.in/methodology): Calculation and analytical methodology.
-- [Editorial & Data Integrity Standards](https://northmananalytics.in/editorial-standards): Zero-fabrication and provenance standards.
+## Core Products & Public Modules
+- [NorthMan Terminal — Overview](https://northmananalytics.in/): Unified multi-asset financial research workspace spanning Indian (NSE/BSE) and global equities, benchmarks, news, and analytics.
+- [NorthMan Economia — Global Economic Observatory](https://northmananalytics.in/economia): Macroeconomic data platform aggregating official indicators, country profiles, cross-country comparisons, and rankings from World Bank, IMF, Eurostat, UN SDG, WHO GHO, ILOSTAT, and OECD (plus credential-gated and planned providers transparently labeled).
+- [Economia Countries Directory](https://northmananalytics.in/economia/countries): Sovereign countries, territories, and regional aggregates kept strictly separated in rankings and summaries.
+- [Economia Indicators Explorer](https://northmananalytics.in/economia/indicators): Searchable official macroeconomic, labour, inflation, trade, demographic, and health indicators with unit and source metadata.
+- [Economia Data Sources & Health](https://northmananalytics.in/economia/sources): Live provider availability, license classification, attribution requirements, and credential status.
+- [Proprietary Sector Indices](https://northmananalytics.in/indices): Rules-based sector benchmarks tracked in the platform — NorthMan Defense Index, NorthMan Bank Index, and NorthMan IT Index.
+- [NorthMan Defense Index](https://northmananalytics.in/index/defense): 36-constituent free-float market-cap weighted benchmark tracking Indian aerospace, defence electronics, naval shipbuilding, and strategic defence contractors.
+- [NorthMan Bank Index](https://northmananalytics.in/index/bank): 18-constituent benchmark spanning Indian private sector banks, PSU banks, and systemically important NBFCs.
+- [NorthMan IT Index](https://northmananalytics.in/index/it): 13-constituent capped free-float benchmark covering Indian IT services, consulting, ER&D, and ITES leaders.
+- [RiskRay — Risk Intelligence Framework](https://northmananalytics.in/riskray): Three-layer multi-asset risk framework (Universal, Conditional, and Industry-Specific factors) using deterministic rules and disclosed filings.
+- [Indian & Global Markets](https://northmananalytics.in/markets): NSE/BSE and global equity monitor with sector heatmaps and index directories.
+- [Company Research Screener](https://northmananalytics.in/research): Multi-market equity screening with financial ratios and peer valuation comparisons.
+- [Multi-Asset Intelligence](https://northmananalytics.in/asset-intelligence): AMFI Mutual Funds, ETFs (Price vs NAV), ISIN-level Debt DCF/YTM/Duration/DV01 valuations, and sovereign yield curves.
+- [Shark Lens](https://northmananalytics.in/shark-lens): Publicly disclosed institutional positioning (India FII/DII flows, bulk/block deals, AMFI disclosures, and SEC Form 13F filings).
+- [IPO Intelligence Centre](https://northmananalytics.in/ipo): Source-backed Indian Mainboard and SME IPO research with DRHP/RHP/Prospectus links and zero grey-market (GMP) data.
+- [Learning Academy](https://northmananalytics.in/learning): Structured visual finance lessons covering valuation multiples, fund ratios, bond DCF math, and RiskRay diagnostics.
+- [Market News](https://northmananalytics.in/news): Categorized financial and macroeconomic headlines with original publisher attribution.
+
+## Company & Trust Pages
+- [About NorthMan Analytics](https://northmananalytics.in/about): Official company profile, product ecosystem, founder, MSME Udyam registration, and regulatory boundary.
+- [Founder — Manas Shukla](https://northmananalytics.in/founder): Verified founder facts and official links.
+- [Methodology](https://northmananalytics.in/methodology): Index construction, bond DCF conventions, and analytical calculation methodology.
+- [Editorial & Data Integrity Standards](https://northmananalytics.in/editorial-standards): Zero-fabrication policy and freshness provenance taxonomy.
 - [Contact](https://northmananalytics.in/contact): Official contact details.
-- [Legal Center](https://northmananalytics.in/legal): Terms, privacy policy, and risk disclosures.
+- [Legal Center](https://northmananalytics.in/legal): Terms of use, privacy policy, risk disclosure, AI disclosure, cookies & storage policy, market data notice, and privacy rights.

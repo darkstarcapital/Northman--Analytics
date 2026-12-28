@@ -126,7 +126,7 @@ export function EconomiaIndicatorDetailPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 pt-4 border-t text-xs" style={{ borderColor: 'var(--eco-border)' }}>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 pt-4 border-t text-xs" style={{ borderColor: 'var(--eco-border)' }}>
                 <div>
                   <div style={{ color: 'var(--eco-muted)' }}>Unit</div>
                   <div className="mt-0.5 font-semibold" style={{ color: 'var(--eco-ink)' }}>{indicator.unit ?? 'See source metadata'}</div>
@@ -136,8 +136,28 @@ export function EconomiaIndicatorDetailPage() {
                   <div className="mt-0.5 font-semibold" style={{ color: 'var(--eco-ink)' }}>{indicator.frequency}</div>
                 </div>
                 <div>
-                  <div style={{ color: 'var(--eco-muted)' }}>Economies Cached</div>
+                  <div style={{ color: 'var(--eco-muted)' }}>Series (w/ Obs / Total)</div>
+                  <div className="mt-0.5 font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>
+                    {(indicator.seriesWithObservationsCount ?? (indicator.observationsCount > 0 ? indicator.seriesCount : 0)).toLocaleString()} / {indicator.seriesCount.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--eco-muted)' }}>Economies w/ Obs</div>
                   <div className="mt-0.5 font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>{indicator.countriesCount}</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--eco-muted)' }}>Historical Coverage</div>
+                  <div className="mt-0.5 font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>
+                    {indicator.earliestPeriod && indicator.latestPeriod
+                      ? `${indicator.earliestPeriod} – ${indicator.latestPeriod}`
+                      : indicator.latestPeriod ?? 'No observations yet'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--eco-muted)' }}>Last Retrieved</div>
+                  <div className="mt-0.5 font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>
+                    {indicator.lastRetrievedAt ? formatEcoDate(indicator.lastRetrievedAt) : '—'}
+                  </div>
                 </div>
                 <div>
                   <div style={{ color: 'var(--eco-muted)' }}>License</div>
@@ -242,8 +262,11 @@ export function EconomiaIndicatorDetailPage() {
               </section>
             ) : (
               <EcoEmptyPanel
-                title="Metadata Catalogue Entry (Observations Not Yet Cached)"
-                description={`This indicator is indexed live from ${indicator.providerName ?? indicator.providerId}. Bulk observation downloads for this provider are staged separately to respect official bandwidth and API terms.`}
+                title="Metadata Catalogue Entry (Observations Not Available Yet)"
+                description={
+                  indicator.unavailableReason ??
+                  `This indicator is indexed from ${indicator.providerName ?? indicator.providerId}, with 0 persisted observations in Economia storage.`
+                }
                 action={
                   indicator.sourceUrl ? (
                     <a

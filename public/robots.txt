@@ -1,4 +1,4 @@
-# Search and retrieval crawlers (allowed on public research, about, and machine-readable identity pages)
+# Search and AI retrieval crawlers (allowed on public research, product, about, and machine-readable identity pages)
 User-agent: Googlebot
 Allow: /
 Disallow: /api/
@@ -14,7 +14,17 @@ Disallow: /api/
 Disallow: /paper/
 Disallow: /settings
 
+# Microsoft Bing & Microsoft Copilot search retrieval
 User-agent: Bingbot
+Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
+
+User-agent: BingPreview
 Allow: /
 Disallow: /api/
 Disallow: /paper/
@@ -32,6 +42,7 @@ Disallow: /portfolio
 Disallow: /watchlist
 Disallow: /settings
 
+# OpenAI search discovery and user-initiated retrieval (distinct from GPTBot training crawler)
 User-agent: OAI-SearchBot
 Allow: /
 Disallow: /api/
@@ -59,7 +70,8 @@ Disallow: /portfolio
 Disallow: /watchlist
 Disallow: /settings
 
-User-agent: ClaudeBot
+# Anthropic search discovery and user-initiated retrieval (distinct from ClaudeBot training crawler)
+User-agent: Claude-SearchBot
 Allow: /
 Disallow: /api/
 Disallow: /paper/
@@ -68,7 +80,16 @@ Disallow: /portfolio
 Disallow: /watchlist
 Disallow: /settings
 
-# Bulk model-training crawlers (disallowed separately from search/retrieval crawlers)
+User-agent: Claude-User
+Allow: /
+Disallow: /api/
+Disallow: /paper/
+Disallow: /ai
+Disallow: /portfolio
+Disallow: /watchlist
+Disallow: /settings
+
+# Bulk model-training crawlers (managed independently from search and user-retrieval crawlers)
 User-agent: GPTBot
 Disallow: /
 
@@ -79,6 +100,9 @@ User-agent: Google-Extended
 Disallow: /
 
 User-agent: anthropic-ai
+Disallow: /
+
+User-agent: ClaudeBot
 Disallow: /
 
 User-agent: *

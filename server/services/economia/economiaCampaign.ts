@@ -8,6 +8,7 @@ import type {
   EconomiaCampaignStatus,
   EconomiaCampaignStatusPayload,
   EconomiaCampaignStorageSnapshot,
+  EconomiaCampaignTaskCounts,
   EconomiaCampaignTaskRecord,
   EconomiaIngestionAuditPayload,
 } from '../../../src/types/economia.ts';
@@ -36,11 +37,14 @@ import {
   getEconomiaIngestionAudit,
   getEconomiaStorageStats,
   getLatestCampaign,
+  getLatestInterruptedRunningCampaign,
   getLatestResumableCampaign,
   getPopulatedIndicatorIdsSet,
+  getUnpopulatedEligibleIndicatorsCount,
   listCampaigns,
   releaseCampaignLock,
   renewCampaignLock,
+  retryEligibleTasksForCampaign,
   runSafePassiveWalCheckpoint,
   updateCampaignRecord,
   updateCampaignTask,
@@ -77,6 +81,46 @@ function resolveMaxRssBytes(overrideMb?: number): number {
   return DEFAULT_MAX_RSS_BYTES;
 }
 
+const DEFAULT_BATCH_SIZE = 250;
+const DEFAULT_MAX_WAVES = 1000;
+const DEFAULT_MAX_DISCOVERY_WAVES = 10;
+
+let activeBackgroundRun: Promise<CampaignRunResult> | null = null;
+
+export function isBackgroundCampaignRunning(): boolean {
+  return activeBackgroundRun !== null;
+}
+
+function isPermanentTaskFailureError(errorDetails: string | null | undefined): boolean {
+  const err = String(errorDetails ?? '').toLowerCase();
+  return (
+    err.includes('permanent request error') ||
+    err.includes('permanent auth/access error') ||
+    err.includes('http 400') ||
+    err.includes('http 401') ||
+    err.includes('http 403') ||
+    err.includes('http 404') ||
+    err.includes('missingindicatormapping')
+  );
+}
+
+function resolveBatchSize(
+  options: { batchSize?: number; maxCatalog?: number },
+  campaign?: EconomiaCampaignRecord | null
+): number {
+  const raw =
+    typeof options.batchSize === 'number' && Number.isFinite(options.batchSize)
+      ? options.batchSize
+      : typeof options.maxCatalog === 'number' && Number.isFinite(options.maxCatalog)
+        ? options.maxCatalog
+        : typeof campaign?.options?.batchSize === 'number' && Number.isFinite(campaign.options.batchSize)
+          ? Number(campaign.options.batchSize)
+          : typeof campaign?.options?.maxCatalog === 'number' && Number.isFinite(campaign.options.maxCatalog)
+            ? Number(campaign.options.maxCatalog)
+            : DEFAULT_BATCH_SIZE;
+  return Math.min(Math.max(1, Math.floor(raw)), 1000);
+}
+
 export interface CampaignRunOptions {
   profile?: EconomiaCampaignProfile;
   campaignId?: string;
@@ -89,7 +133,16 @@ export interface CampaignRunOptions {
   maxDbMb?: number;
   minFreeMb?: number;
   maxRssMb?: number;
+  /** Per-wave bounded batch size (alias for batchSize). No longer a permanent campaign-wide cap for universal profile. */
   maxCatalog?: number;
+  /** Per-wave bounded batch size for continuous universal ingestion. Defaults to 250. */
+  batchSize?: number;
+  /** Continue discovering and generating subsequent waves until eligible work is exhausted or a limit is reached. Defaults to true for universal profile. */
+  continuous?: boolean;
+  /** Optional safety ceiling on waves for bounded tests/CLI runs. */
+  maxWaves?: number;
+  /** Optional ceiling on sequential discovery continuation rounds. */
+  maxDiscoveryWaves?: number;
   unpopulatedOnly?: boolean;
   includeDiscovery?: boolean;
   dryRun?: boolean;
@@ -104,7 +157,13 @@ export interface CampaignRunOptions {
   }) => void;
   // Injectable hooks for deterministic unit testing
   _healthOverride?: (providerId: string) => Promise<ProviderHealthResult>;
-  _discoveryOverride?: (providerId: string) => Promise<{ discovered: number; validated: number }>;
+  _discoveryOverride?: (providerId: string) => Promise<{
+    discovered: number;
+    validated: number;
+    truncated?: boolean;
+    stoppedEarly?: boolean;
+    stoppedReason?: string | null;
+  }>;
   _metaOverride?: (providerId: string, code: string) => Promise<DiscoveredIndicator | null>;
   _fetchOverride?: (params: {
     providerId: string;
@@ -208,7 +267,7 @@ function summarizeProviderTasks(
 }
 
 function normalizeIndicatorCode(code: string | null): string | null {
-  if (!code || code === '__all__') return null;
+  if (!code || code === '__all__' || code.startsWith('__wave_')) return null;
   return code;
 }
 
@@ -427,6 +486,25 @@ export async function runCampaignExecution(
 
   const providerFailures = new Map<string, number>();
   const unhealthyProviders = new Set<string>();
+  const discoveryTruncatedProviders = new Set<string>();
+  const batchSize = resolveBatchSize(options, campaign);
+  const isContinuousUniversal =
+    campaign.profile === 'universal' &&
+    options.continuous !== false &&
+    campaign.options?.continuous !== false;
+  const maxWaves = Math.max(1, Math.floor(options.maxWaves ?? DEFAULT_MAX_WAVES));
+  const maxDiscoveryWaves = Math.max(0, Math.floor(options.maxDiscoveryWaves ?? DEFAULT_MAX_DISCOVERY_WAVES));
+  const includeDiscovery = options.includeDiscovery ?? (campaign.options?.includeDiscovery !== false);
+  const providerFilter =
+    options.providerFilter ??
+    (Array.isArray(campaign.options?.providerFilter)
+      ? (campaign.options.providerFilter as string[])
+      : undefined);
+  const entityFilter =
+    options.entityFilter ??
+    (Array.isArray(campaign.options?.entityFilter)
+      ? (campaign.options.entityFilter as string[])
+      : undefined);
 
   let tasksAttempted = 0;
   let tasksCompleted = 0;
@@ -439,7 +517,8 @@ export async function runCampaignExecution(
   let lastSuccessAt = campaign.lastSuccessAt;
   let lastError: string | null = campaign.errorDetails;
   let currentPhase: EconomiaCampaignPhase = campaign.phase ?? 'provider_verification';
-  let expansionAttempted = false;
+  let currentWave = 1;
+  let discoveryRoundsDone = 0;
 
   let totalReceived = campaign.recordsReceived;
   let totalInserted = campaign.recordsInserted;
@@ -487,48 +566,66 @@ export async function runCampaignExecution(
       return { completedTasks: c, failedTasks: f, skippedTasks: s };
     };
 
-    for (let taskIdx = 0; taskIdx < tasks.length; taskIdx += 1) {
-      const task = tasks[taskIdx];
-      if (task.status === 'completed' || task.status === 'partial' || task.status === 'skipped') {
-        continue;
+    let taskIdx = 0;
+    const appendDynamicTasks = (
+      specs: Array<{
+        seq: number;
+        priorityScore: number;
+        providerId: string;
+        taskType: 'health' | 'discovery' | 'observations';
+        categoryId: string | null;
+        indicatorCode: string | null;
+        entityFilter: string[] | null;
+        startYear: number | null;
+        endYear: number | null;
+        maxAttempts?: number;
+      }>
+    ) => {
+      if (specs.length === 0) return 0;
+      insertCampaignTasks(campaign.id, specs);
+      const refreshed = getCampaignTasks(campaign.id);
+      const refreshedBySeq = new Map(refreshed.map((rt) => [rt.seq, rt]));
+      let added = 0;
+      for (const spec of specs) {
+        const inserted = refreshedBySeq.get(spec.seq);
+        if (inserted) {
+          tasks.push(inserted);
+          added += 1;
+        }
       }
-      if (task.status === 'cancelled') {
-        stoppedEarly = true;
-        stopReason = 'Campaign was cancelled by operator.';
-        break;
+      if (added > 0) {
+        updateCampaignRecord(campaign.id, { totalTasks: tasks.length });
       }
+      return added;
+    };
 
-      // Check DB status for external pause/cancel command
+    const checkLoopGuards = (): boolean => {
       const liveCampaign = getCampaignById(campaign.id);
       if (liveCampaign?.status === 'paused') {
         stoppedEarly = true;
         stopReason = 'Campaign paused by operator.';
-        break;
+        return false;
       }
       if (liveCampaign?.status === 'cancelled') {
         stoppedEarly = true;
         stopReason = 'Campaign cancelled by operator.';
-        break;
+        return false;
       }
-
       if (signalStop || options.shouldStop?.()) {
         stoppedEarly = true;
         stopReason = 'Interrupted gracefully by operator signal.';
-        break;
+        return false;
       }
-
       if (options.maxTasks && options.maxTasks > 0 && tasksAttempted >= options.maxTasks) {
         stoppedEarly = true;
         stopReason = `Reached bounded task limit (--max-tasks=${options.maxTasks}).`;
-        break;
+        return false;
       }
-
       if (options.maxSeconds && options.maxSeconds > 0 && Date.now() - startedMs >= options.maxSeconds * 1000) {
         stoppedEarly = true;
         stopReason = `Reached bounded duration limit (--max-seconds=${options.maxSeconds}).`;
-        break;
+        return false;
       }
-
       const rss = options._rssBytesOverride
         ? options._rssBytesOverride()
         : process.memoryUsage().rss;
@@ -536,123 +633,64 @@ export async function runCampaignExecution(
         stoppedEarly = true;
         stoppedByMemory = true;
         stopReason = `Memory safeguard triggered: RSS ${(rss / (1024 * 1024)).toFixed(1)} MB exceeded limit ${(maxRssBytes / (1024 * 1024)).toFixed(1)} MB.`;
-        break;
+        return false;
       }
-
-      const stBefore = readStorage();
-      if (!stBefore.canIngest) {
+      const stCheck = readStorage();
+      if (!stCheck.canIngest) {
         stoppedEarly = true;
         stoppedByStorage = true;
-        const capMb = (stBefore.maxDbBytes / (1024 * 1024)).toFixed(1);
-        const curMb = (stBefore.totalEconomiaBytes / (1024 * 1024)).toFixed(1);
+        const capMb = (stCheck.maxDbBytes / (1024 * 1024)).toFixed(1);
+        const curMb = (stCheck.totalEconomiaBytes / (1024 * 1024)).toFixed(1);
         const freeMb =
-          stBefore.freeBytes !== null ? (stBefore.freeBytes / (1024 * 1024)).toFixed(1) : 'unknown';
-        stopReason = `${stBefore.reason ?? 'Storage safeguard triggered.'} (DB+WAL=${curMb} MB / cap=${capMb} MB, free=${freeMb} MB)`;
-        break;
+          stCheck.freeBytes !== null ? (stCheck.freeBytes / (1024 * 1024)).toFixed(1) : 'unknown';
+        stopReason = `${stCheck.reason ?? 'Storage safeguard triggered.'} (DB+WAL=${curMb} MB / cap=${capMb} MB, free=${freeMb} MB)`;
+        return false;
       }
-
-      if (stBefore.walBytes >= WAL_CHECKPOINT_THRESHOLD_BYTES) {
+      if (stCheck.walBytes >= WAL_CHECKPOINT_THRESHOLD_BYTES) {
         runSafePassiveWalCheckpoint();
       }
+      return true;
+    };
 
-      // Dynamic phase transitions across A-G
-      if (task.taskType === 'health') {
-        setPhase('provider_verification');
-      } else if (task.taskType === 'discovery') {
-        setPhase('catalogue_discovery');
-      } else if (task.taskType === 'observations') {
-        if (campaign.profile === 'universal' && !expansionAttempted) {
-          expansionAttempted = true;
-          setPhase('coverage_assessment');
-          const populatedIds = getPopulatedIndicatorIdsSet();
-          setPhase('priority_planning');
-
-          const existingObsKeys = new Set(
-            tasks
-              .filter((t) => t.taskType === 'observations' && t.indicatorCode)
-              .map((t) => `${t.providerId}:${t.indicatorCode}`)
-          );
-          const optMaxCatalog =
-            typeof options.maxCatalog === 'number'
-              ? options.maxCatalog
-              : typeof campaign.options.maxCatalog === 'number'
-                ? Number(campaign.options.maxCatalog)
-                : 250;
-          const remainingRoom = Math.max(0, optMaxCatalog - existingObsKeys.size);
-          if (remainingRoom > 0) {
-            const eligibleProviders = getEligibleUniversalObservationProviders(
-              options.providerFilter ??
-                (Array.isArray(campaign.options.providerFilter)
-                  ? (campaign.options.providerFilter as string[])
-                  : undefined)
-            );
-            const discoveredCandidates = options._catalogOverride
-              ? options._catalogOverride()
-              : getCatalogIndicatorsForUniversalPlanning({
-                  providerIds: eligibleProviders,
-                  limit: Math.max(optMaxCatalog, 1500),
-                  unpopulatedOnly: Boolean(options.unpopulatedOnly ?? campaign.options.unpopulatedOnly),
-                });
-            const eligibleSet = new Set(eligibleProviders);
-            const additions = discoveredCandidates
-              .filter((c) => {
-                if (!eligibleSet.has(c.providerId)) return false;
-                if (unhealthyProviders.has(c.providerId)) return false;
-                const key = `${c.providerId}:${c.sourceIndicatorId}`;
-                if (existingObsKeys.has(key)) return false;
-                const isPop = c.isPopulated || populatedIds.has(key);
-                if ((options.unpopulatedOnly ?? campaign.options.unpopulatedOnly) && isPop) {
-                  return false;
-                }
-                return true;
-              })
-              .map((c) => {
-                const s = scoreUniversalIndicatorCandidate({
-                  ...c,
-                  isPopulated: c.isPopulated || populatedIds.has(`${c.providerId}:${c.sourceIndicatorId}`),
-                });
-                return { c, s };
-              })
-              .sort((a, b) => b.s.score - a.s.score)
-              .slice(0, remainingRoom);
-
-            if (additions.length > 0) {
-              let nextSeq = tasks.reduce((max, t) => Math.max(max, t.seq), 0) + 1;
-              const newSpecs = additions.map(({ c, s }) => ({
-                seq: nextSeq++,
-                priorityScore: s.score,
-                providerId: c.providerId,
-                taskType: 'observations' as const,
-                categoryId: c.categoryId || 'additional-statistics',
-                indicatorCode: c.sourceIndicatorId,
-                entityFilter:
-                  options.entityFilter && options.entityFilter.length > 0
-                    ? [...options.entityFilter]
-                    : null,
-                startYear: options.startYear ?? (c.providerId === 'eurostat' ? 2015 : 2000),
-                endYear: options.endYear ?? null,
-                maxAttempts: 2,
-              }));
-              insertCampaignTasks(campaign.id, newSpecs);
-              const refreshed = getCampaignTasks(campaign.id);
-              const refreshedBySeq = new Map(refreshed.map((rt) => [rt.seq, rt]));
-              for (const spec of newSpecs) {
-                const inserted = refreshedBySeq.get(spec.seq);
-                if (inserted) tasks.push(inserted);
-              }
-              updateCampaignRecord(campaign.id, { totalTasks: tasks.length });
-            }
-          }
+    while (true) {
+      for (; taskIdx < tasks.length; taskIdx += 1) {
+        const task = tasks[taskIdx];
+        if (task.status === 'completed' || task.status === 'partial' || task.status === 'skipped') {
+          continue;
         }
-        setPhase('observation_ingestion');
-      }
+        if (
+          task.status === 'failed' &&
+          (isPermanentTaskFailureError(task.errorDetails) || task.attempts >= task.maxAttempts)
+        ) {
+          continue;
+        }
+        if (task.status === 'cancelled') {
+          stoppedEarly = true;
+          stopReason = 'Campaign was cancelled by operator.';
+          break;
+        }
 
-      renewCampaignLock(ownerId);
+        if (!checkLoopGuards()) {
+          break;
+        }
 
-      // Isolate repeated provider failures without aborting the entire global campaign
-      if (
-        task.taskType !== 'health' &&
-        (unhealthyProviders.has(task.providerId) ||
+        const stBefore = readStorage();
+
+        // Dynamic phase transitions across A-G
+        if (task.taskType === 'health') {
+          setPhase('provider_verification');
+        } else if (task.taskType === 'discovery') {
+          setPhase('catalogue_discovery');
+        } else if (task.taskType === 'observations') {
+          setPhase('observation_ingestion');
+        }
+
+        renewCampaignLock(ownerId);
+
+        // Isolate repeated provider failures without aborting the entire global campaign
+        if (
+          task.taskType !== 'health' &&
+          (unhealthyProviders.has(task.providerId) ||
           (providerFailures.get(task.providerId) ?? 0) >= PROVIDER_CONSECUTIVE_FAILURE_LIMIT)
       ) {
         updateCampaignTask(task.id, {
@@ -741,6 +779,15 @@ export async function runCampaignExecution(
           lastSuccessAt = new Date().toISOString();
           providerFailures.set(task.providerId, 0);
 
+          const hasMorePages = Boolean(
+            ('truncated' in res && res.truncated) || ('stoppedEarly' in res && res.stoppedEarly)
+          );
+          if (hasMorePages && (res.discovered > 0 || res.validated > 0)) {
+            discoveryTruncatedProviders.add(task.providerId);
+          } else {
+            discoveryTruncatedProviders.delete(task.providerId);
+          }
+
           updateCampaignTask(task.id, {
             status: 'completed',
             completedAt: lastSuccessAt,
@@ -754,7 +801,7 @@ export async function runCampaignExecution(
             task: { ...task, status: 'completed' },
             seq: task.seq,
             total: tasks.length,
-            message: `discovery ${task.providerId}: ${res.validated.toLocaleString()} metadata records`,
+            message: `discovery ${task.providerId}: ${res.validated.toLocaleString()} metadata records${hasMorePages ? ' (more pages queued)' : ''}`,
           });
         } else if (task.taskType === 'observations' && indicatorCode) {
           const adapter = getProviderAdapter(task.providerId);
@@ -905,18 +952,139 @@ export async function runCampaignExecution(
       }
 
       const counts = recalcCounts();
-      updateCampaignRecord(campaign.id, {
-        ...counts,
-        recordsReceived: totalReceived,
-        recordsInserted: totalInserted,
-        recordsUpdated: totalUpdated,
-        recordsRejected: totalRejected,
-        missingOrNull: totalMissingOrNull,
-        bytesAdded: totalBytesAdded,
-        lastSuccessAt,
-        errorDetails: lastError,
-        rejectionsJson: rejectionBreakdownToJson(cumulativeRejections),
-      });
+        updateCampaignRecord(campaign.id, {
+          ...counts,
+          recordsReceived: totalReceived,
+          recordsInserted: totalInserted,
+          recordsUpdated: totalUpdated,
+          recordsRejected: totalRejected,
+          missingOrNull: totalMissingOrNull,
+          bytesAdded: totalBytesAdded,
+          lastSuccessAt,
+          errorDetails: lastError,
+          rejectionsJson: rejectionBreakdownToJson(cumulativeRejections),
+        });
+      }
+
+      if (stoppedEarly || !isContinuousUniversal) {
+        break;
+      }
+
+      if (!checkLoopGuards()) {
+        break;
+      }
+
+      if (currentWave >= maxWaves) {
+        stoppedEarly = true;
+        stopReason = `Reached bounded wave limit (maxWaves=${maxWaves}).`;
+        break;
+      }
+
+      let addedAny = false;
+
+      // Phase B continuation: queue next bounded discovery batch for truncated providers
+      if (
+        includeDiscovery &&
+        discoveryRoundsDone < maxDiscoveryWaves &&
+        discoveryTruncatedProviders.size > 0
+      ) {
+        const pendingDiscProviders = Array.from(discoveryTruncatedProviders).filter(
+          (pid) =>
+            !unhealthyProviders.has(pid) &&
+            (providerFailures.get(pid) ?? 0) < PROVIDER_CONSECUTIVE_FAILURE_LIMIT
+        );
+        if (pendingDiscProviders.length > 0) {
+          discoveryRoundsDone += 1;
+          let nextSeq = tasks.reduce((max, t) => Math.max(max, t.seq), 0) + 1;
+          const waveKey = `__wave_${discoveryRoundsDone}__`;
+          const discSpecs = pendingDiscProviders.map((pid) => ({
+            seq: nextSeq++,
+            priorityScore: 800,
+            providerId: pid,
+            taskType: 'discovery' as const,
+            categoryId: null,
+            indicatorCode: waveKey,
+            entityFilter: null,
+            startYear: null,
+            endYear: null,
+            maxAttempts: 2,
+          }));
+          // Clear before executing so a discovery round that finishes cleanly does not re-queue
+          for (const pid of pendingDiscProviders) {
+            discoveryTruncatedProviders.delete(pid);
+          }
+          addedAny = appendDynamicTasks(discSpecs) > 0;
+        }
+      }
+
+      // Phase C & D: Coverage assessment & dynamic batch generation for next unpopulated indicators
+      if (!addedAny) {
+        setPhase('coverage_assessment');
+        const populatedIds = getPopulatedIndicatorIdsSet();
+        setPhase('priority_planning');
+
+        const existingObsKeys = new Set(
+          tasks
+            .filter((t) => t.taskType === 'observations' && t.indicatorCode)
+            .map((t) => `${t.providerId}:${t.indicatorCode}`)
+        );
+        const eligibleProviders = getEligibleUniversalObservationProviders(providerFilter);
+        const eligibleSet = new Set(eligibleProviders);
+
+        const candidates = options._catalogOverride
+          ? options._catalogOverride()
+          : getCatalogIndicatorsForUniversalPlanning({
+              providerIds: eligibleProviders,
+              limit: batchSize,
+              unpopulatedOnly: true,
+              excludeKeys: existingObsKeys,
+            });
+
+        const additions = candidates
+          .filter((c) => {
+            if (!eligibleSet.has(c.providerId)) return false;
+            if (unhealthyProviders.has(c.providerId)) return false;
+            if ((providerFailures.get(c.providerId) ?? 0) >= PROVIDER_CONSECUTIVE_FAILURE_LIMIT) {
+              return false;
+            }
+            const key = `${c.providerId}:${c.sourceIndicatorId}`;
+            if (existingObsKeys.has(key)) return false;
+            if (c.isPopulated || populatedIds.has(key)) return false;
+            return true;
+          })
+          .map((c) => ({
+            c,
+            s: scoreUniversalIndicatorCandidate({
+              ...c,
+              isPopulated: c.isPopulated || populatedIds.has(`${c.providerId}:${c.sourceIndicatorId}`),
+            }),
+          }))
+          .sort((a, b) => b.s.score - a.s.score)
+          .slice(0, batchSize);
+
+        if (additions.length > 0) {
+          let nextSeq = tasks.reduce((max, t) => Math.max(max, t.seq), 0) + 1;
+          const newSpecs = additions.map(({ c, s }) => ({
+            seq: nextSeq++,
+            priorityScore: s.score,
+            providerId: c.providerId,
+            taskType: 'observations' as const,
+            categoryId: c.categoryId || 'additional-statistics',
+            indicatorCode: c.sourceIndicatorId,
+            entityFilter: entityFilter && entityFilter.length > 0 ? [...entityFilter] : null,
+            startYear: options.startYear ?? (c.providerId === 'eurostat' ? 2015 : 2000),
+            endYear: options.endYear ?? null,
+            maxAttempts: 2,
+          }));
+          addedAny = appendDynamicTasks(newSpecs) > 0;
+        }
+      }
+
+      if (!addedAny) {
+        break;
+      }
+
+      currentWave += 1;
     }
 
     // Phase F: Validation & Audit Reconciliation
@@ -1007,59 +1175,76 @@ export async function runCampaignExecution(
   }
 }
 
-export async function startCampaign(
-  options: CampaignRunOptions = {}
-): Promise<CampaignRunResult> {
+function buildLockedResult(
+  profile: EconomiaCampaignProfile,
+  existingLock: ReturnType<typeof getActiveCampaignLock>
+): CampaignRunResult {
+  const holderCampaign = existingLock.campaignId
+    ? getCampaignById(existingLock.campaignId)
+    : null;
+  return {
+    campaign:
+      holderCampaign ?? {
+        id: existingLock.campaignId ?? 'unknown',
+        profile,
+        phase: null,
+        status: 'running',
+        startedAt: existingLock.heartbeatAt ?? new Date().toISOString(),
+        updatedAt: existingLock.heartbeatAt ?? new Date().toISOString(),
+        completedAt: null,
+        currentProviderId: null,
+        currentCategoryId: null,
+        currentIndicatorCode: null,
+        currentCountry: null,
+        currentPeriod: null,
+        totalTasks: 0,
+        completedTasks: 0,
+        failedTasks: 0,
+        skippedTasks: 0,
+        recordsReceived: 0,
+        recordsInserted: 0,
+        recordsUpdated: 0,
+        recordsRejected: 0,
+        missingOrNull: 0,
+        bytesAdded: 0,
+        lastSuccessAt: null,
+        errorDetails: null,
+        stopReason: null,
+        options: {},
+      },
+    status: holderCampaign?.status ?? 'running',
+    resumed: false,
+    tasksAttempted: 0,
+    tasksCompleted: 0,
+    tasksFailed: 0,
+    tasksSkipped: 0,
+    stoppedEarly: true,
+    stopReason: `Another campaign ('${existingLock.campaignId}') holds the active lock until ${existingLock.expiresAt}.`,
+    lockBlocked: true,
+  };
+}
+
+/**
+ * Synchronously creates the persistent campaign record and initial wave tasks in SQLite.
+ */
+export function createAndPrepareCampaign(options: CampaignRunOptions = {}): {
+  campaign: EconomiaCampaignRecord;
+  lockBlocked: boolean;
+  lockedResult?: CampaignRunResult;
+} {
   ensureEconomiaInitialized();
   const profile = normalizeCampaignProfile(options.profile);
-
   const existingLock = getActiveCampaignLock();
   if (existingLock.active) {
-    const holderCampaign = existingLock.campaignId
-      ? getCampaignById(existingLock.campaignId)
-      : null;
     return {
-      campaign:
-        holderCampaign ?? {
-          id: existingLock.campaignId ?? 'unknown',
-          profile,
-          phase: null,
-          status: 'running',
-          startedAt: existingLock.heartbeatAt ?? new Date().toISOString(),
-          updatedAt: existingLock.heartbeatAt ?? new Date().toISOString(),
-          completedAt: null,
-          currentProviderId: null,
-          currentCategoryId: null,
-          currentIndicatorCode: null,
-          currentCountry: null,
-          currentPeriod: null,
-          totalTasks: 0,
-          completedTasks: 0,
-          failedTasks: 0,
-          skippedTasks: 0,
-          recordsReceived: 0,
-          recordsInserted: 0,
-          recordsUpdated: 0,
-          recordsRejected: 0,
-          missingOrNull: 0,
-          bytesAdded: 0,
-          lastSuccessAt: null,
-          errorDetails: null,
-          stopReason: null,
-          options: {},
-        },
-      status: holderCampaign?.status ?? 'running',
-      resumed: false,
-      tasksAttempted: 0,
-      tasksCompleted: 0,
-      tasksFailed: 0,
-      tasksSkipped: 0,
-      stoppedEarly: true,
-      stopReason: `Another campaign ('${existingLock.campaignId}') holds the active lock until ${existingLock.expiresAt}.`,
+      campaign: buildLockedResult(profile, existingLock).campaign,
       lockBlocked: true,
+      lockedResult: buildLockedResult(profile, existingLock),
     };
   }
 
+  const batchSize = resolveBatchSize(options);
+  const continuous = profile === 'universal' ? options.continuous !== false : false;
   const populatedIds = getPopulatedIndicatorIdsSet();
   const taskSpecs =
     profile === 'universal'
@@ -1068,7 +1253,7 @@ export async function startCampaign(
             ? options._catalogOverride()
             : getCatalogIndicatorsForUniversalPlanning({
                 providerIds: getEligibleUniversalObservationProviders(options.providerFilter),
-                limit: Math.max(options.maxCatalog ?? 250, 1500),
+                limit: Math.max(batchSize, 1500),
                 unpopulatedOnly: options.unpopulatedOnly,
               }),
           {
@@ -1078,7 +1263,7 @@ export async function startCampaign(
             endYear: options.endYear,
             populatedIds,
             includeDiscovery: options.includeDiscovery,
-            maxCatalog: options.maxCatalog,
+            maxCatalog: batchSize,
             unpopulatedOnly: options.unpopulatedOnly,
           }
         )
@@ -1103,20 +1288,32 @@ export async function startCampaign(
       startYear: options.startYear ?? null,
       endYear: options.endYear ?? null,
       includeDiscovery: options.includeDiscovery !== false,
-      maxCatalog: options.maxCatalog ?? null,
+      maxCatalog: batchSize,
+      batchSize,
+      continuous,
       unpopulatedOnly: Boolean(options.unpopulatedOnly),
     },
   });
 
   insertCampaignTasks(campaignId, taskSpecs);
+  return { campaign, lockBlocked: false };
+}
+
+export async function startCampaign(
+  options: CampaignRunOptions = {}
+): Promise<CampaignRunResult> {
+  const prepared = createAndPrepareCampaign(options);
+  if (prepared.lockBlocked && prepared.lockedResult) {
+    return prepared.lockedResult;
+  }
 
   if (options.dryRun) {
-    updateCampaignRecord(campaignId, {
+    updateCampaignRecord(prepared.campaign.id, {
       status: 'paused',
       stopReason: 'Dry-run plan persisted without execution.',
     });
     return {
-      campaign: getCampaignById(campaignId)!,
+      campaign: getCampaignById(prepared.campaign.id)!,
       status: 'paused',
       resumed: false,
       tasksAttempted: 0,
@@ -1129,7 +1326,254 @@ export async function startCampaign(
     };
   }
 
-  return runCampaignExecution(campaign, options, false);
+  return runCampaignExecution(prepared.campaign, options, false);
+}
+
+/**
+ * Synchronously creates the campaign record and acquires the SQLite lock before returning,
+ * then executes the continuous wave loop asynchronously outside the HTTP request lifecycle.
+ */
+export function launchCampaignInBackground(options: CampaignRunOptions = {}): {
+  accepted: boolean;
+  lockBlocked: boolean;
+  campaignId: string | null;
+  profile: EconomiaCampaignProfile;
+  lock: ReturnType<typeof getActiveCampaignLock>;
+  done?: Promise<CampaignRunResult>;
+} {
+  ensureEconomiaInitialized();
+  const profile = normalizeCampaignProfile(options.profile);
+  const existingLock = getActiveCampaignLock();
+  if (existingLock.active || activeBackgroundRun) {
+    return {
+      accepted: false,
+      lockBlocked: true,
+      campaignId: existingLock.campaignId,
+      profile,
+      lock: existingLock,
+    };
+  }
+
+  const prepared = createAndPrepareCampaign(options);
+  if (prepared.lockBlocked) {
+    return {
+      accepted: false,
+      lockBlocked: true,
+      campaignId: prepared.campaign.id,
+      profile,
+      lock: getActiveCampaignLock(),
+    };
+  }
+
+  const ownerId = options.ownerId ?? `bg_${process.pid}_${crypto.randomBytes(4).toString('hex')}`;
+  const lockAttempt = acquireCampaignLock(ownerId, prepared.campaign.id);
+  if (!lockAttempt.acquired) {
+    return {
+      accepted: false,
+      lockBlocked: true,
+      campaignId: lockAttempt.holder?.campaignId ?? null,
+      profile,
+      lock: getActiveCampaignLock(),
+    };
+  }
+  updateCampaignRecord(prepared.campaign.id, { status: 'running', stopReason: null });
+
+  const done = new Promise<CampaignRunResult>((resolve, reject) => {
+    setImmediate(() => {
+      runCampaignExecution(prepared.campaign, { ...options, ownerId }, false)
+        .then(resolve)
+        .catch((err) => {
+          console.error('[Economia] Background campaign failed:', (err as Error).message);
+          reject(err);
+        });
+    });
+  });
+
+  activeBackgroundRun = done;
+  done.finally(() => {
+    if (activeBackgroundRun === done) activeBackgroundRun = null;
+  }).catch(() => {});
+
+  return {
+    accepted: true,
+    lockBlocked: false,
+    campaignId: prepared.campaign.id,
+    profile,
+    lock: getActiveCampaignLock(),
+    done,
+  };
+}
+
+export function resumeCampaignInBackground(options: CampaignRunOptions = {}): {
+  accepted: boolean;
+  lockBlocked: boolean;
+  campaignId: string;
+  profile: EconomiaCampaignProfile;
+  lock: ReturnType<typeof getActiveCampaignLock>;
+  done?: Promise<CampaignRunResult>;
+} {
+  ensureEconomiaInitialized();
+  const target = options.campaignId
+    ? getCampaignById(options.campaignId)
+    : getLatestResumableCampaign();
+  if (!target) {
+    throw new Error('No resumable Economia campaign found.');
+  }
+  if (target.status === 'cancelled') {
+    throw new Error(`Campaign '${target.id}' was cancelled and cannot be resumed.`);
+  }
+  if (target.status === 'completed') {
+    return {
+      accepted: false,
+      lockBlocked: false,
+      campaignId: target.id,
+      profile: target.profile,
+      lock: getActiveCampaignLock(),
+    };
+  }
+
+  const existingLock = getActiveCampaignLock();
+  if (existingLock.active || activeBackgroundRun) {
+    return {
+      accepted: false,
+      lockBlocked: true,
+      campaignId: existingLock.campaignId ?? target.id,
+      profile: target.profile,
+      lock: existingLock,
+    };
+  }
+
+  const ownerId = options.ownerId ?? `bg_${process.pid}_${crypto.randomBytes(4).toString('hex')}`;
+  const lockAttempt = acquireCampaignLock(ownerId, target.id);
+  if (!lockAttempt.acquired) {
+    return {
+      accepted: false,
+      lockBlocked: true,
+      campaignId: lockAttempt.holder?.campaignId ?? target.id,
+      profile: target.profile,
+      lock: getActiveCampaignLock(),
+    };
+  }
+  updateCampaignRecord(target.id, { status: 'running', stopReason: null, completedAt: null });
+
+  const done = new Promise<CampaignRunResult>((resolve, reject) => {
+    setImmediate(() => {
+      runCampaignExecution(target, { ...options, ownerId }, true)
+        .then(resolve)
+        .catch((err) => {
+          console.error('[Economia] Background campaign resume failed:', (err as Error).message);
+          reject(err);
+        });
+    });
+  });
+
+  activeBackgroundRun = done;
+  done.finally(() => {
+    if (activeBackgroundRun === done) activeBackgroundRun = null;
+  }).catch(() => {});
+
+  return {
+    accepted: true,
+    lockBlocked: false,
+    campaignId: target.id,
+    profile: target.profile,
+    lock: getActiveCampaignLock(),
+    done,
+  };
+}
+
+export function retryEligibleCampaignFailures(
+  campaignId?: string,
+  options: Omit<CampaignRunOptions, 'campaignId'> & { launch?: boolean } = {}
+): {
+  campaign: EconomiaCampaignRecord;
+  resetCount: number;
+  permanentSkippedCount: number;
+  launched: boolean;
+  done?: Promise<CampaignRunResult>;
+} {
+  ensureEconomiaInitialized();
+  const target = campaignId ? getCampaignById(campaignId) : getLatestCampaign();
+  if (!target) {
+    throw new Error('No Economia campaign found to retry.');
+  }
+  const existingLock = getActiveCampaignLock();
+  if (existingLock.active || activeBackgroundRun) {
+    throw new Error(`Cannot retry failures while campaign '${existingLock.campaignId}' is actively running.`);
+  }
+  const { resetCount, permanentSkippedCount } = retryEligibleTasksForCampaign(target.id);
+  if (resetCount > 0) {
+    updateCampaignRecord(target.id, {
+      status: 'paused',
+      stopReason: `Queued ${resetCount} eligible failed task(s) for retry (${permanentSkippedCount} permanent error(s) skipped).`,
+      completedAt: null,
+    });
+  }
+  if (resetCount > 0 && options.launch !== false) {
+    const launched = resumeCampaignInBackground({ ...options, campaignId: target.id });
+    return {
+      campaign: getCampaignById(target.id)!,
+      resetCount,
+      permanentSkippedCount,
+      launched: launched.accepted,
+      done: launched.done,
+    };
+  }
+  return {
+    campaign: getCampaignById(target.id)!,
+    resetCount,
+    permanentSkippedCount,
+    launched: false,
+  };
+}
+
+/**
+ * Called ONCE on server startup after ensureServerDataInitialized().
+ * Recovers ONLY an explicitly started campaign left in 'running' status by a restart/crash.
+ * Never starts a new campaign automatically and never resumes paused/cancelled/completed/limit-stopped campaigns.
+ */
+export function recoverUnfinishedCampaignOnStartup(
+  options: Omit<CampaignRunOptions, 'campaignId'> = {}
+): {
+  recovered: boolean;
+  campaignId: string | null;
+  reason: string;
+  done?: Promise<CampaignRunResult>;
+} {
+  ensureEconomiaInitialized();
+  const interrupted = getLatestInterruptedRunningCampaign();
+  if (!interrupted) {
+    return {
+      recovered: false,
+      campaignId: null,
+      reason: 'No interrupted running campaign found.',
+    };
+  }
+  const lock = getActiveCampaignLock();
+  if (lock.active && lock.campaignId && lock.campaignId !== interrupted.id) {
+    return {
+      recovered: false,
+      campaignId: interrupted.id,
+      reason: `Skipped recovery because lock is held by another campaign ('${lock.campaignId}').`,
+    };
+  }
+  if (activeBackgroundRun) {
+    return {
+      recovered: false,
+      campaignId: interrupted.id,
+      reason: 'Background campaign runner is already active in this process.',
+    };
+  }
+  console.log(`[Economia] Recovering interrupted running campaign '${interrupted.id}' (${interrupted.profile}).`);
+  const res = resumeCampaignInBackground({ ...options, campaignId: interrupted.id });
+  return {
+    recovered: res.accepted,
+    campaignId: interrupted.id,
+    reason: res.accepted
+      ? `Resumed interrupted running campaign '${interrupted.id}' in background.`
+      : `Unable to resume campaign '${interrupted.id}' (lockBlocked=${res.lockBlocked}).`,
+    done: res.done,
+  };
 }
 
 export async function resumeCampaign(
@@ -1235,6 +1679,42 @@ export function getCampaignStatus(campaignId?: string): EconomiaCampaignStatusPa
   const mem = process.memoryUsage();
   const audit = getEconomiaIngestionAudit(focus?.id);
 
+  const taskCounts: EconomiaCampaignTaskCounts = {
+    total: tasks.length,
+    queued: 0,
+    running: 0,
+    completed: 0,
+    failed: 0,
+    skipped: 0,
+    cancelled: 0,
+  };
+  let retryableFailedTasksCount = 0;
+  let permanentFailedTasksCount = 0;
+  let latestCompletedAt: string | null = focus?.lastSuccessAt ?? null;
+  let obsTasksCount = 0;
+
+  for (const t of tasks) {
+    if (t.status === 'queued' || t.status === 'paused') taskCounts.queued += 1;
+    else if (t.status === 'running') taskCounts.running += 1;
+    else if (t.status === 'completed' || t.status === 'partial') taskCounts.completed += 1;
+    else if (t.status === 'failed') {
+      taskCounts.failed += 1;
+      if (isPermanentTaskFailureError(t.errorDetails)) permanentFailedTasksCount += 1;
+      else retryableFailedTasksCount += 1;
+    } else if (t.status === 'skipped') taskCounts.skipped += 1;
+    else if (t.status === 'cancelled') taskCounts.cancelled += 1;
+
+    if (t.taskType === 'observations') obsTasksCount += 1;
+    if (t.completedAt && (!latestCompletedAt || t.completedAt > latestCompletedAt)) {
+      if (t.status === 'completed' || t.status === 'partial') latestCompletedAt = t.completedAt;
+    }
+  }
+
+  const batchSize = focus ? resolveBatchSize({}, focus) : DEFAULT_BATCH_SIZE;
+  const currentBatch = focus ? Math.max(1, Math.ceil(Math.max(1, obsTasksCount) / batchSize)) : 0;
+  const eligibleProviders = getEligibleUniversalObservationProviders();
+  const unpopulatedEligibleCount = getUnpopulatedEligibleIndicatorsCount(eligibleProviders);
+
   return {
     activeCampaign,
     latestCampaign,
@@ -1252,13 +1732,22 @@ export function getCampaignStatus(campaignId?: string): EconomiaCampaignStatusPa
     },
     nextTask,
     recentTasks,
-    recentCampaigns: listCampaigns(10),
+    recentCampaigns: listCampaigns(15),
     auditSummary: {
       duplicateObservations: audit.observationCounts.duplicateObservations,
       observationsByStatus: audit.observationCounts.byStatusFlag,
       estimatedAdditionalStorageMbForCatalog:
         audit.storage.estimatedAdditionalMbForUnpopulatedTop100,
     },
+    taskCounts,
+    retryableFailedTasksCount,
+    permanentFailedTasksCount,
+    backgroundWorkerActive: isBackgroundCampaignRunning(),
+    batchSize,
+    currentBatch,
+    currentDataset: focus?.currentCategoryId ?? nextTask?.categoryId ?? null,
+    lastCheckpointAt: latestCompletedAt,
+    unpopulatedEligibleCount,
   };
 }
 

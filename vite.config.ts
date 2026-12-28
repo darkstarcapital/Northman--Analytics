@@ -61,6 +61,9 @@ export default defineConfig(() => {
             /^\/api\//,
             /^\/sitemap\.xml$/,
             /^\/robots\.txt$/,
+            /^\/llms\.txt$/,
+            /^\/llms-full\.txt$/,
+            /^\/[a-fA-F0-9]{32,64}\.txt$/,
           ],
           runtimeCaching: [
             {

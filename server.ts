@@ -10,6 +10,12 @@ import {
   resolvePublicOriginForServer,
 } from './server/services/seoSsrService.ts';
 import {
+  getIndexNowStatus,
+  isValidIndexNowKeyFileRequest,
+  submitUrlsToIndexNow,
+} from './server/services/indexNowService.ts';
+import { parseEconomiaAdminEmails } from './server/routes/economiaRoutes.ts';
+import {
   NORTHMAN_INDICES_SEED,
   REFERENCE_MARKET_TICKERS,
 } from './src/data/indicesData.ts';
@@ -67,6 +73,7 @@ import {
 import { isAllowedOrigin } from './server/utils/originPolicy.ts';
 import economiaRoutes from './server/routes/economiaRoutes.ts';
 import { closeEconomiaDb } from './server/services/economia/economiaStore.ts';
+import { recoverUnfinishedCampaignOnStartup } from './server/services/economia/economiaCampaign.ts';
 import { ensureServerDataInitialized } from './server/services/serverDataInit.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1734,6 +1741,48 @@ app.get('/sitemap.xml', async (req, res) => {
   }
 });
 
+// ---- IndexNow Key Verification & Admin-Only Submission Endpoints ----
+app.get(/^\/([a-fA-F0-9]{32,64}\.txt)$/, (req, res, next) => {
+  const matchedKey = isValidIndexNowKeyFileRequest(req.path);
+  if (!matchedKey) return next();
+  res
+    .type('text/plain; charset=utf-8')
+    .set('Cache-Control', 'public, max-age=3600')
+    .send(matchedKey);
+});
+
+const requireSeoAdmin: express.RequestHandler = (req, res, next) => {
+  requireFirebaseAuth(req, res, () => {
+    const email = req.auth?.email?.trim().toLowerCase() ?? '';
+    const allowed = parseEconomiaAdminEmails(process.env.ECONOMIA_ADMIN_EMAILS);
+    if (!email || !req.auth?.emailVerified || !allowed.has(email)) {
+      res.status(403).json({ error: 'Administrator privileges required for SEO operations.' });
+      return;
+    }
+    next();
+  });
+};
+
+app.get('/api/seo/indexnow/status', requireSeoAdmin, (_req, res) => {
+  res.json(getIndexNowStatus());
+});
+
+app.post('/api/seo/indexnow/submit', requireSeoAdmin, async (req, res) => {
+  const rawUrls = Array.isArray(req.body?.urls) ? req.body.urls.slice(0, 500) : [];
+  if (rawUrls.length === 0) {
+    res.status(400).json({ error: 'Provide a non-empty urls array of canonical public URLs.' });
+    return;
+  }
+  const dryRun = req.body?.dryRun === true;
+  const origin = resolvePublicOriginForServer(req);
+  const result = await submitUrlsToIndexNow(
+    rawUrls.filter((u: unknown): u is string => typeof u === 'string'),
+    origin,
+    { dryRun }
+  );
+  res.json(result);
+});
+
 // ---- Vite Middleware / Production Static Serving ----
 function isHtmlDocumentRequest(req: Request): boolean {
   const p = req.path;
@@ -1872,6 +1921,16 @@ async function startServer() {
         for (const item of report.items) {
           if (item.status === 'seeded' || item.status === 'seed_missing' || item.status === 'insufficient_space' || item.status === 'failed') {
             console.log(`[ServerDataInit] ${item.file} status=${item.status}: ${item.message}`);
+          }
+        }
+        if (process.env.ECONOMIA_DISABLE_AUTO_RESUME !== 'true') {
+          try {
+            const recovery = recoverUnfinishedCampaignOnStartup();
+            if (recovery.recovered) {
+              console.log(`[Economia] Startup recovery: ${recovery.reason}`);
+            }
+          } catch (recErr) {
+            console.error('[Economia] Startup recovery failed:', (recErr as Error).message);
           }
         }
       })
