@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -20,7 +21,7 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { FeatureCollection, Geometry, Position } from 'geojson';
 import worldAtlas from 'world-atlas/countries-110m.json';
 import type { EconomiaWorldMapDatum, EconomiaWorldMapPayload } from '../../types/economia';
-import { EcoDataInfoButton, EcoYearBadge, formatCompactCountryName, formatEcoValue } from './EconomiaCommon';
+import { ECO_EASE, EcoDataInfoButton, EcoYearBadge, formatCompactCountryName, formatEcoValue } from './EconomiaCommon';
 
 export interface EconomiaWorldMapProps {
   payload: EconomiaWorldMapPayload | null;
@@ -683,27 +684,41 @@ export function EconomiaWorldMap({
               type="button"
               onClick={() => setMapMode('choropleth')}
               aria-pressed={mapMode === 'choropleth'}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`relative inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors active:scale-[0.98] ${
                 mapMode === 'choropleth'
-                  ? 'bg-white text-[#0f172a] shadow-xs'
+                  ? 'text-[#0f172a]'
                   : 'text-[#64748b] hover:text-[#0f172a]'
               }`}
             >
-              <MapIcon className="h-3.5 w-3.5" />
-              <span>Regions</span>
+              {mapMode === 'choropleth' && (
+                <motion.span
+                  layoutId="eco-atlas-mode-pill"
+                  className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                  transition={{ duration: 0.28, ease: ECO_EASE }}
+                />
+              )}
+              <MapIcon className="relative z-10 h-3.5 w-3.5" />
+              <span className="relative z-10">Regions</span>
             </button>
             <button
               type="button"
               onClick={() => setMapMode('bubbles')}
               aria-pressed={mapMode === 'bubbles'}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`relative inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors active:scale-[0.98] ${
                 mapMode === 'bubbles'
-                  ? 'bg-white text-[#0f172a] shadow-xs'
+                  ? 'text-[#0f172a]'
                   : 'text-[#64748b] hover:text-[#0f172a]'
               }`}
             >
-              <Circle className="h-3.5 w-3.5" />
-              <span>Bubbles</span>
+              {mapMode === 'bubbles' && (
+                <motion.span
+                  layoutId="eco-atlas-mode-pill"
+                  className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                  transition={{ duration: 0.28, ease: ECO_EASE }}
+                />
+              )}
+              <Circle className="relative z-10 h-3.5 w-3.5" />
+              <span className="relative z-10">Bubbles</span>
             </button>
           </div>
 
@@ -890,37 +905,37 @@ export function EconomiaWorldMap({
         style={{ backgroundColor: '#f1f5f9', borderColor: 'var(--eco-border)' }}
         onMouseLeave={() => setHovered(null)}
       >
-        {/* Corner Zoom Controls */}
-        <div className="absolute top-2.5 right-2.5 z-20 flex flex-col gap-1">
+        {/* Compact Bottom-Right Zoom Controls (keeps East Asia & Japan unobstructed) */}
+        <div className="absolute bottom-2.5 right-2.5 z-20 flex flex-col gap-1">
           <button
             type="button"
             onClick={() => setZoomIdx((i) => Math.min(ZOOM_LEVELS.length - 1, i + 1))}
             disabled={zoomIdx >= ZOOM_LEVELS.length - 1}
             aria-label="Zoom in map"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border bg-white/95 text-[#0f172a] shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border bg-white/92 backdrop-blur-xs text-[#0f172a] shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white transition-transform duration-100 active:scale-[0.94]"
             style={{ borderColor: 'var(--eco-border)' }}
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={() => setZoomIdx((i) => Math.max(0, i - 1))}
             disabled={zoomIdx <= 0}
             aria-label="Zoom out map"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border bg-white/95 text-[#0f172a] shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border bg-white/92 backdrop-blur-xs text-[#0f172a] shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white transition-transform duration-100 active:scale-[0.94]"
             style={{ borderColor: 'var(--eco-border)' }}
           >
-            <Minus className="h-4 w-4" />
+            <Minus className="h-3.5 w-3.5" />
           </button>
           {zoomIdx > 0 && (
             <button
               type="button"
               onClick={() => setZoomIdx(0)}
               aria-label="Reset map zoom"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border bg-white/95 text-[#2563eb] shadow-xs cursor-pointer hover:bg-white"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border bg-white/92 backdrop-blur-xs text-[#2563eb] shadow-xs cursor-pointer hover:bg-white transition-transform duration-100 active:scale-[0.94]"
               style={{ borderColor: 'var(--eco-border)' }}
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3 w-3" />
             </button>
           )}
         </div>
@@ -1042,67 +1057,79 @@ export function EconomiaWorldMap({
               );
             })}
 
-            {/* Proportional Bubble Layer */}
-            {mapMode === 'bubbles' &&
-              sortedValidData.map((d) => {
-                if (!d.isoNumeric || d.value === null || !Number.isFinite(d.value)) return null;
-                const feat = featureByNumeric.get(d.isoNumeric.padStart(3, '0'));
-                if (!feat?.centroid) return null;
-                const [cx, cy] = feat.centroid;
-                const r = bubbleScale(d.value);
-                if (r <= 0) return null;
+            {/* Proportional Bubble Layer (smooth cross-fade & scale) */}
+            <AnimatePresence>
+              {mapMode === 'bubbles' && (
+                <motion.g
+                  key="eco-bubbles-layer"
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.28, ease: ECO_EASE }}
+                  style={{ transformOrigin: `${VIEW_W / 2}px ${VIEW_H / 2}px` }}
+                >
+                  {sortedValidData.map((d) => {
+                    if (!d.isoNumeric || d.value === null || !Number.isFinite(d.value)) return null;
+                    const feat = featureByNumeric.get(d.isoNumeric.padStart(3, '0'));
+                    if (!feat?.centroid) return null;
+                    const [cx, cy] = feat.centroid;
+                    const r = bubbleScale(d.value);
+                    if (r <= 0) return null;
 
-                const rank = rankByEntityId.get(d.entityId) ?? 9999;
-                const matchesScreener =
-                  screenerId === 'all' ||
-                  activeScreener.predicate(d.value, rank, medianValue);
+                    const rank = rankByEntityId.get(d.entityId) ?? 9999;
+                    const matchesScreener =
+                      screenerId === 'all' ||
+                      activeScreener.predicate(d.value, rank, medianValue);
 
-                const isBattleA = battleAId === d.entityId;
-                const isBattleB = battleBId === d.entityId;
-                const isPeerAnchor = peerResult?.anchor.entityId === d.entityId;
-                const isPeer = Boolean(peerResult?.peerIds.has(d.entityId));
+                    const isBattleA = battleAId === d.entityId;
+                    const isBattleB = battleBId === d.entityId;
+                    const isPeerAnchor = peerResult?.anchor.entityId === d.entityId;
+                    const isPeer = Boolean(peerResult?.peerIds.has(d.entityId));
 
-                let fill = d.value < 0 ? '#dc2626' : '#2563eb';
-                let opacity = matchesScreener ? 0.72 : 0.16;
-                if (battleMode) {
-                  fill = isBattleA ? BATTLE_COLOR_A : isBattleB ? BATTLE_COLOR_B : '#94a3b8';
-                  opacity = isBattleA || isBattleB ? 0.92 : 0.18;
-                } else if (peerResult) {
-                  fill = isPeerAnchor ? BATTLE_COLOR_A : isPeer ? PEER_COLOR : '#94a3b8';
-                  opacity = isPeerAnchor || isPeer ? 0.92 : 0.18;
-                }
+                    let fill = d.value < 0 ? '#dc2626' : '#2563eb';
+                    let opacity = matchesScreener ? 0.72 : 0.16;
+                    if (battleMode) {
+                      fill = isBattleA ? BATTLE_COLOR_A : isBattleB ? BATTLE_COLOR_B : '#94a3b8';
+                      opacity = isBattleA || isBattleB ? 0.92 : 0.18;
+                    } else if (peerResult) {
+                      fill = isPeerAnchor ? BATTLE_COLOR_A : isPeer ? PEER_COLOR : '#94a3b8';
+                      opacity = isPeerAnchor || isPeer ? 0.92 : 0.18;
+                    }
 
-                return (
-                  <circle
-                    key={`b-${d.entityId}`}
-                    cx={cx}
-                    cy={cy}
-                    r={r}
-                    fill={fill}
-                    fillOpacity={opacity}
-                    stroke="#ffffff"
-                    strokeWidth={isBattleA || isBattleB || isPeerAnchor || isPeer ? 1.5 : 0.8}
-                    className="eco-map-shape cursor-pointer"
-                    onMouseMove={(e) => {
-                      const box = containerRef.current?.getBoundingClientRect();
-                      if (!box) return;
-                      setHovered({
-                        isoNumeric: d.isoNumeric!.padStart(3, '0'),
-                        name: d.name,
-                        datum: d,
-                        x: e.clientX - box.left,
-                        y: e.clientY - box.top,
-                        containerW: box.width,
-                      });
-                    }}
-                    onClick={() => handleCountryClick(d.isoNumeric!.padStart(3, '0'), d.name, d)}
-                  >
-                    <title>
-                      {d.name}: {formatEcoValue(d.value, payload?.indicator?.unit, true, headingTitle)}
-                    </title>
-                  </circle>
-                );
-              })}
+                    return (
+                      <circle
+                        key={`b-${d.entityId}`}
+                        cx={cx}
+                        cy={cy}
+                        r={r}
+                        fill={fill}
+                        fillOpacity={opacity}
+                        stroke="#ffffff"
+                        strokeWidth={isBattleA || isBattleB || isPeerAnchor || isPeer ? 1.5 : 0.8}
+                        className="eco-map-shape cursor-pointer"
+                        onMouseMove={(e) => {
+                          const box = containerRef.current?.getBoundingClientRect();
+                          if (!box) return;
+                          setHovered({
+                            isoNumeric: d.isoNumeric!.padStart(3, '0'),
+                            name: d.name,
+                            datum: d,
+                            x: e.clientX - box.left,
+                            y: e.clientY - box.top,
+                            containerW: box.width,
+                          });
+                        }}
+                        onClick={() => handleCountryClick(d.isoNumeric!.padStart(3, '0'), d.name, d)}
+                      >
+                        <title>
+                          {d.name}: {formatEcoValue(d.value, payload?.indicator?.unit, true, headingTitle)}
+                        </title>
+                      </circle>
+                    );
+                  })}
+                </motion.g>
+              )}
+            </AnimatePresence>
 
             {/* Subtle Pulsing Economic Hotspot Pins */}
             {hotspots.map((pin) => (
@@ -1184,78 +1211,104 @@ export function EconomiaWorldMap({
         )}
 
         {/* Desktop Selected Country Floating Preview Card */}
-        {selectedCountry && !battleMode && (
-          <div
-            className="hidden md:block absolute left-3 bottom-3 z-30 rounded-2xl border bg-white/98 backdrop-blur-sm p-3.5 shadow-xl w-[320px] space-y-2.5"
-            style={{ borderColor: 'var(--eco-border-strong)' }}
-          >
-            <PreviewCardBody
-              selectedCountry={selectedCountry}
-              rank={selectedRank}
-              totalRanked={totalRanked}
-              unit={payload?.indicator?.unit}
-              headingTitle={headingTitle}
-              shortMetric={shortMetric}
-              referenceYear={latestRefYear}
-              onClose={() => setSelectedCountry(null)}
-              onCompare={() => {
-                if (!selectedCountry.datum) return;
-                onBattleModeChange(true);
-                onBattlePairChange([selectedCountry.datum, null]);
-                setPeerAnchorId(null);
-                setSelectedCountry(null);
-              }}
-              onShowPeers={() => {
-                if (!selectedCountry.datum) return;
-                setPeerAnchorId(selectedCountry.datum.entityId);
-                setSelectedCountry(null);
-              }}
-              onShare={() => {
-                if (!selectedCountry.datum || !onShareCountry) return;
-                onShareCountry(selectedCountry.datum, selectedRank, totalRanked);
-              }}
-            />
-          </div>
-        )}
+        <AnimatePresence>
+          {selectedCountry && !battleMode && (
+            <motion.div
+              key={`dt-card-${selectedCountry.isoNumeric}`}
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.98 }}
+              transition={{ duration: 0.24, ease: ECO_EASE }}
+              className="hidden md:block absolute left-3 bottom-3 z-30 rounded-2xl border bg-white/98 backdrop-blur-sm p-3.5 shadow-xl w-[320px] space-y-2.5"
+              style={{ borderColor: 'var(--eco-border-strong)' }}
+            >
+              <PreviewCardBody
+                selectedCountry={selectedCountry}
+                rank={selectedRank}
+                totalRanked={totalRanked}
+                unit={payload?.indicator?.unit}
+                headingTitle={headingTitle}
+                shortMetric={shortMetric}
+                referenceYear={latestRefYear}
+                onClose={() => setSelectedCountry(null)}
+                onCompare={() => {
+                  if (!selectedCountry.datum) return;
+                  onBattleModeChange(true);
+                  onBattlePairChange([selectedCountry.datum, null]);
+                  setPeerAnchorId(null);
+                  setSelectedCountry(null);
+                }}
+                onShowPeers={() => {
+                  if (!selectedCountry.datum) return;
+                  setPeerAnchorId(selectedCountry.datum.entityId);
+                  setSelectedCountry(null);
+                }}
+                onShare={() => {
+                  if (!selectedCountry.datum || !onShareCountry) return;
+                  onShareCountry(selectedCountry.datum, selectedRank, totalRanked);
+                }}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Mobile Bottom Sheet Country Preview (above persistent mobile tab bar) */}
-      {selectedCountry && !battleMode && (
-        <div
-          className="md:hidden fixed inset-x-2.5 bottom-[calc(4.1rem+env(safe-area-inset-bottom))] z-50 rounded-2xl border bg-white/98 backdrop-blur-md p-3.5 shadow-2xl space-y-2.5"
-          style={{ borderColor: 'var(--eco-border-strong)' }}
-          role="dialog"
-          aria-label={`${selectedCountry.name} quick preview`}
-        >
-          <div className="w-10 h-1 rounded-full bg-[#cbd5e1] mx-auto -mt-1" aria-hidden="true" />
-          <PreviewCardBody
-            selectedCountry={selectedCountry}
-            rank={selectedRank}
-            totalRanked={totalRanked}
-            unit={payload?.indicator?.unit}
-            headingTitle={headingTitle}
-            shortMetric={shortMetric}
-            referenceYear={latestRefYear}
-            onClose={() => setSelectedCountry(null)}
-            onCompare={() => {
-              if (!selectedCountry.datum) return;
-              onBattleModeChange(true);
-              onBattlePairChange([selectedCountry.datum, null]);
-              setPeerAnchorId(null);
-              setSelectedCountry(null);
-            }}
-            onShowPeers={() => {
-              if (!selectedCountry.datum) return;
-              setPeerAnchorId(selectedCountry.datum.entityId);
-              setSelectedCountry(null);
-            }}
-            onShare={() => {
-              if (!selectedCountry.datum || !onShareCountry) return;
-              onShareCountry(selectedCountry.datum, selectedRank, totalRanked);
-            }}
-          />
-        </div>
-      )}
+      <AnimatePresence>
+        {selectedCountry && !battleMode && (
+          <>
+            <motion.div
+              key="mob-sheet-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22, ease: ECO_EASE }}
+              onClick={() => setSelectedCountry(null)}
+              aria-hidden="true"
+              className="md:hidden fixed inset-0 z-40 bg-slate-900/20 backdrop-blur-[2px]"
+            />
+            <motion.div
+              key={`mob-sheet-${selectedCountry.isoNumeric}`}
+              initial={{ opacity: 0, y: 28 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
+              transition={{ duration: 0.26, ease: ECO_EASE }}
+              className="md:hidden fixed inset-x-2.5 bottom-[calc(4.1rem+env(safe-area-inset-bottom))] z-50 rounded-2xl border bg-white/98 backdrop-blur-md p-3.5 shadow-2xl space-y-2.5"
+              style={{ borderColor: 'var(--eco-border-strong)' }}
+              role="dialog"
+              aria-label={`${selectedCountry.name} quick preview`}
+            >
+              <div className="w-10 h-1 rounded-full bg-[#cbd5e1] mx-auto -mt-1" aria-hidden="true" />
+              <PreviewCardBody
+                selectedCountry={selectedCountry}
+                rank={selectedRank}
+                totalRanked={totalRanked}
+                unit={payload?.indicator?.unit}
+                headingTitle={headingTitle}
+                shortMetric={shortMetric}
+                referenceYear={latestRefYear}
+                onClose={() => setSelectedCountry(null)}
+                onCompare={() => {
+                  if (!selectedCountry.datum) return;
+                  onBattleModeChange(true);
+                  onBattlePairChange([selectedCountry.datum, null]);
+                  setPeerAnchorId(null);
+                  setSelectedCountry(null);
+                }}
+                onShowPeers={() => {
+                  if (!selectedCountry.datum) return;
+                  setPeerAnchorId(selectedCountry.datum.entityId);
+                  setSelectedCountry(null);
+                }}
+                onShare={() => {
+                  if (!selectedCountry.datum || !onShareCountry) return;
+                  onShareCountry(selectedCountry.datum, selectedRank, totalRanked);
+                }}
+              />
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
 
       {/* Time-Lapse Play Slider (Year Scrubber) */}
       <div
@@ -1318,35 +1371,67 @@ export function EconomiaWorldMap({
         )}
       </div>
 
-      {/* Legend, Hotspot Key & Attribution */}
-      <div className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+      {/* Legend, Hotspot Key & Attribution — smoothly hides choropleth legend in Compare/Battle mode */}
+      <div className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] min-h-[20px]">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" style={{ color: 'var(--eco-muted)' }}>
-          {mapMode === 'choropleth' ? (
-            <div className="flex items-center gap-2">
-              <span className="font-medium eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
-                {payload?.min !== null && payload?.min !== undefined
-                  ? formatEcoValue(payload.min, payload.indicator?.unit, true, headingTitle)
-                  : 'Low'}
-              </span>
-              <div className="flex items-center gap-0.5" aria-hidden="true">
-                {COLOR_STOPS.map((hex) => (
-                  <span key={hex} className="h-2 w-5 rounded-[2px]" style={{ backgroundColor: hex }} />
-                ))}
-              </div>
-              <span className="font-medium eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
-                {payload?.max !== null && payload?.max !== undefined
-                  ? formatEcoValue(payload.max, payload.indicator?.unit, true, headingTitle)
-                  : 'High'}
-              </span>
-              {useLogScale && <span>· log scale</span>}
-            </div>
-          ) : (
-            <span>Bubble area proportional to value · Blue positive / Red negative</span>
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {!battleMode ? (
+              <motion.div
+                key={`legend-${mapMode}`}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: ECO_EASE }}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
+              >
+                {mapMode === 'choropleth' ? (
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
+                      {payload?.min !== null && payload?.min !== undefined
+                        ? formatEcoValue(payload.min, payload.indicator?.unit, true, headingTitle)
+                        : 'Low'}
+                    </span>
+                    <div className="flex items-center gap-0.5" aria-hidden="true">
+                      {COLOR_STOPS.map((hex) => (
+                        <span key={hex} className="h-2 w-5 rounded-[2px]" style={{ backgroundColor: hex }} />
+                      ))}
+                    </div>
+                    <span className="font-medium eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
+                      {payload?.max !== null && payload?.max !== undefined
+                        ? formatEcoValue(payload.max, payload.indicator?.unit, true, headingTitle)
+                        : 'High'}
+                    </span>
+                    {useLogScale && <span>· log scale</span>}
+                  </div>
+                ) : (
+                  <span>Bubble area proportional to value · Blue positive / Red negative</span>
+                )}
 
-          {hotspots.length > 0 && (
-            <span>· Tap pulsing pins for standout outliers</span>
-          )}
+                {hotspots.length > 0 && (
+                  <span>· Tap pulsing pins for standout outliers</span>
+                )}
+              </motion.div>
+            ) : (
+              <motion.span
+                key="legend-battle-hint"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.2, ease: ECO_EASE }}
+                className="inline-flex items-center gap-2 font-medium"
+                style={{ color: 'var(--eco-ink-soft)' }}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: BATTLE_COLOR_A }} />
+                  <span>Economy A</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: BATTLE_COLOR_B }} />
+                  <span>Economy B</span>
+                </span>
+              </motion.span>
+            )}
+          </AnimatePresence>
         </div>
 
         <div className="shrink-0" style={{ color: 'var(--eco-muted)' }}>

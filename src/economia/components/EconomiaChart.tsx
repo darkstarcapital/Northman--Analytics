@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { Maximize2, X } from 'lucide-react';
 import {
+  ECO_EASE,
   EcoYearBadge,
   formatCompactCountryName,
   formatEcoValue,
@@ -221,7 +223,22 @@ function EconomiaChartCanvas({
   showMarkers,
   labelHint,
 }: Omit<EconomiaChartProps, 'title' | 'allowFullscreen'> & { labelHint?: string }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [measuredW, setMeasuredW] = useState(760);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w && Number.isFinite(w) && w > 200) {
+        setMeasuredW(Math.round(w));
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const { periods, yMin, yMax, tickValues, matrix, hasEstimateOrProj } = useMemo(() => {
     const pSet = new Set<string>();
@@ -289,20 +306,22 @@ function EconomiaChartCanvas({
   }
 
   const autoMarkers = showMarkers ?? periods.length <= 24;
-  const W = 760;
-  const H = height;
-  const PAD_L = 66;
-  const PAD_R = 24;
-  const PAD_T = 18;
-  const PAD_B = 34;
-  const plotW = W - PAD_L - PAD_R;
-  const plotH = H - PAD_T - PAD_B;
+  const W = Math.max(300, measuredW);
+  const isCompactW = W < 480;
+  const H = isCompactW ? Math.min(height, 240) : height;
+  const PAD_L = isCompactW ? 52 : 66;
+  const PAD_R = isCompactW ? 12 : 24;
+  const PAD_T = 16;
+  const PAD_B = 30;
+  const plotW = Math.max(120, W - PAD_L - PAD_R);
+  const plotH = Math.max(100, H - PAD_T - PAD_B);
 
   const xOf = (idx: number) =>
     periods.length === 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (periods.length - 1)) * plotW;
   const yOf = (val: number) => PAD_T + plotH - ((val - yMin) / (yMax - yMin || 1)) * plotH;
 
-  const xTickIndices = selectXAxisTickIndices(periods, plotW, 6);
+  const xTickIndices = selectXAxisTickIndices(periods, plotW, isCompactW ? 4 : 6);
+  const chartAnimKey = `${series.map((s) => s.id).join('|')}-${periods.length}-${periods[0]}-${periods[periods.length - 1]}`;
 
   return (
     <div className="space-y-2">
@@ -312,7 +331,7 @@ function EconomiaChartCanvas({
             {series.length > 1 &&
               series.map((s) => (
                 <span key={s.id} className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--eco-ink-soft)' }}>
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: s.color }} />
+                  <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
                   <span>{s.label}</span>
                 </span>
               ))}
@@ -325,7 +344,7 @@ function EconomiaChartCanvas({
         </div>
       )}
 
-      <div className="relative w-full" onMouseLeave={() => setHoverIdx(null)}>
+      <div ref={wrapRef} className="relative w-full" onMouseLeave={() => setHoverIdx(null)}>
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="w-full h-auto block select-none overflow-visible"
@@ -452,36 +471,45 @@ function EconomiaChartCanvas({
                     />
                   )}
                   {solidSegments.map((d, k) => (
-                    <path
-                      key={`s-${k}`}
+                    <motion.path
+                      key={`${chartAnimKey}-s-${k}`}
                       d={d}
                       fill="none"
                       stroke={s.color}
                       strokeWidth="2.1"
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      initial={{ pathLength: 0, opacity: 0.35 }}
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={{ duration: 0.6, ease: ECO_EASE }}
                     />
                   ))}
                   {estSegments.map((d, k) => (
-                    <path
-                      key={`e-${k}`}
+                    <motion.path
+                      key={`${chartAnimKey}-e-${k}`}
                       d={d}
                       fill="none"
                       stroke={s.color}
                       strokeWidth="2"
                       strokeDasharray="2 3"
                       strokeLinecap="round"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ duration: 0.45, delay: 0.15, ease: ECO_EASE }}
                     />
                   ))}
                   {projSegments.map((d, k) => (
-                    <path
-                      key={`p-${k}`}
+                    <motion.path
+                      key={`${chartAnimKey}-p-${k}`}
                       d={d}
                       fill="none"
                       stroke={s.color}
                       strokeWidth="2"
                       strokeDasharray="6 4"
                       strokeLinecap="round"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ duration: 0.45, delay: 0.2, ease: ECO_EASE }}
                     />
                   ))}
                   {autoMarkers &&
@@ -584,7 +612,7 @@ function EconomiaChartCanvas({
                 const pt = matrix[sIdx][hoverIdx];
                 return (
                   <span key={s.id} className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: s.color }} />
+                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
                     <span style={{ color: 'var(--eco-ink-soft)' }}>{s.label}:</span>
                     <strong style={{ color: 'var(--eco-ink)' }}>
                       {pt && pt.value !== null ? formatEcoValue(pt.value, unit, false, labelHint) : 'No data'}
@@ -707,10 +735,14 @@ export function EconomiaHorizontalBarChart({
               <span className="truncate">{formatCompactCountryName(item.label)}</span>
             </div>
             <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--eco-surface-alt)' }}>
-              <div
-                className="h-full rounded-full transition-all"
+              <motion.div
+                className="h-full rounded-full"
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: 1 }}
+                transition={{ duration: 0.55, ease: ECO_EASE }}
                 style={{
                   width: `${pct}%`,
+                  transformOrigin: 'left center',
                   backgroundColor: item.value < 0 ? 'var(--eco-rose)' : 'var(--eco-cobalt)',
                 }}
               />

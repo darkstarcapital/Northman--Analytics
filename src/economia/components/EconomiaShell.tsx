@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { MotionConfig } from 'motion/react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -81,7 +82,8 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
   const isIndicatorsActive = location.pathname.startsWith('/economia/indicators');
 
   return (
-    <div className="economia-root flex flex-col min-h-screen">
+    <MotionConfig reducedMotion="user">
+      <div className="economia-root flex flex-col min-h-screen">
       {/* Compact Sticky Header (<=56px on mobile and desktop) */}
       <header
         className="sticky top-0 z-40 border-b backdrop-blur-md"
@@ -98,7 +100,7 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
-              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border cursor-pointer transition-colors hover:bg-[#f1f5f9]"
+              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border cursor-pointer transition-all duration-100 hover:bg-[#f1f5f9] active:scale-[0.96]"
               style={{ borderColor: 'var(--eco-border)', color: 'var(--eco-ink)' }}
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -159,7 +161,7 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
 
             <Link
               to="/economia/intro?mode=to-terminal&next=/"
-              className="inline-flex h-9 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 md:border-transparent md:bg-[#0f172a] md:text-white md:hover:bg-[#1e293b]"
+              className="inline-flex h-9 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-100 cursor-pointer border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:scale-[0.98] md:border-transparent md:bg-[#0f172a] md:text-white md:hover:bg-[#1e293b]"
               title="Return to NorthMan Terminal"
             >
               <Terminal className="h-3.5 w-3.5" />
@@ -273,7 +275,7 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
         <div className="grid grid-cols-4">
           <Link
             to="/economia"
-            className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-all duration-100 active:scale-[0.96] ${
               isHomeActive ? 'text-[#2563eb]' : 'text-[#64748b]'
             }`}
           >
@@ -283,7 +285,7 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
           <Link
             to="/economia#world-atlas"
             onClick={handleAtlasClick}
-            className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-all duration-100 active:scale-[0.96] ${
               isAtlasActive ? 'text-[#2563eb]' : 'text-[#64748b]'
             }`}
           >
@@ -292,7 +294,7 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
           </Link>
           <Link
             to="/economia/compare"
-            className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-all duration-100 active:scale-[0.96] ${
               isCompareActive ? 'text-[#2563eb]' : 'text-[#64748b]'
             }`}
           >
@@ -301,7 +303,7 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
           </Link>
           <Link
             to="/economia/indicators"
-            className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-all duration-100 active:scale-[0.96] ${
               isIndicatorsActive ? 'text-[#2563eb]' : 'text-[#64748b]'
             }`}
           >
@@ -311,5 +313,6 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
     </div>
+    </MotionConfig>
   );
 }

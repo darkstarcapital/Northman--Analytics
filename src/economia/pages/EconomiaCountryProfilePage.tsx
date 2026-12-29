@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowLeftRight, ChevronDown, ChevronRight, ChevronUp, Search } from 'lucide-react';
+import { motion } from 'motion/react';
+import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, Search } from 'lucide-react';
 import type {
   EconomiaCategoryId,
   EconomiaCountryDetailPayload,
@@ -14,6 +15,8 @@ import {
 } from '../api';
 import { EconomiaShell } from '../components/EconomiaShell';
 import {
+  ECO_EASE,
+  EcoAnimatedValue,
   EcoAttributionBar,
   EcoDataInfoButton,
   EcoErrorPanel,
@@ -165,15 +168,6 @@ export function EconomiaCountryProfilePage() {
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>All Countries &amp; Economies</span>
           </Link>
-          {detail && (
-            <Link
-              to={`/economia/compare?entities=${encodeURIComponent(`${detail.entity.slug},${comparePeer}`)}&indicator=world_bank:NY.GDP.MKTP.KD.ZG`}
-              className="eco-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span>Compare {detail.entity.name}</span>
-            </Link>
-          )}
         </div>
 
         {loading && <EcoLoadingPanel label="Loading economy profile..." />}
@@ -182,7 +176,12 @@ export function EconomiaCountryProfilePage() {
         {detail && !loading && (
           <>
             {/* Economy Identity Header */}
-            <section className="eco-card p-6">
+            <motion.section
+              className="eco-card p-6"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.38, ease: ECO_EASE }}
+            >
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="flex items-start gap-4">
                   {detail.entity.flagEmoji && (
@@ -237,13 +236,13 @@ export function EconomiaCountryProfilePage() {
                   </Link>
                   <Link
                     to={`/economia/compare?entities=${encodeURIComponent(`${detail.entity.slug},${comparePeer}`)}&indicator=world_bank:NY.GDP.MKTP.KD.ZG`}
-                    className="eco-btn-primary px-3 py-1.5 text-xs font-semibold"
+                    className="eco-btn-primary px-3 py-1.5 text-xs font-semibold active:scale-[0.98]"
                   >
                     Open in Compare
                   </Link>
                 </div>
               </div>
-            </section>
+            </motion.section>
 
             {/* Headline Macroeconomic Metrics */}
             {detail.headlineMetrics.some((m) => m.value !== null) && (
@@ -259,7 +258,7 @@ export function EconomiaCountryProfilePage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {detail.headlineMetrics
                     .filter((m) => m.value !== null && Number.isFinite(m.value))
-                    .map((m) => {
+                    .map((m, idx) => {
                       const delta = formatEcoDelta({
                         changeAbs: m.changeAbs,
                         changePct: m.changePct,
@@ -270,7 +269,13 @@ export function EconomiaCountryProfilePage() {
                       });
                       const canonicalLabel = getCanonicalIndicatorLabel(m.indicatorId, m.label);
                       return (
-                        <div key={m.indicatorId} className="eco-card eco-card-hover p-4 flex flex-col justify-between gap-2.5 min-w-0">
+                        <motion.div
+                          key={m.indicatorId}
+                          initial={{ opacity: 0, y: 12 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.36, delay: Math.min(idx, 7) * 0.045, ease: ECO_EASE }}
+                          className="eco-card eco-card-hover p-4 flex flex-col justify-between gap-2.5 min-w-0"
+                        >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <Link
@@ -302,7 +307,7 @@ export function EconomiaCountryProfilePage() {
                           <div className="flex items-end justify-between gap-2 min-w-0">
                             <div className="min-w-0">
                               <div className="text-xl font-bold eco-num tracking-[-0.02em] whitespace-nowrap" style={{ color: 'var(--eco-ink)' }}>
-                                {formatEcoValue(m.value, m.unit, true, m.label)}
+                                <EcoAnimatedValue value={m.value} unit={m.unit} compact labelHint={m.label} />
                               </div>
                               {delta && (
                                 <span
@@ -315,7 +320,7 @@ export function EconomiaCountryProfilePage() {
                             </div>
                             <EcoSparkline points={m.history} width={72} height={26} color="#2563eb" />
                           </div>
-                        </div>
+                        </motion.div>
                       );
                     })}
                 </div>
@@ -350,20 +355,30 @@ export function EconomiaCountryProfilePage() {
                   {nonOverlapping.length >= 2 && rawSum > 0 && (
                     <div className="space-y-2">
                       <div className="flex h-3.5 w-full rounded-full overflow-hidden gap-[1.5px] bg-[#f1f5f9]">
-                        {nonOverlapping.map((seg) => (
-                          <div
+                        {nonOverlapping.map((seg, i) => (
+                          <motion.div
                             key={`seg-${seg.id}`}
+                            initial={{ scaleX: 0 }}
+                            whileInView={{ scaleX: 1 }}
+                            viewport={{ once: true, amount: 'some' }}
+                            transition={{ duration: 0.55, delay: i * 0.05, ease: ECO_EASE }}
                             style={{
                               width: `${(Math.max(0, seg.value) / denom) * 100}%`,
+                              transformOrigin: 'left center',
                               backgroundColor: seg.color,
                             }}
                             title={`${seg.label}: ${seg.value.toFixed(1)}%${seg.period ? ` (${seg.period})` : ''}`}
                           />
                         ))}
                         {hasResidual && (
-                          <div
+                          <motion.div
+                            initial={{ scaleX: 0 }}
+                            whileInView={{ scaleX: 1 }}
+                            viewport={{ once: true, amount: 'some' }}
+                            transition={{ duration: 0.55, delay: nonOverlapping.length * 0.05, ease: ECO_EASE }}
                             style={{
                               width: `${(residual / denom) * 100}%`,
+                              transformOrigin: 'left center',
                               backgroundColor: '#cbd5e1',
                             }}
                             title={`Other / Residual (incl. taxes less subsidies & statistical discrepancy): ${residual.toFixed(1)}%`}
@@ -373,14 +388,14 @@ export function EconomiaCountryProfilePage() {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
                         {nonOverlapping.map((seg) => (
                           <span key={`leg-${seg.id}`} className="inline-flex items-center gap-1.5 eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
-                            <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ backgroundColor: seg.color }} />
+                            <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: seg.color }} />
                             <span>{seg.label.split(',')[0].split('(')[0].trim()}</span>
                             <strong style={{ color: 'var(--eco-ink)' }}>{seg.value.toFixed(1)}%</strong>
                           </span>
                         ))}
                         {hasResidual && (
                           <span className="inline-flex items-center gap-1.5 eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
-                            <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ backgroundColor: '#cbd5e1' }} />
+                            <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: '#cbd5e1' }} />
                             <span>Other / Residual</span>
                             <strong style={{ color: 'var(--eco-ink)' }}>{residual.toFixed(1)}%</strong>
                           </span>
@@ -390,20 +405,30 @@ export function EconomiaCountryProfilePage() {
                   )}
 
                   <div className="space-y-2.5 pt-1">
-                    {structureShares.map((item) => (
+                    {structureShares.map((item, idx) => (
                       <Link
                         key={item.id}
                         to={`/economia/indicators/${encodeURIComponent(item.indicatorId)}?entity=${encodeURIComponent(detail.entity.slug)}`}
                         className="grid grid-cols-[minmax(120px,195px)_1fr_auto] items-center gap-2.5 sm:gap-3 text-xs hover:opacity-85 transition-opacity"
                       >
-                        <span className="truncate font-medium" style={{ color: 'var(--eco-ink)' }}>
-                          {item.label}
+                        <span className="flex items-center gap-2 min-w-0 font-medium" style={{ color: 'var(--eco-ink)' }}>
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 rounded-full shrink-0"
+                            style={{ backgroundColor: item.color }}
+                          />
+                          <span className="truncate">{item.label}</span>
                         </span>
                         <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--eco-surface-alt)' }}>
-                          <div
+                          <motion.div
                             className="h-full rounded-full"
+                            initial={{ scaleX: 0 }}
+                            whileInView={{ scaleX: 1 }}
+                            viewport={{ once: true, amount: 'some' }}
+                            transition={{ duration: 0.55, delay: idx * 0.05, ease: ECO_EASE }}
                             style={{
                               width: `${Math.max(2, Math.min(100, item.value))}%`,
+                              transformOrigin: 'left center',
                               backgroundColor: item.color,
                             }}
                           />

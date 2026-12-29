@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -21,6 +22,8 @@ import type {
 import { getEconomiaOverview, getEconomiaWorldMap } from '../api';
 import { EconomiaShell } from '../components/EconomiaShell';
 import {
+  ECO_EASE,
+  EcoAnimatedValue,
   EcoDataInfoButton,
   EcoErrorPanel,
   EcoSparkline,
@@ -151,16 +154,18 @@ function computeRankInPayload(
 
 function OverviewSkeleton() {
   return (
-    <div className="space-y-4 animate-pulse" aria-hidden="true">
-      <div className="eco-card p-5 h-[360px] sm:h-[440px] flex items-center justify-center">
-        <div className="h-6 w-36 rounded-full bg-[#e2e8f0]" />
+    <div className="space-y-4" aria-hidden="true">
+      <div className="eco-card p-5 h-[360px] sm:h-[440px] flex flex-col gap-3">
+        <div className="h-5 w-44 rounded-lg eco-shimmer" />
+        <div className="flex-1 w-full rounded-xl eco-shimmer" />
+        <div className="h-10 w-full rounded-xl eco-shimmer" />
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="eco-card p-3.5 sm:p-4 h-[108px]">
-            <div className="h-3 w-20 rounded bg-[#e2e8f0]" />
-            <div className="mt-4 h-7 w-24 rounded bg-[#e2e8f0]" />
-            <div className="mt-2 h-3 w-14 rounded bg-[#f1f5f9]" />
+          <div key={i} className="eco-card p-3.5 sm:p-4 h-[108px] flex flex-col justify-between">
+            <div className="h-3 w-20 rounded eco-shimmer" />
+            <div className="h-7 w-24 rounded eco-shimmer" />
+            <div className="h-3 w-14 rounded eco-shimmer" />
           </div>
         ))}
       </div>
@@ -548,7 +553,12 @@ export function EconomiaOverviewPage() {
     <EconomiaShell>
       <div className="space-y-6 sm:space-y-7">
         {/* 1. Unified Search + Horizontal Flag Pills (zero backend/DB counters) */}
-        <section className="space-y-3">
+        <motion.section
+          className="space-y-3"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.38, ease: ECO_EASE }}
+        >
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
             <div>
               <h1
@@ -660,7 +670,7 @@ export function EconomiaOverviewPage() {
               <Link
                 key={c.slug}
                 to={`/economia/countries/${c.slug}`}
-                className="inline-flex items-center gap-1.5 rounded-full border bg-white px-3.5 min-h-[40px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors hover:border-[#2563eb] hover:text-[#2563eb]"
+                className="inline-flex items-center gap-1.5 rounded-full border bg-white px-3.5 min-h-[40px] text-xs font-semibold whitespace-nowrap shrink-0 transition-all duration-100 hover:border-[#2563eb] hover:text-[#2563eb] active:scale-[0.98]"
                 style={{ borderColor: 'var(--eco-border)', color: 'var(--eco-ink)' }}
               >
                 <span aria-hidden="true">{c.flag}</span>
@@ -668,7 +678,7 @@ export function EconomiaOverviewPage() {
               </Link>
             ))}
           </div>
-        </section>
+        </motion.section>
 
         {loading && <OverviewSkeleton />}
         {error && !loading && <EcoErrorPanel message={error} onRetry={() => void loadOverview()} />}
@@ -699,9 +709,15 @@ export function EconomiaOverviewPage() {
                 metricPayloadsCache={metricCacheSnapshot}
               />
 
-              {/* Directly Underneath Map: Head-to-Head Battle Card OR Quick Compare Top 5 */}
+              {/* Directly Underneath Map: Head-to-Head Battle Card OR Quick Compare Prompt */}
+              <AnimatePresence mode="wait" initial={false}>
               {battleActive && battlePair[0] && battlePair[1] ? (
-                <div
+                <motion.div
+                  key={`battle-${battlePair[0].entityId}-${battlePair[1].entityId}`}
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 10 }}
+                  transition={{ duration: 0.26, ease: ECO_EASE }}
                   className="eco-card p-4 sm:p-5 space-y-4"
                   style={{ borderColor: '#bfdbfe' }}
                 >
@@ -718,7 +734,7 @@ export function EconomiaOverviewPage() {
                         <span className="text-xs font-medium" style={{ color: 'var(--eco-muted)' }}>
                           vs
                         </span>
-                        <span className="inline-flex items-center gap-1.5 text-[#d97706]">
+                        <span className="inline-flex items-center gap-1.5 text-[#B45309]">
                           <span>{battlePair[1].flagEmoji}</span>
                           <span>{battlePair[1].name}</span>
                         </span>
@@ -788,7 +804,7 @@ export function EconomiaOverviewPage() {
                                 <span className="truncate text-[#475569]">
                                   {battlePair[1]!.name}
                                 </span>
-                                <span className={row.winner === 'b' ? 'font-bold text-[#d97706]' : 'font-semibold text-[#0f172a]'}>
+                                <span className={row.winner === 'b' ? 'font-bold text-[#B45309]' : 'font-semibold text-[#0f172a]'}>
                                   {formatEcoValue(row.vb, row.unit, true, row.title)}
                                 </span>
                               </div>
@@ -808,9 +824,16 @@ export function EconomiaOverviewPage() {
                       No shared metrics available yet for this pair. Open Full Compare for full indicator coverage.
                     </p>
                   )}
-                </div>
+                </motion.div>
               ) : (
-                <div className="eco-card px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 bg-[#f8fafc]">
+                <motion.div
+                  key="battle-prompt"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  transition={{ duration: 0.24, ease: ECO_EASE }}
+                  className="eco-card px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 bg-[#f8fafc]"
+                >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
                       className="inline-flex h-8 w-8 items-center justify-center rounded-lg shrink-0"
@@ -848,8 +871,9 @@ export function EconomiaOverviewPage() {
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   </div>
-                </div>
+                </motion.div>
               )}
+              </AnimatePresence>
             </section>
 
             {/* 3. Global Snapshot (2x2 KPI Bento Grid on mobile, 4-col on desktop) */}
@@ -881,13 +905,18 @@ export function EconomiaOverviewPage() {
                       unit: m.unit,
                       labelHint: m.label,
                       indicatorId: m.indicatorId,
+                      previousPeriod: m.previousPeriod,
                     });
                     const canonicalLabel = getCanonicalIndicatorLabel(m.indicatorId, m.label);
                     const shortLabel = getShortKpiLabel(m.indicatorId, canonicalLabel);
                     const hasSpark = Array.isArray(m.history) && m.history.length >= 2;
                     return (
-                      <div
+                      <motion.div
                         key={m.indicatorId}
+                        initial={{ opacity: 0, y: 12 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 'some' }}
+                        transition={{ duration: 0.36, delay: Math.min(idx, 5) * 0.045, ease: ECO_EASE }}
                         className={`eco-card eco-card-hover p-3.5 sm:p-4 flex flex-col justify-between gap-2 min-w-0 ${
                           isExtra && !showAllMetrics ? 'hidden lg:flex' : 'flex'
                         }`}
@@ -922,7 +951,7 @@ export function EconomiaOverviewPage() {
                             className="text-[21px] sm:text-[24px] font-bold eco-num tracking-[-0.025em] leading-tight whitespace-nowrap"
                             style={{ color: m.value !== null ? 'var(--eco-ink)' : 'var(--eco-muted)' }}
                           >
-                            {formatEcoValue(m.value, m.unit, true, m.label)}
+                            <EcoAnimatedValue value={m.value} unit={m.unit} compact labelHint={m.label} />
                           </div>
                         </Link>
 
@@ -940,13 +969,14 @@ export function EconomiaOverviewPage() {
                         <div className="flex items-center justify-between gap-1.5 min-w-0 pt-0.5">
                           {delta ? (
                             <span
-                              className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold eco-num whitespace-nowrap"
+                              className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] sm:text-[10.5px] font-semibold eco-num whitespace-nowrap truncate"
                               style={{
                                 backgroundColor: delta.bg,
                                 color: delta.color,
                               }}
+                              title={delta.text}
                             >
-                              {delta.compactText}
+                              {delta.text}
                             </span>
                           ) : (
                             <span />
@@ -958,7 +988,7 @@ export function EconomiaOverviewPage() {
                             compact
                           />
                         </div>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>
@@ -1029,13 +1059,20 @@ export function EconomiaOverviewPage() {
                           role="tab"
                           aria-selected={active}
                           onClick={() => setActiveRankIdx(idx)}
-                          className={`px-3.5 min-h-[36px] rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                          className={`relative px-3.5 min-h-[36px] rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 active:scale-[0.98] ${
                             active
-                              ? 'bg-white text-[#0f172a] shadow-xs'
+                              ? 'text-[#0f172a]'
                               : 'text-[#64748b] hover:text-[#0f172a]'
                           }`}
                         >
-                          {getRankingTabLabel(grp)}
+                          {active && (
+                            <motion.span
+                              layoutId="eco-rankings-tab-pill"
+                              className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                              transition={{ duration: 0.28, ease: ECO_EASE }}
+                            />
+                          )}
+                          <span className="relative z-10">{getRankingTabLabel(grp)}</span>
                         </button>
                       );
                     })}
@@ -1077,11 +1114,17 @@ export function EconomiaOverviewPage() {
                         to={`/economia/countries/${entry.entitySlug}`}
                         className="relative flex items-center justify-between gap-3 py-2.5 px-2 min-h-[46px] bg-white hover:bg-[#f8fafc] transition-colors"
                       >
-                        <div
+                        <motion.div
+                          key={`bar-${activeGroup.indicatorId}-${entry.entityId}`}
                           aria-hidden="true"
+                          initial={{ scaleX: 0 }}
+                          whileInView={{ scaleX: 1 }}
+                          viewport={{ once: true, amount: 'some' }}
+                          transition={{ duration: 0.55, delay: Math.min(entry.displayRank - 1, 7) * 0.035, ease: ECO_EASE }}
                           className="absolute bottom-0 left-0 h-[3px] rounded-full bg-[#2563eb] pointer-events-none"
                           style={{
                             width: `${entry.barPct}%`,
+                            transformOrigin: 'left center',
                           }}
                         />
 
@@ -1144,7 +1187,7 @@ export function EconomiaOverviewPage() {
                   to: `/economia/compare?entities=${encodeURIComponent(compareEntitiesParam)}&indicator=${encodeURIComponent(selectedMapInd)}`,
                   icon: ArrowLeftRight,
                   bg: '#fffbeb',
-                  color: '#d97706',
+                  color: '#b45309',
                 },
                 {
                   title: 'Sources',
@@ -1154,32 +1197,39 @@ export function EconomiaOverviewPage() {
                   bg: '#f1f5f9',
                   color: '#0f172a',
                 },
-              ].map((card) => {
+              ].map((card, idx) => {
                 const Icon = card.icon;
                 return (
-                  <Link
+                  <motion.div
                     key={card.title}
-                    to={card.to}
-                    className="eco-card eco-card-hover p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 min-h-[96px]"
+                    initial={{ opacity: 0, y: 12 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 'some' }}
+                    transition={{ duration: 0.36, delay: idx * 0.045, ease: ECO_EASE }}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl shrink-0"
-                        style={{ backgroundColor: card.bg, color: card.color }}
-                      >
-                        <Icon className="h-[18px] w-[18px]" />
-                      </span>
-                      <ArrowRight className="h-4 w-4 shrink-0" style={{ color: 'var(--eco-muted)' }} />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                        {card.title}
-                      </h3>
-                      <p className="hidden md:block mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--eco-muted)' }}>
-                        {card.desc}
-                      </p>
-                    </div>
-                  </Link>
+                    <Link
+                      to={card.to}
+                      className="eco-card eco-card-hover p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 min-h-[96px] h-full active:scale-[0.98]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-xl shrink-0"
+                          style={{ backgroundColor: card.bg, color: card.color }}
+                        >
+                          <Icon className="h-[18px] w-[18px]" />
+                        </span>
+                        <ArrowRight className="h-4 w-4 shrink-0" style={{ color: 'var(--eco-muted)' }} />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                          {card.title}
+                        </h3>
+                        <p className="hidden md:block mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--eco-muted)' }}>
+                          {card.desc}
+                        </p>
+                      </div>
+                    </Link>
+                  </motion.div>
                 );
               })}
             </section>

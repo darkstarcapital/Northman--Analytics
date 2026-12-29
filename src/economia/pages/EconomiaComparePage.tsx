@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { motion } from 'motion/react';
 import { AlertTriangle, Download, X } from 'lucide-react';
 import type {
   EconomiaComparisonPayload,
@@ -13,6 +14,7 @@ import {
 } from '../api';
 import { EconomiaShell } from '../components/EconomiaShell';
 import {
+  ECO_EASE,
   EcoAttributionBar,
   EcoDataInfoButton,
   EcoErrorPanel,
@@ -745,20 +747,30 @@ export function EconomiaComparePage() {
                 { id: 'bar', label: 'Latest Bar' },
                 { id: 'index100', label: 'Index = 100' },
                 { id: 'table', label: 'Table' },
-              ] as const).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setViewMode(m.id)}
-                  className={`px-3.5 min-h-[36px] rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                    viewMode === m.id
-                      ? 'bg-white text-[#0f172a] shadow-xs'
-                      : 'text-[#64748b] hover:text-[#0f172a]'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
+              ] as const).map((m) => {
+                const active = viewMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setViewMode(m.id)}
+                    className={`relative px-3.5 min-h-[36px] rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 active:scale-[0.98] ${
+                      active
+                        ? 'text-[#0f172a]'
+                        : 'text-[#64748b] hover:text-[#0f172a]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="eco-compare-view-pill"
+                        className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                        transition={{ duration: 0.28, ease: ECO_EASE }}
+                      />
+                    )}
+                    <span className="relative z-10">{m.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">

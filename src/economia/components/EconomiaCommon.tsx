@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { AlertCircle, Database, Download, ExternalLink, Info, X } from 'lucide-react';
 import type { EconomiaProviderStatus } from '../../types/economia';
 import { getEconomiaExportUrl } from '../api';
+
+export const ECO_EASE = [0.22, 1, 0.36, 1] as const;
 
 export type EcoIndicatorPolarity = 'higher_is_better' | 'lower_is_better' | 'neutral';
 
@@ -453,17 +456,91 @@ export function EcoStatusBadge({ status }: { status: EconomiaProviderStatus }) {
   );
 }
 
+export function EcoAnimatedValue({
+  value,
+  unit,
+  compact = true,
+  labelHint,
+  duration = 620,
+}: {
+  value: number | null | undefined;
+  unit?: string | null;
+  compact?: boolean;
+  labelHint?: string | null;
+  duration?: number;
+}) {
+  const [display, setDisplay] = useState<number | null | undefined>(value);
+  const prevRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (value === null || value === undefined || !Number.isFinite(value)) {
+      setDisplay(value);
+      prevRef.current = null;
+      return;
+    }
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setDisplay(value);
+      prevRef.current = value;
+      return;
+    }
+
+    const from = prevRef.current !== null && Number.isFinite(prevRef.current) ? prevRef.current : 0;
+    if (from === value) {
+      setDisplay(value);
+      return;
+    }
+    const start = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      // Smooth deceleration closely matching cubic-bezier(0.22, 1, 0.36, 1)
+      const eased = 1 - Math.pow(1 - t, 3.2);
+      setDisplay(from + (value - from) * eased);
+      if (t < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        setDisplay(value);
+        prevRef.current = value;
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [value, duration]);
+
+  return (
+    <span className="eco-num">
+      {formatEcoValue(display, unit, compact, labelHint)}
+    </span>
+  );
+}
+
 export function EcoLoadingPanel({ label = 'Loading economic data...' }: { label?: string }) {
   return (
-    <div className="eco-card p-8 flex flex-col items-center justify-center gap-3 text-center">
-      <div
-        className="h-6 w-6 rounded-full border-2 border-t-transparent animate-spin"
-        style={{ borderColor: 'var(--eco-cobalt)', borderTopColor: 'transparent' }}
-        aria-hidden="true"
-      />
-      <p className="text-sm font-medium" style={{ color: 'var(--eco-ink-soft)' }}>
-        {label}
-      </p>
+    <div className="eco-card p-6 sm:p-8 space-y-4" role="status" aria-live="polite" aria-label={label}>
+      <div className="flex items-center gap-3">
+        <div
+          className="h-4 w-4 rounded-full border-2 border-t-transparent animate-spin shrink-0"
+          style={{ borderColor: 'var(--eco-cobalt)', borderTopColor: 'transparent' }}
+          aria-hidden="true"
+        />
+        <p className="text-xs sm:text-sm font-medium" style={{ color: 'var(--eco-ink-soft)' }}>
+          {label}
+        </p>
+      </div>
+      <div className="space-y-2.5" aria-hidden="true">
+        <div className="h-4 w-2/5 rounded-md eco-shimmer" />
+        <div className="h-24 w-full rounded-xl eco-shimmer" />
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="h-10 rounded-lg eco-shimmer" />
+          <div className="h-10 rounded-lg eco-shimmer" />
+          <div className="h-10 rounded-lg eco-shimmer" />
+        </div>
+      </div>
     </div>
   );
 }
@@ -612,26 +689,43 @@ export function EcoSparkline({
   const coords = points.map((p, idx) => {
     const x = pad + (idx / (points.length - 1)) * (width - pad * 2);
     const y = pad + (1 - (p.value - min) / span) * (height - pad * 2);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
+    return { x, y };
   });
-  const last = coords[coords.length - 1].split(',');
+  const d = coords
+    .map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+    .join(' ');
+  const last = coords[coords.length - 1];
+  const animKey = `${points[0].period}-${points[points.length - 1].period}-${vals[vals.length - 1].toFixed(2)}`;
   return (
     <svg
+      key={animKey}
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
       className="block shrink-0"
       aria-hidden="true"
     >
-      <polyline
+      <motion.path
+        d={d}
         fill="none"
         stroke={color}
-        strokeWidth="1.6"
+        strokeWidth="1.75"
         strokeLinecap="round"
         strokeLinejoin="round"
-        points={coords.join(' ')}
+        initial={{ pathLength: 0, opacity: 0.35 }}
+        animate={{ pathLength: 1, opacity: 1 }}
+        transition={{ duration: 0.65, ease: ECO_EASE }}
       />
-      <circle cx={last[0]} cy={last[1]} r="2" fill={color} />
+      <motion.circle
+        cx={last.x}
+        cy={last.y}
+        r="2.2"
+        fill={color}
+        initial={{ scale: 0, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ duration: 0.22, delay: 0.56, ease: ECO_EASE }}
+        style={{ transformOrigin: `${last.x}px ${last.y}px` }}
+      />
     </svg>
   );
 }
