@@ -819,6 +819,9 @@ app.get('/api/multi-asset/mutual-funds', async (req, res) => {
       amc: typeof req.query.amc === 'string' ? req.query.amc : undefined,
       plan: typeof req.query.plan === 'string' ? req.query.plan : undefined,
       option: typeof req.query.option === 'string' ? req.query.option : undefined,
+      etfFilter: typeof req.query.etfFilter === 'string' ? req.query.etfFilter : undefined,
+      quickFilter: typeof req.query.quickFilter === 'string' ? req.query.quickFilter : undefined,
+      sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : undefined,
       page: typeof req.query.page === 'string' ? Number(req.query.page) : 1,
       pageSize: typeof req.query.pageSize === 'string' ? Number(req.query.pageSize) : 25,
     });
@@ -826,6 +829,18 @@ app.get('/api/multi-asset/mutual-funds', async (req, res) => {
   } catch (err) {
     console.error('Mutual funds directory error:', err);
     res.status(500).json({ error: 'Unable to load mutual fund directory' });
+  }
+});
+
+app.get('/api/multi-asset/mutual-funds/returns', async (req, res) => {
+  try {
+    const raw = typeof req.query.codes === 'string' ? req.query.codes : '';
+    const codes = raw.split(',').map((s) => s.trim()).filter(Boolean);
+    const returns = await mutualFundService.getBatchReturns(codes);
+    res.json({ returns });
+  } catch (err) {
+    console.error('Mutual fund batch returns error:', err);
+    res.status(500).json({ error: 'Unable to compute mutual fund returns' });
   }
 });
 
@@ -843,7 +858,8 @@ app.get('/api/multi-asset/mutual-funds/compare', async (req, res) => {
 
 app.get('/api/multi-asset/mutual-funds/:schemeCode', async (req, res) => {
   try {
-    const detail = await mutualFundService.getSchemeDetail(req.params.schemeCode);
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const detail = await mutualFundService.getSchemeDetail(req.params.schemeCode, forceRefresh);
     if (!detail) {
       return res.status(404).json({ error: `Mutual fund scheme '${req.params.schemeCode}' not found` });
     }

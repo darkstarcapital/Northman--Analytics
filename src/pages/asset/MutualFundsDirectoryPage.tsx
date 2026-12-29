@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { MutualFundSummary } from '../../types/multiAsset';
 import { ProvenanceTag } from '../../components/multiasset/ProvenanceBadge';
+import { formatSchemeName, isEtfScheme, isStaleNavDate } from '../../utils/mutualFundHelpers';
 import { cn } from '../../utils/cn';
 
 interface DirectoryResponse {
@@ -30,31 +31,66 @@ interface DirectoryResponse {
   latestNavDate: string | null;
 }
 
-type MutualFundSortKey = 'default' | 'nav_desc' | 'nav_asc' | 'name_asc' | 'name_desc';
+type MutualFundSortKey = 'default' | 'name_asc' | 'return_3y' | 'return_1y';
+type EtfFilterMode = 'all' | 'exclude' | 'only';
 
-const DISCOVERY_CATEGORIES = [
-  { value: 'All', label: 'All Funds' },
-  { value: 'Equity', label: 'Equity' },
-  { value: 'Debt', label: 'Debt' },
-  { value: 'Hybrid', label: 'Hybrid' },
-  { value: 'Index / FoF', label: 'Index & FoF' },
-  { value: 'Solution Oriented', label: 'Solution Oriented' },
+interface DiscoveryChip {
+  id: string;
+  label: string;
+  broadCategory: string;
+  quickFilter: string;
+}
+
+const DISCOVERY_CHIPS: DiscoveryChip[] = [
+  { id: 'all', label: 'All Funds', broadCategory: 'All', quickFilter: '' },
+  { id: 'equity', label: 'Top Equity', broadCategory: 'Equity', quickFilter: '' },
+  { id: 'debt', label: 'Debt', broadCategory: 'Debt', quickFilter: '' },
+  { id: 'elss', label: 'Tax Savers (ELSS)', broadCategory: 'All', quickFilter: 'elss' },
+  { id: 'balanced', label: 'Balanced Hybrid', broadCategory: 'Hybrid', quickFilter: 'balanced_hybrid' },
+  { id: 'index', label: 'Index & FoF', broadCategory: 'Index / FoF', quickFilter: '' },
 ];
+
+type ReturnPair = { return1YPct: number | null; return3YPct: number | null };
+
+function formatReturnCompact(val: number | null | undefined, loadingReturns: boolean): React.ReactNode {
+  if (val === undefined) {
+    return loadingReturns ? (
+      <span className="inline-block h-3 w-10 rounded bg-nm-bg-elevated nm-shimmer align-middle" />
+    ) : (
+      <span className="text-nm-text-muted">—</span>
+    );
+  }
+  if (val === null || !Number.isFinite(val)) {
+    return <span className="text-nm-text-muted">—</span>;
+  }
+  return (
+    <span className={val >= 0 ? 'text-nm-green' : 'text-nm-red'}>
+      {val > 0 ? '+' : ''}
+      {val.toFixed(1)}%
+    </span>
+  );
+}
 
 export function MutualFundsDirectoryPage() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
+  const [activeChip, setActiveChip] = useState<string>('all');
   const [broadCategory, setBroadCategory] = useState('All');
+  const [quickFilter, setQuickFilter] = useState('');
   const [sebiCategory, setSebiCategory] = useState('All');
   const [amc, setAmc] = useState('All');
   const [plan, setPlan] = useState('Direct');
   const [option, setOption] = useState('Growth');
+  const [etfFilter, setEtfFilter] = useState<EtfFilterMode>('all');
   const [sortBy, setSortBy] = useState<MutualFundSortKey>('default');
   const [page, setPage] = useState(1);
 
   const [data, setData] = useState<DirectoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [returnsMap, setReturnsMap] = useState<Record<string, ReturnPair>>({});
+  const [returnsLoading, setReturnsLoading] = useState(false);
+
   const [compareMode, setCompareMode] = useState(false);
   const [compareCodes, setCompareCodes] = useState<string[]>([]);
   const [filtersExpanded, setFiltersExpanded] = useState(false);
@@ -71,6 +107,9 @@ export function MutualFundsDirectoryPage() {
         amc,
         plan,
         option,
+        etfFilter,
+        quickFilter,
+        sortBy,
         page: String(page),
         pageSize: '25',
       });
@@ -79,7 +118,22 @@ export function MutualFundsDirectoryPage() {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return (await r.json()) as DirectoryResponse;
         })
-        .then((res) => setData(res))
+        .then((res) => {
+          setData(res);
+          // Seed returnsMap with any cached returns returned inline by the directory
+          const seeded: Record<string, ReturnPair> = {};
+          for (const item of res.items) {
+            if (item.return1YPct !== undefined || item.return3YPct !== undefined) {
+              seeded[item.schemeCode] = {
+                return1YPct: item.return1YPct ?? null,
+                return3YPct: item.return3YPct ?? null,
+              };
+            }
+          }
+          if (Object.keys(seeded).length > 0) {
+            setReturnsMap((prev) => ({ ...prev, ...seeded }));
+          }
+        })
         .catch((err) => {
           if (err?.name !== 'AbortError') {
             setError('Failed to fetch AMFI mutual fund registry.');
@@ -92,21 +146,58 @@ export function MutualFundsDirectoryPage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, broadCategory, sebiCategory, amc, plan, option, page]);
+  }, [query, broadCategory, sebiCategory, amc, plan, option, etfFilter, quickFilter, sortBy, page]);
 
-  const sortedItems = useMemo(() => {
-    const base = [...(data?.items ?? [])];
-    if (sortBy === 'nav_desc') {
-      base.sort((a, b) => (b.nav ?? -1) - (a.nav ?? -1));
-    } else if (sortBy === 'nav_asc') {
-      base.sort((a, b) => (a.nav ?? Number.POSITIVE_INFINITY) - (b.nav ?? Number.POSITIVE_INFINITY));
-    } else if (sortBy === 'name_asc') {
-      base.sort((a, b) => a.schemeName.localeCompare(b.schemeName));
-    } else if (sortBy === 'name_desc') {
-      base.sort((a, b) => b.schemeName.localeCompare(a.schemeName));
+  // Lazily enrich current page rows with real AMFI 1Y / 3Y returns
+  useEffect(() => {
+    const items = data?.items ?? [];
+    const missingCodes = items
+      .filter((it) => it.return1YPct === undefined && returnsMap[it.schemeCode] === undefined)
+      .map((it) => it.schemeCode);
+    if (missingCodes.length === 0) return;
+
+    const controller = new AbortController();
+    setReturnsLoading(true);
+    fetch(`/api/multi-asset/mutual-funds/returns?codes=${encodeURIComponent(missingCodes.join(','))}`, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? (r.json() as Promise<{ returns?: Record<string, ReturnPair> }>) : null))
+      .then((json) => {
+        if (json?.returns) {
+          setReturnsMap((prev) => ({ ...prev, ...json.returns }));
+        }
+      })
+      .catch(() => {
+        // Non-fatal: rows gracefully show '—'
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setReturnsLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [data?.items]);
+
+  const enrichedItems = useMemo(() => {
+    const base = (data?.items ?? []).map((item) => {
+      const cached = returnsMap[item.schemeCode];
+      return {
+        ...item,
+        displayName: formatSchemeName(item.schemeName),
+        isEtfFlag: item.isEtf ?? isEtfScheme(item.schemeName, item.sebiCategory),
+        return1YPct: cached !== undefined ? cached.return1YPct : item.return1YPct,
+        return3YPct: cached !== undefined ? cached.return3YPct : item.return3YPct,
+      };
+    });
+
+    if (sortBy === 'name_asc') {
+      base.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    } else if (sortBy === 'return_3y') {
+      base.sort((a, b) => (b.return3YPct ?? -9999) - (a.return3YPct ?? -9999));
+    } else if (sortBy === 'return_1y') {
+      base.sort((a, b) => (b.return1YPct ?? -9999) - (a.return1YPct ?? -9999));
     }
     return base;
-  }, [data?.items, sortBy]);
+  }, [data?.items, returnsMap, sortBy]);
 
   const toggleCompare = (code: string) => {
     setCompareCodes((prev) => {
@@ -116,22 +207,36 @@ export function MutualFundsDirectoryPage() {
     });
   };
 
+  const applyChip = (chip: DiscoveryChip) => {
+    setActiveChip(chip.id);
+    setBroadCategory(chip.broadCategory);
+    setQuickFilter(chip.quickFilter);
+    setSebiCategory('All');
+    setPage(1);
+  };
+
   const hasActiveFilters =
     query.trim().length > 0 ||
+    activeChip !== 'all' ||
     broadCategory !== 'All' ||
+    quickFilter !== '' ||
     sebiCategory !== 'All' ||
     amc !== 'All' ||
     plan !== 'Direct' ||
     option !== 'Growth' ||
+    etfFilter !== 'all' ||
     sortBy !== 'default';
 
   const resetFilters = () => {
     setQuery('');
+    setActiveChip('all');
     setBroadCategory('All');
+    setQuickFilter('');
     setSebiCategory('All');
     setAmc('All');
     setPlan('Direct');
     setOption('Growth');
+    setEtfFilter('all');
     setSortBy('default');
     setPage(1);
   };
@@ -141,11 +246,13 @@ export function MutualFundsDirectoryPage() {
     setCompareCodes([]);
   };
 
+  const latestNavDate = data?.latestNavDate ?? null;
+
   return (
-    <div className="space-y-4 md:space-y-5">
+    <div className="space-y-4 md:space-y-5 pb-24">
       {/* Compact Institutional Header */}
       <section className="flex flex-col gap-2.5 border-b border-nm-border-subtle pb-3.5 md:flex-row md:items-end md:justify-between">
-        <div>
+        <div className="min-w-0">
           <Link
             to="/asset-intelligence"
             className="inline-flex items-center gap-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary mb-1.5"
@@ -164,9 +271,9 @@ export function MutualFundsDirectoryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <ProvenanceTag status="LIVE" />
+          <ProvenanceTag status="CALCULATED" label="DAILY NAV" />
           <span className="text-xs text-nm-text-muted font-mono tabular-nums">
-            NAV Date: {data?.latestNavDate ?? 'Loading...'}
+            NAV Date: {latestNavDate ?? 'Loading...'}
           </span>
           <button
             type="button"
@@ -174,7 +281,7 @@ export function MutualFundsDirectoryPage() {
             aria-pressed={compareMode}
             data-testid="mf-compare-toggle"
             className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors',
+              'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors active:scale-[0.98]',
               compareMode
                 ? 'border-nm-green bg-nm-green/10 text-nm-green'
                 : 'border-nm-border bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-blue'
@@ -186,30 +293,32 @@ export function MutualFundsDirectoryPage() {
         </div>
       </section>
 
-      {/* Transparent Category Discovery Strip */}
-      <section aria-label="Explore mutual funds by category" className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-        {DISCOVERY_CATEGORIES.map((cat) => {
-          const active = broadCategory === cat.value;
-          return (
-            <button
-              key={cat.value}
-              type="button"
-              onClick={() => {
-                setBroadCategory(cat.value);
-                setSebiCategory('All');
-                setPage(1);
-              }}
-              className={cn(
-                'shrink-0 rounded-md border px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors',
-                active
-                  ? 'border-nm-green/50 bg-nm-green/10 text-nm-green'
-                  : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-border'
-              )}
-            >
-              {cat.label}
-            </button>
-          );
-        })}
+      {/* Discovery Quick-Chips Row with Right-Edge Gradient Fade */}
+      <section aria-label="Discover mutual funds by category" className="relative">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 pr-7">
+          {DISCOVERY_CHIPS.map((chip) => {
+            const active = activeChip === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => applyChip(chip)}
+                className={cn(
+                  'shrink-0 rounded-md border px-2.5 sm:px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-all active:scale-[0.98]',
+                  active
+                    ? 'border-nm-green/50 bg-nm-green/10 text-nm-green'
+                    : 'border-nm-border-subtle bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-border'
+                )}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute right-0 top-0 bottom-0.5 w-8 bg-gradient-to-l from-nm-bg-primary to-transparent"
+        />
       </section>
 
       {/* Active Compare Mode Bar */}
@@ -258,7 +367,7 @@ export function MutualFundsDirectoryPage() {
       )}
 
       {/* Search & Filters */}
-      <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-3">
+      <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3 sm:p-3.5 space-y-2.5">
         <div className="flex items-center gap-2 md:hidden">
           <div className="relative flex-1 min-w-0">
             <Search className="h-4 w-4 text-nm-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
@@ -269,23 +378,34 @@ export function MutualFundsDirectoryPage() {
                 setQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search scheme, code, ISIN, AMC..."
-              className="h-10 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-9 pr-3 text-base text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
+              placeholder="Search scheme, code, ISIN..."
+              className="h-9 w-full rounded-md border border-nm-border bg-nm-bg-secondary pl-9 pr-3 text-sm text-nm-text-primary placeholder:text-nm-text-muted focus:border-nm-blue focus:outline-none"
             />
           </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as MutualFundSortKey)}
+            aria-label="Sort mutual funds"
+            className="h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none shrink-0"
+          >
+            <option value="default">Sort</option>
+            <option value="name_asc">A–Z</option>
+            <option value="return_3y">3Y Ret</option>
+            <option value="return_1y">1Y Ret</option>
+          </select>
           <button
             type="button"
             onClick={() => setFiltersExpanded((v) => !v)}
             aria-expanded={filtersExpanded}
             className={cn(
-              'inline-flex h-10 items-center gap-1.5 rounded-md border px-3 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0',
-              filtersExpanded || broadCategory !== 'All' || sebiCategory !== 'All' || amc !== 'All'
+              'inline-flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0',
+              filtersExpanded || sebiCategory !== 'All' || amc !== 'All' || etfFilter !== 'all'
                 ? 'border-nm-green/40 bg-nm-bg-elevated text-nm-green'
                 : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary'
             )}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Filters</span>
+            <span>More</span>
           </button>
         </div>
 
@@ -311,7 +431,7 @@ export function MutualFundsDirectoryPage() {
               setPage(1);
             }}
             aria-label="SEBI category"
-            className="md:col-span-3 h-10 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+            className="md:col-span-3 h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
           >
             <option value="All">All SEBI Sub-Categories</option>
             {(data?.facets.sebiCategories ?? []).map((c) => (
@@ -326,81 +446,117 @@ export function MutualFundsDirectoryPage() {
               setPage(1);
             }}
             aria-label="AMC"
-            className="md:col-span-3 h-10 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+            className="md:col-span-2 h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
           >
-            <option value="All">All Fund Houses (AMCs)</option>
+            <option value="All">All AMCs</option>
             {(data?.facets.amcs ?? []).map((a) => (
               <option key={a} value={a}>{a}</option>
             ))}
           </select>
 
           <select
+            value={etfFilter}
+            onChange={(e) => {
+              setEtfFilter(e.target.value as EtfFilterMode);
+              setPage(1);
+            }}
+            aria-label="Filter ETFs"
+            className="md:col-span-1 h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+          >
+            <option value="all">MF + ETF</option>
+            <option value="exclude">No ETFs</option>
+            <option value="only">ETFs</option>
+          </select>
+
+          <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as MutualFundSortKey)}
             aria-label="Sort mutual funds"
-            className="md:col-span-2 h-10 md:h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
+            className="hidden md:block md:col-span-2 h-9 rounded-md border border-nm-border bg-nm-bg-secondary px-2.5 text-xs text-nm-text-primary focus:border-nm-blue focus:outline-none"
           >
             <option value="default">Sort: Default</option>
-            <option value="nav_desc">NAV: High → Low</option>
-            <option value="nav_asc">NAV: Low → High</option>
-            <option value="name_asc">Name: A → Z</option>
-            <option value="name_desc">Name: Z → A</option>
+            <option value="name_asc">Name: A–Z</option>
+            <option value="return_3y">3Y Return</option>
+            <option value="return_1y">1Y Return</option>
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-nm-text-muted mr-0.5">Plan:</span>
-            {(['All', 'Direct', 'Regular'] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => {
-                  setPlan(p);
-                  setPage(1);
-                }}
-                className={cn(
-                  'rounded border px-2.5 py-1 text-xs font-medium cursor-pointer whitespace-nowrap',
-                  plan === p
-                    ? 'border-nm-green/40 bg-nm-green/10 text-nm-green'
-                    : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
-                )}
-              >
-                {p}
-              </button>
-            ))}
+        {/* Clean non-wrapping Plan & Option rows on mobile */}
+        <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 min-w-0">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <span className="text-[11px] text-nm-text-muted mr-0.5 shrink-0">Plan</span>
+              {(['All', 'Direct', 'Regular'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => {
+                    setPlan(p);
+                    setPage(1);
+                  }}
+                  className={cn(
+                    'rounded border px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors active:scale-[0.98]',
+                    plan === p
+                      ? 'border-nm-green/40 bg-nm-green/10 text-nm-green'
+                      : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
+                  )}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
 
-            <span className="text-[11px] text-nm-text-muted ml-2 mr-0.5">Option:</span>
-            {(['All', 'Growth', 'IDCW'] as const).map((o) => (
-              <button
-                key={o}
-                type="button"
-                onClick={() => {
-                  setOption(o);
-                  setPage(1);
-                }}
-                className={cn(
-                  'rounded border px-2.5 py-1 text-xs font-medium cursor-pointer whitespace-nowrap',
-                  option === o
-                    ? 'border-nm-blue/40 bg-nm-blue/10 text-nm-blue'
-                    : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
-                )}
-              >
-                {o}
-              </button>
-            ))}
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <span className="text-[11px] text-nm-text-muted mr-0.5 shrink-0">Option</span>
+              {(['All', 'Growth', 'IDCW'] as const).map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  onClick={() => {
+                    setOption(o);
+                    setPage(1);
+                  }}
+                  className={cn(
+                    'rounded border px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors active:scale-[0.98]',
+                    option === o
+                      ? 'border-nm-blue/40 bg-nm-blue/10 text-nm-blue'
+                      : 'border-nm-border bg-nm-bg-secondary text-nm-text-secondary hover:text-nm-text-primary'
+                  )}
+                >
+                  {o}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {hasActiveFilters && (
+          <div className="flex items-center justify-between gap-2 sm:justify-end">
             <button
               type="button"
-              onClick={resetFilters}
-              className="inline-flex items-center gap-1 text-xs text-nm-text-secondary hover:text-nm-text-primary cursor-pointer"
+              onClick={() => {
+                setEtfFilter((cur) => (cur === 'exclude' ? 'all' : 'exclude'));
+                setPage(1);
+              }}
+              className={cn(
+                'md:hidden rounded border px-2 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors',
+                etfFilter === 'exclude'
+                  ? 'border-nm-amber/40 bg-nm-amber/10 text-nm-amber'
+                  : 'border-nm-border bg-nm-bg-secondary text-nm-text-muted'
+              )}
             >
-              <RotateCcw className="h-3 w-3" />
-              <span>Reset</span>
+              {etfFilter === 'exclude' ? 'ETFs Hidden' : 'Hide ETFs'}
             </button>
-          )}
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 text-xs text-nm-text-secondary hover:text-nm-text-primary cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -412,15 +568,15 @@ export function MutualFundsDirectoryPage() {
 
       {/* Results Directory */}
       <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-secondary px-4 py-2.5 text-xs text-nm-text-secondary">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-nm-border-subtle bg-nm-bg-secondary px-3.5 sm:px-4 py-2.5 text-xs text-nm-text-secondary">
           <div className="flex flex-wrap items-center gap-2">
             <span className="tabular-nums">
               {loading
                 ? 'Loading schemes...'
-                : `${data?.totalMatching.toLocaleString('en-IN') ?? 0} matching schemes`}
+                : `${data?.totalMatching.toLocaleString('en-IN') ?? 0} matching`}
             </span>
-            {sortBy !== 'default' && data && data.totalPages > 1 && (
-              <span className="text-[11px] text-nm-text-muted">(sorted within current page)</span>
+            {returnsLoading && (
+              <span className="text-[10.5px] text-nm-text-muted">Updating 1Y/3Y returns...</span>
             )}
           </div>
           {data && data.totalPages > 1 && (
@@ -434,7 +590,7 @@ export function MutualFundsDirectoryPage() {
                 Prev
               </button>
               <span className="tabular-nums">
-                Page {page} / {data.totalPages}
+                {page} / {data.totalPages}
               </span>
               <button
                 type="button"
@@ -451,20 +607,25 @@ export function MutualFundsDirectoryPage() {
         {/* Mobile Mutual Fund Rows (< md) */}
         <div className="md:hidden divide-y divide-nm-border-subtle">
           {loading && !data ? (
-            <div className="py-8 px-4 text-center text-xs text-nm-text-muted">Loading AMFI registry...</div>
-          ) : sortedItems.length === 0 ? (
+            <div className="space-y-2 p-3">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-16 rounded bg-nm-bg-secondary nm-shimmer" />
+              ))}
+            </div>
+          ) : enrichedItems.length === 0 ? (
             <div className="py-8 px-4 text-center text-xs text-nm-text-muted">
               No mutual fund schemes match these filters.
             </div>
           ) : (
-            sortedItems.map((item) => {
+            enrichedItems.map((item) => {
               const checked = compareCodes.includes(item.schemeCode);
+              const stale = isStaleNavDate(item.navDate, latestNavDate);
               const content = (
-                <div className="min-w-0 flex-1 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-[13px] font-semibold text-nm-text-primary leading-snug line-clamp-2">
-                        {item.schemeName}
+                        {item.displayName}
                       </div>
                       <div className="text-[11px] text-nm-text-muted truncate">{item.amcName}</div>
                     </div>
@@ -472,18 +633,42 @@ export function MutualFundsDirectoryPage() {
                       <div className="text-[13px] font-semibold text-nm-text-primary">
                         {item.nav !== null ? `₹${item.nav.toFixed(4)}` : '—'}
                       </div>
-                      <div className="text-[10px] text-nm-text-muted">{item.navDate ?? '—'}</div>
+                      <div
+                        className={cn(
+                          'text-[10px]',
+                          stale ? 'text-nm-amber/85' : 'text-nm-text-muted'
+                        )}
+                      >
+                        {item.navDate ?? '—'}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-nm-text-muted">
-                    <span className="text-nm-blue">{item.schemeCode}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className={item.plan === 'Direct' ? 'text-nm-green' : 'text-nm-amber'}>
-                      {item.plan}
-                    </span>
-                    <span>{item.option}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{item.broadCategory}</span>
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-nm-text-muted min-w-0">
+                      <span className="text-nm-blue">{item.schemeCode}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={item.plan === 'Direct' ? 'text-nm-green' : 'text-nm-amber'}>
+                        {item.plan}
+                      </span>
+                      <span>{item.option}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{item.broadCategory}</span>
+                      {item.isEtfFlag && (
+                        <span className="rounded border border-nm-blue/35 bg-nm-blue/10 px-1 py-0 text-[9px] font-semibold text-nm-blue">
+                          ETF
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 tabular-nums text-[10.5px]">
+                      <span>
+                        <span className="text-nm-text-muted mr-0.5">1Y</span>
+                        {formatReturnCompact(item.return1YPct, returnsLoading)}
+                      </span>
+                      <span>
+                        <span className="text-nm-text-muted mr-0.5">3Y</span>
+                        {formatReturnCompact(item.return3YPct, returnsLoading)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               );
@@ -495,7 +680,7 @@ export function MutualFundsDirectoryPage() {
                     type="button"
                     onClick={() => toggleCompare(item.schemeCode)}
                     className={cn(
-                      'w-full flex items-start gap-2.5 p-3.5 text-left cursor-pointer transition-colors',
+                      'w-full flex items-start gap-2.5 p-3.5 text-left cursor-pointer transition-all active:scale-[0.98]',
                       checked && 'bg-nm-green/5'
                     )}
                   >
@@ -511,7 +696,7 @@ export function MutualFundsDirectoryPage() {
                 <Link
                   key={`mob-${item.schemeCode}`}
                   to={`/asset-intelligence/mutual-funds/${item.schemeCode}`}
-                  className="flex items-start gap-2.5 p-3.5 hover:bg-nm-bg-hover/60 transition-colors"
+                  className="flex items-start gap-2.5 p-3.5 hover:bg-nm-bg-hover/60 transition-all active:scale-[0.98]"
                 >
                   {content}
                 </Link>
@@ -528,9 +713,10 @@ export function MutualFundsDirectoryPage() {
                 {compareMode && <th className="py-2.5 px-3 w-10">Pick</th>}
                 <th className="py-2.5 px-3">Code</th>
                 <th className="py-2.5 px-3">Scheme Name &amp; AMC</th>
-                <th className="py-2.5 px-3">SEBI Category</th>
+                <th className="py-2.5 px-3">Category</th>
                 <th className="py-2.5 px-3">Plan / Option</th>
-                <th className="py-2.5 px-3">ISIN</th>
+                <th className="py-2.5 px-3 text-right">1Y Ret</th>
+                <th className="py-2.5 px-3 text-right">3Y Ret</th>
                 <th className="py-2.5 px-3 text-right">NAV (₹)</th>
                 <th className="py-2.5 px-3 text-right">Date</th>
               </tr>
@@ -539,20 +725,21 @@ export function MutualFundsDirectoryPage() {
               {loading && !data ? (
                 Array.from({ length: 8 }).map((_, idx) => (
                   <tr key={idx}>
-                    <td colSpan={compareMode ? 8 : 7} className="py-3 px-4 text-nm-text-muted">
-                      Loading AMFI registry...
+                    <td colSpan={compareMode ? 9 : 8} className="py-3 px-4">
+                      <div className="h-4 w-full rounded bg-nm-bg-secondary nm-shimmer" />
                     </td>
                   </tr>
                 ))
-              ) : sortedItems.length === 0 ? (
+              ) : enrichedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={compareMode ? 8 : 7} className="py-8 text-center text-nm-text-muted">
+                  <td colSpan={compareMode ? 9 : 8} className="py-8 text-center text-nm-text-muted">
                     No mutual fund schemes match these filters.
                   </td>
                 </tr>
               ) : (
-                sortedItems.map((item) => {
+                enrichedItems.map((item) => {
                   const checked = compareCodes.includes(item.schemeCode);
+                  const stale = isStaleNavDate(item.navDate, latestNavDate);
                   return (
                     <tr
                       key={item.schemeCode}
@@ -591,15 +778,22 @@ export function MutualFundsDirectoryPage() {
                           {item.schemeCode}
                         </Link>
                       </td>
-                      <td className="py-2.5 px-3 max-w-[360px]">
-                        <div className="font-medium text-nm-text-primary truncate">
-                          {item.schemeName}
+                      <td className="py-2.5 px-3 max-w-[340px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-medium text-nm-text-primary truncate">
+                            {item.displayName}
+                          </span>
+                          {item.isEtfFlag && (
+                            <span className="shrink-0 rounded border border-nm-blue/35 bg-nm-blue/10 px-1.5 py-0 font-mono text-[9.5px] font-semibold text-nm-blue">
+                              ETF
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-nm-text-muted truncate">{item.amcName}</div>
                       </td>
                       <td className="py-2.5 px-3 text-nm-text-secondary">
                         <div>{item.broadCategory}</div>
-                        <div className="text-[10px] text-nm-text-muted truncate max-w-[180px]">{item.sebiCategory}</div>
+                        <div className="text-[10px] text-nm-text-muted truncate max-w-[160px]">{item.sebiCategory}</div>
                       </td>
                       <td className="py-2.5 px-3 font-mono whitespace-nowrap">
                         <span className={item.plan === 'Direct' ? 'text-nm-green' : 'text-nm-amber'}>
@@ -607,13 +801,22 @@ export function MutualFundsDirectoryPage() {
                         </span>
                         <span className="text-nm-text-muted"> · {item.option}</span>
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-nm-text-secondary">
-                        {item.isinGrowth ?? item.isinReinvestment ?? '—'}
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatReturnCompact(item.return1YPct, returnsLoading)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-nm-text-primary">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {formatReturnCompact(item.return3YPct, returnsLoading)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-nm-text-primary whitespace-nowrap">
                         {item.nav !== null ? `₹${item.nav.toFixed(4)}` : '—'}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-[11px] text-nm-text-muted whitespace-nowrap">
+                      <td
+                        className={cn(
+                          'py-2.5 px-3 text-right font-mono text-[11px] whitespace-nowrap tabular-nums',
+                          stale ? 'text-nm-amber/85' : 'text-nm-text-muted'
+                        )}
+                        title={stale ? `Older than latest registry date (${latestNavDate})` : undefined}
+                      >
                         {item.navDate ?? '—'}
                       </td>
                     </tr>

@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import type { NavPoint } from '../../types/multiAsset';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
+import { useNmReducedMotion } from '../../motion';
 import { cn } from '../../utils/cn';
+
+const CHART_EASE = [0.22, 1, 0.36, 1] as const;
 
 export interface MultiLineSeriesInput {
   id: string;
@@ -24,6 +28,7 @@ export function MultiSeriesLineChart({
   normalizeDefault = true,
   ySuffix = '',
   sourceLabel,
+  notice,
 }: {
   title: string;
   subtitle?: string;
@@ -31,8 +36,10 @@ export function MultiSeriesLineChart({
   normalizeDefault?: boolean;
   ySuffix?: string;
   sourceLabel?: string;
+  notice?: string;
 }) {
   const { chartPalette } = useResolvedTheme();
+  const reducedMotion = useNmReducedMotion();
   const [range, setRange] = useState<'3M' | '6M' | '1Y' | '3Y' | 'ALL'>('1Y');
   const [normalized, setNormalized] = useState(normalizeDefault);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
@@ -168,22 +175,38 @@ export function MultiSeriesLineChart({
             {normalized ? 'Rebased = 100' : 'Raw Value'}
           </button>
           <div className="inline-flex rounded border border-nm-border-subtle bg-nm-bg-secondary p-0.5">
-            {(['3M', '6M', '1Y', '3Y', 'ALL'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRange(r)}
-                className={cn(
-                  'px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer whitespace-nowrap shrink-0',
-                  range === r ? 'bg-nm-bg-elevated text-nm-green' : 'text-nm-text-muted hover:text-nm-text-primary'
-                )}
-              >
-                {r}
-              </button>
-            ))}
+            {(['3M', '6M', '1Y', '3Y', 'ALL'] as const).map((r) => {
+              const active = range === r;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  className={cn(
+                    'relative px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer whitespace-nowrap shrink-0 transition-colors',
+                    active ? 'text-nm-green' : 'text-nm-text-muted hover:text-nm-text-primary'
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId={`chart-range-${title.replace(/\s+/g, '-')}`}
+                      transition={reducedMotion ? { duration: 0 } : { duration: 0.24, ease: CHART_EASE }}
+                      className="absolute inset-0 rounded bg-nm-bg-elevated"
+                    />
+                  )}
+                  <span className="relative z-10">{r}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
+
+      {notice && (
+        <div className="rounded border border-nm-amber/30 bg-nm-amber/10 px-2.5 py-1.5 text-[11px] text-nm-amber">
+          {notice}
+        </div>
+      )}
 
       {/* Interactive Legend */}
       <div className="flex flex-wrap items-center gap-3 text-[11px]">
@@ -280,13 +303,16 @@ export function MultiSeriesLineChart({
                 penDown = true;
               });
               return (
-                <path
-                  key={s.id}
+                <motion.path
+                  key={`${s.id}-${range}-${normalized ? 'n' : 'r'}`}
                   d={dParts.join(' ')}
                   fill="none"
                   stroke={s.color}
                   strokeWidth="1.8"
                   strokeDasharray={s.dashed ? '4 3' : undefined}
+                  initial={reducedMotion || s.dashed ? false : { pathLength: 0, opacity: 0.4 }}
+                  animate={{ pathLength: 1, opacity: 1 }}
+                  transition={{ duration: 0.55, ease: CHART_EASE }}
                 />
               );
             })}

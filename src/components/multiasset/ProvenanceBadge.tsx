@@ -15,9 +15,11 @@ const STATUS_STYLE: Record<ProvenanceStatus, string> = {
 
 export function ProvenanceTag({
   status,
+  label,
   className,
 }: {
   status: ProvenanceStatus;
+  label?: string;
   className?: string;
 }) {
   return (
@@ -28,7 +30,7 @@ export function ProvenanceTag({
         className
       )}
     >
-      {status}
+      {label ?? status}
     </span>
   );
 }
@@ -36,9 +38,11 @@ export function ProvenanceTag({
 export function ProvenanceStrip({
   provenance,
   compact = false,
+  tagLabel,
 }: {
   provenance: ProvenanceMeta;
   compact?: boolean;
+  tagLabel?: string;
 }) {
   const retrievedTime = provenance.retrievedAt
     ? new Date(provenance.retrievedAt).toLocaleTimeString('en-IN', {
@@ -51,7 +55,7 @@ export function ProvenanceStrip({
 
   return (
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-nm-text-muted">
-      <ProvenanceTag status={provenance.status} />
+      <ProvenanceTag status={provenance.status} label={tagLabel} />
       <span className="text-nm-text-secondary">Source: {provenance.sourceName}</span>
       {provenance.observationDate && (
         <span className="font-mono">As of {provenance.observationDate}</span>

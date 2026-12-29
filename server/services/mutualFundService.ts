@@ -1,6 +1,7 @@
 import { fetchYahooChart } from './yahooSession.ts';
 import { multiAssetStore } from './multiAssetStore.ts';
 import type {
+  DirectRegularCounterpart,
   MutualFundComparisonResponse,
   MutualFundDetailResponse,
   MutualFundOption,
@@ -10,13 +11,23 @@ import type {
   NavPoint,
 } from '../../src/types/multiAsset.ts';
 import {
+  computeCagrPct,
   computeCalendarYearReturns,
   computeCorrelationBetweenSeries,
   computeFundRiskMetrics,
-  computeMaxDrawdownAndRecovery,
+  computeHorizonReturnPct,
   computePeriodicReturnsTable,
   computeRollingReturnsStats,
+  diffDaysUTC,
+  findNearestPointOnOrBefore,
 } from '../../src/utils/multiAssetCalculations.ts';
+import {
+  buildSchemeBaseKey,
+  estimateSipFutureValueGap,
+  formatSchemeName,
+  hasBenchmarkVariance,
+  isEtfScheme,
+} from '../../src/utils/mutualFundHelpers.ts';
 import { evaluateMutualFundRiskRay } from '../../src/utils/multiAssetRiskRay.ts';
 
 const AMFI_NAV_URL = 'https://portal.amfiindia.com/spages/NAVAll.txt';
@@ -47,7 +58,12 @@ function normalizeAmfiDateToIso(raw: string | undefined): string | null {
 
 function classifyBroadCategory(sebiCategory: string, schemeName: string): MutualFundSummary['broadCategory'] {
   const txt = `${sebiCategory} ${schemeName}`.toLowerCase();
-  if (txt.includes('index fund') || txt.includes('etf') || txt.includes('fof') || txt.includes('fund of funds')) {
+  if (
+    txt.includes('index fund') ||
+    txt.includes('fof') ||
+    txt.includes('fund of funds') ||
+    isEtfScheme(schemeName, sebiCategory)
+  ) {
     return 'Index / FoF';
   }
   if (txt.includes('solution oriented') || txt.includes('children') || txt.includes('retirement')) {
@@ -55,21 +71,56 @@ function classifyBroadCategory(sebiCategory: string, schemeName: string): Mutual
   }
   if (
     txt.includes('debt scheme') ||
+    txt.includes('debt') ||
     txt.includes('liquid') ||
     txt.includes('overnight') ||
     txt.includes('gilt') ||
+    txt.includes('g-sec') ||
     txt.includes('money market') ||
     txt.includes('corporate bond') ||
+    txt.includes('dynamic bond') ||
+    txt.includes('dynamic term') ||
+    txt.includes('term fund') ||
+    txt.includes('income fund') ||
+    txt.includes('bond fund') ||
+    txt.includes('credit risk') ||
+    txt.includes('floater') ||
+    txt.includes('floating rate') ||
+    txt.includes('low duration') ||
     txt.includes('short duration') ||
+    txt.includes('medium duration') ||
+    txt.includes('medium to long') ||
+    txt.includes('long duration') ||
     txt.includes('ultra short') ||
-    txt.includes('banking and psu')
+    txt.includes('constant maturity') ||
+    txt.includes('target maturity') ||
+    txt.includes('fixed maturity') ||
+    txt.includes('banking and psu') ||
+    txt.includes('banking & psu') ||
+    txt.includes('psu debt') ||
+    txt.includes('bharat bond') ||
+    txt.includes('sdl')
   ) {
     return 'Debt';
   }
   if (txt.includes('hybrid') || txt.includes('balanced') || txt.includes('arbitrage') || txt.includes('multi asset')) {
     return 'Hybrid';
   }
-  if (txt.includes('equity') || txt.includes('elss') || txt.includes('flexi cap') || txt.includes('large cap') || txt.includes('mid cap') || txt.includes('small cap')) {
+  if (
+    txt.includes('equity') ||
+    txt.includes('elss') ||
+    txt.includes('flexi cap') ||
+    txt.includes('large cap') ||
+    txt.includes('mid cap') ||
+    txt.includes('small cap') ||
+    txt.includes('multi cap') ||
+    txt.includes('focused') ||
+    txt.includes('contra') ||
+    txt.includes('value fund') ||
+    txt.includes('dividend yield') ||
+    txt.includes('sectoral') ||
+    txt.includes('thematic')
+  ) {
     return 'Equity';
   }
   return 'Other';
@@ -134,6 +185,8 @@ class MutualFundService {
   private schemes: MutualFundSummary[] = [];
   private byCode = new Map<string, MutualFundSummary>();
   private byIsin = new Map<string, MutualFundSummary>();
+  private byBaseKey = new Map<string, MutualFundSummary[]>();
+  private returnsCache = new Map<string, { return1YPct: number | null; return3YPct: number | null; computedAt: number }>();
   private syncedAtMs = 0;
   private initPromise: Promise<void> | null = null;
   private benchmarkCache = new Map<string, { fetchedAt: number; points: NavPoint[] }>();
@@ -213,7 +266,7 @@ class MutualFundService {
 
         parsed.push({
           schemeCode,
-          schemeName,
+          schemeName: formatSchemeName(schemeName),
           amcName: currentAmc,
           schemeType: currentSchemeType,
           sebiCategory: currentSebiCategory,
@@ -224,6 +277,7 @@ class MutualFundService {
           isinReinvestment,
           nav,
           navDate,
+          isEtf: isEtfScheme(schemeName, currentSebiCategory),
           navProvenance: {
             sourceName: 'AMFI India Official Daily NAV Registry',
             sourceUrl: AMFI_NAV_URL,
@@ -248,12 +302,26 @@ class MutualFundService {
   }
 
   private setCatalog(list: MutualFundSummary[]) {
-    this.schemes = list;
-    this.byCode = new Map(list.map((s) => [s.schemeCode, s]));
+    // Re-normalize names, categories, and ETF flags even when reading an older cached snapshot
+    const normalized = list.map((s) => ({
+      ...s,
+      schemeName: formatSchemeName(s.schemeName),
+      broadCategory: classifyBroadCategory(s.sebiCategory, s.schemeName),
+      isEtf: s.isEtf ?? isEtfScheme(s.schemeName, s.sebiCategory),
+    }));
+    this.schemes = normalized;
+    this.byCode = new Map(normalized.map((s) => [s.schemeCode, s]));
     this.byIsin.clear();
-    for (const s of list) {
+    this.byBaseKey.clear();
+    for (const s of normalized) {
       if (s.isinGrowth) this.byIsin.set(s.isinGrowth.toUpperCase(), s);
       if (s.isinReinvestment) this.byIsin.set(s.isinReinvestment.toUpperCase(), s);
+      if (s.plan === 'Direct' || s.plan === 'Regular') {
+        const key = buildSchemeBaseKey(s.amcName, s.schemeName, s.option);
+        const bucket = this.byBaseKey.get(key) ?? [];
+        bucket.push(s);
+        this.byBaseKey.set(key, bucket);
+      }
     }
     this.syncedAtMs = Date.now();
   }
@@ -266,6 +334,57 @@ class MutualFundService {
     return this.byCode.get(schemeCode.trim());
   }
 
+  private getCachedReturnsSync(schemeCode: string): { return1YPct: number | null; return3YPct: number | null } | null {
+    const inMem = this.returnsCache.get(schemeCode);
+    if (inMem && Date.now() - inMem.computedAt < 12 * 60 * 60 * 1000) {
+      return { return1YPct: inMem.return1YPct, return3YPct: inMem.return3YPct };
+    }
+    const cached = multiAssetStore.getCachedMfHistory<Record<string, string>, NavPoint[]>(schemeCode);
+    if (!cached || cached.series.length < 2) return null;
+    const r1 = computeHorizonReturnPct(cached.series, 365).value;
+    const r3 = computeHorizonReturnPct(cached.series, 365 * 3).value;
+    this.returnsCache.set(schemeCode, { return1YPct: r1, return3YPct: r3, computedAt: Date.now() });
+    return { return1YPct: r1, return3YPct: r3 };
+  }
+
+  async getBatchReturns(
+    schemeCodes: string[]
+  ): Promise<Record<string, { return1YPct: number | null; return3YPct: number | null }>> {
+    const codes = Array.from(new Set(schemeCodes.map((c) => c.trim()).filter((c) => /^\d+$/.test(c)))).slice(0, 30);
+    const out: Record<string, { return1YPct: number | null; return3YPct: number | null }> = {};
+    const toFetch: string[] = [];
+
+    for (const code of codes) {
+      const cached = this.getCachedReturnsSync(code);
+      if (cached) {
+        out[code] = cached;
+      } else {
+        toFetch.push(code);
+      }
+    }
+
+    // Small bounded concurrency so AMFI/MFAPI stays responsive
+    const concurrency = 5;
+    for (let i = 0; i < toFetch.length; i += concurrency) {
+      const chunk = toFetch.slice(i, i + concurrency);
+      await Promise.all(
+        chunk.map(async (code) => {
+          const { series } = await this.getNavHistory(code, false, 4500);
+          if (series.length < 2) {
+            out[code] = { return1YPct: null, return3YPct: null };
+            return;
+          }
+          const r1 = computeHorizonReturnPct(series, 365).value;
+          const r3 = computeHorizonReturnPct(series, 365 * 3).value;
+          this.returnsCache.set(code, { return1YPct: r1, return3YPct: r3, computedAt: Date.now() });
+          out[code] = { return1YPct: r1, return3YPct: r3 };
+        })
+      );
+    }
+
+    return out;
+  }
+
   async queryDirectory(params: {
     q?: string;
     broadCategory?: string;
@@ -273,6 +392,9 @@ class MutualFundService {
     amc?: string;
     plan?: string;
     option?: string;
+    etfFilter?: string;
+    quickFilter?: string;
+    sortBy?: string;
     page?: number;
     pageSize?: number;
   }) {
@@ -283,6 +405,9 @@ class MutualFundService {
     const amc = params.amc && params.amc !== 'All' ? params.amc : null;
     const plan = params.plan && params.plan !== 'All' ? params.plan : null;
     const option = params.option && params.option !== 'All' ? params.option : null;
+    const etfFilter = params.etfFilter === 'only' || params.etfFilter === 'exclude' ? params.etfFilter : 'all';
+    const quickFilter = (params.quickFilter ?? '').trim().toLowerCase();
+    const sortBy = (params.sortBy ?? 'default').trim();
 
     const broadSet = new Set<string>();
     const sebiSet = new Set<string>();
@@ -294,11 +419,21 @@ class MutualFundService {
       sebiSet.add(s.sebiCategory);
       amcSet.add(s.amcName);
 
+      if (etfFilter === 'exclude' && s.isEtf) continue;
+      if (etfFilter === 'only' && !s.isEtf) continue;
       if (broad && s.broadCategory !== broad) continue;
       if (sebi && s.sebiCategory !== sebi) continue;
       if (amc && s.amcName !== amc) continue;
       if (plan && s.plan !== plan) continue;
       if (option && s.option !== option) continue;
+
+      if (quickFilter === 'elss') {
+        const hay = `${s.sebiCategory} ${s.schemeName}`.toLowerCase();
+        if (!hay.includes('elss')) continue;
+      } else if (quickFilter === 'balanced_hybrid') {
+        const hay = `${s.sebiCategory} ${s.schemeName}`.toLowerCase();
+        if (!hay.includes('balanced') && !hay.includes('aggressive hybrid')) continue;
+      }
 
       if (q) {
         const hay = `${s.schemeCode} ${s.schemeName} ${s.amcName} ${s.isinGrowth ?? ''} ${s.isinReinvestment ?? ''} ${s.sebiCategory}`.toLowerCase();
@@ -309,6 +444,17 @@ class MutualFundService {
 
     // Prioritize Direct + Growth schemes cleanly at the top when unsearched or equally matched
     filtered.sort((a, b) => {
+      if (sortBy === 'name_asc') return a.schemeName.localeCompare(b.schemeName);
+      if (sortBy === 'return_1y') {
+        const ra = this.returnsCache.get(a.schemeCode)?.return1YPct ?? -9999;
+        const rb = this.returnsCache.get(b.schemeCode)?.return1YPct ?? -9999;
+        if (ra !== rb) return rb - ra;
+      } else if (sortBy === 'return_3y') {
+        const ra = this.returnsCache.get(a.schemeCode)?.return3YPct ?? -9999;
+        const rb = this.returnsCache.get(b.schemeCode)?.return3YPct ?? -9999;
+        if (ra !== rb) return rb - ra;
+      }
+
       if (q) {
         const aExact = a.schemeCode === q || a.isinGrowth?.toLowerCase() === q ? 1 : 0;
         const bExact = b.schemeCode === q || b.isinGrowth?.toLowerCase() === q ? 1 : 0;
@@ -326,6 +472,15 @@ class MutualFundService {
     const page = Math.min(totalPages, Math.max(1, Number(params.page) || 1));
     const start = (page - 1) * pageSize;
 
+    const pageItems = filtered.slice(start, start + pageSize).map((s) => {
+      const ret = this.getCachedReturnsSync(s.schemeCode);
+      return {
+        ...s,
+        return1YPct: ret ? ret.return1YPct : undefined,
+        return3YPct: ret ? ret.return3YPct : undefined,
+      };
+    });
+
     return {
       totalSchemes: this.schemes.length,
       totalAmcs: amcSet.size,
@@ -333,28 +488,37 @@ class MutualFundService {
       page,
       pageSize,
       totalPages,
-      items: filtered.slice(start, start + pageSize),
+      items: pageItems,
       facets: {
         broadCategories: Array.from(broadSet).sort(),
         sebiCategories: Array.from(sebiSet).sort(),
         amcs: Array.from(amcSet).sort(),
       },
-      latestNavDate: this.schemes.find((s) => s.navDate)?.navDate ?? null,
+      latestNavDate: this.schemes.reduce<string | null>((max, s) => {
+        if (!s.navDate) return max;
+        return !max || s.navDate > max ? s.navDate : max;
+      }, null),
     };
   }
 
-  async getNavHistory(schemeCode: string): Promise<{
+  async getNavHistory(
+    schemeCode: string,
+    forceRefresh = false,
+    timeoutMs = 9000
+  ): Promise<{
     series: NavPoint[];
     meta: Record<string, string> | null;
   }> {
     const cleanCode = schemeCode.trim();
-    const cached = multiAssetStore.getCachedMfHistory<Record<string, string>, NavPoint[]>(cleanCode);
-    if (cached) {
-      return cached;
+    if (!forceRefresh) {
+      const cached = multiAssetStore.getCachedMfHistory<Record<string, string>, NavPoint[]>(cleanCode);
+      if (cached && cached.series.length > 0) {
+        return cached;
+      }
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(`${MFAPI_BASE_URL}/${encodeURIComponent(cleanCode)}`, {
         headers: { 'User-Agent': BROWSER_UA },
@@ -378,6 +542,9 @@ class MutualFundService {
       const meta = json.meta ?? null;
       if (series.length > 0) {
         multiAssetStore.setCachedMfHistory(cleanCode, meta ?? {}, series);
+        const r1 = computeHorizonReturnPct(series, 365).value;
+        const r3 = computeHorizonReturnPct(series, 365 * 3).value;
+        this.returnsCache.set(cleanCode, { return1YPct: r1, return3YPct: r3, computedAt: Date.now() });
       }
       return { series, meta };
     } catch {
@@ -387,32 +554,119 @@ class MutualFundService {
     }
   }
 
-  private async getBenchmarkSeries(symbol: string): Promise<NavPoint[]> {
+  private async getBenchmarkSeries(symbol: string): Promise<{ points: NavPoint[]; isUnavailable: boolean; unavailableNote?: string }> {
     const existing = this.benchmarkCache.get(symbol);
     if (existing && Date.now() - existing.fetchedAt < 60 * 60 * 1000) {
-      return existing.points;
+      const valid = hasBenchmarkVariance(existing.points);
+      return valid
+        ? { points: existing.points, isUnavailable: false }
+        : { points: [], isUnavailable: true, unavailableNote: 'Benchmark history unavailable' };
     }
     const chart = await fetchYahooChart(symbol, '10y', '1d');
     const ts = chart?.timestamp ?? [];
-    const closes = chart?.indicators?.quote?.[0]?.close ?? [];
+    // Prefer adjusted close so dividend-reinvesting ETFs (e.g. LIQUIDBEES.NS) reflect true total return
+    const adjCloses = chart?.indicators?.adjclose?.[0]?.adjclose ?? [];
+    const rawCloses = chart?.indicators?.quote?.[0]?.close ?? [];
+    const priceArr = adjCloses.length === ts.length && adjCloses.some((v) => typeof v === 'number' && v > 0)
+      ? adjCloses
+      : rawCloses;
+
     const points: NavPoint[] = [];
     for (let i = 0; i < ts.length; i += 1) {
-      const c = closes[i];
+      const c = priceArr[i];
       if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
         const dt = new Date(ts[i] * 1000).toISOString().slice(0, 10);
-        points.push({ date: dt, value: Number(c.toFixed(2)) });
+        points.push({ date: dt, value: Number(c.toFixed(4)) });
       }
     }
-    if (points.length > 0) {
-      this.benchmarkCache.set(symbol, { fetchedAt: Date.now(), points });
+
+    if (points.length === 0 || !hasBenchmarkVariance(points)) {
+      this.benchmarkCache.set(symbol, { fetchedAt: Date.now(), points: [] });
+      return {
+        points: [],
+        isUnavailable: true,
+        unavailableNote: 'Benchmark history unavailable',
+      };
     }
-    return points;
+
+    this.benchmarkCache.set(symbol, { fetchedAt: Date.now(), points });
+    return { points, isUnavailable: false };
   }
 
-  async getSchemeDetail(schemeCode: string): Promise<MutualFundDetailResponse | null> {
+  private async computeCounterpart(
+    scheme: MutualFundSummary,
+    navSeries: NavPoint[]
+  ): Promise<DirectRegularCounterpart | null> {
+    if ((scheme.plan !== 'Direct' && scheme.plan !== 'Regular') || navSeries.length < 30) {
+      return null;
+    }
+    const key = buildSchemeBaseKey(scheme.amcName, scheme.schemeName, scheme.option);
+    const candidates = this.byBaseKey.get(key) ?? [];
+    const oppositePlan = scheme.plan === 'Direct' ? 'Regular' : 'Direct';
+    const match = candidates.find(
+      (c) => c.schemeCode !== scheme.schemeCode && c.plan === oppositePlan
+    );
+    if (!match) return null;
+
+    const { series: otherSeries } = await this.getNavHistory(match.schemeCode, false, 4500);
+    if (otherSeries.length < 30) return null;
+
+    const directScheme = scheme.plan === 'Direct' ? scheme : match;
+    const regularScheme = scheme.plan === 'Regular' ? scheme : match;
+    const directSeries = scheme.plan === 'Direct' ? navSeries : otherSeries;
+    const regularSeries = scheme.plan === 'Regular' ? navSeries : otherSeries;
+
+    const directEnd = directSeries[directSeries.length - 1];
+    const regularEnd = regularSeries[regularSeries.length - 1];
+    const commonEndDate = directEnd.date <= regularEnd.date ? directEnd.date : regularEnd.date;
+
+    const directStartDate = directSeries[0].date;
+    const regularStartDate = regularSeries[0].date;
+    const commonStartDate = directStartDate >= regularStartDate ? directStartDate : regularStartDate;
+    const availableDays = diffDaysUTC(commonStartDate, commonEndDate) ?? 0;
+    if (availableDays < 365) return null;
+
+    // Choose cleanest overlapping horizon: 5Y -> 3Y -> 1Y
+    const horizonYearsUsed = availableDays >= 365 * 5 ? 5 : availableDays >= 365 * 3 ? 3 : 1;
+    const targetDays = Math.round(horizonYearsUsed * 365.25);
+    const endDateMs = Date.parse(commonEndDate);
+    const startTargetIso = new Date(endDateMs - targetDays * 86_400_000).toISOString().slice(0, 10);
+
+    const dEndPt = findNearestPointOnOrBefore(directSeries, commonEndDate, 10);
+    const rEndPt = findNearestPointOnOrBefore(regularSeries, commonEndDate, 10);
+    const dStartPt = findNearestPointOnOrBefore(directSeries, startTargetIso, 15);
+    const rStartPt = findNearestPointOnOrBefore(regularSeries, startTargetIso, 15);
+    if (!dEndPt || !rEndPt || !dStartPt || !rStartPt) return null;
+
+    const dDays = diffDaysUTC(dStartPt.date, dEndPt.date) ?? 0;
+    const rDays = diffDaysUTC(rStartPt.date, rEndPt.date) ?? 0;
+    const directCagrPct = computeCagrPct(dStartPt.value, dEndPt.value, dDays);
+    const regularCagrPct = computeCagrPct(rStartPt.value, rEndPt.value, rDays);
+    if (directCagrPct === null || regularCagrPct === null) return null;
+
+    const annualGapPct = Number((directCagrPct - regularCagrPct).toFixed(2));
+    // Only show when Direct >= Regular or meaningful real spread exists
+    const estimated10YSipImpactInr = estimateSipFutureValueGap(10000, directCagrPct, regularCagrPct, 10);
+
+    return {
+      directSchemeCode: directScheme.schemeCode,
+      directSchemeName: directScheme.schemeName,
+      regularSchemeCode: regularScheme.schemeCode,
+      regularSchemeName: regularScheme.schemeName,
+      horizonYearsUsed,
+      directCagrPct,
+      regularCagrPct,
+      annualGapPct,
+      estimated10YSipImpactInr,
+      overlapStartDate: dStartPt.date >= rStartPt.date ? dStartPt.date : rStartPt.date,
+      overlapEndDate: commonEndDate,
+    };
+  }
+
+  async getSchemeDetail(schemeCode: string, forceRefresh = false): Promise<MutualFundDetailResponse | null> {
     await this.ensureInitialized();
     const retrievedAt = new Date().toISOString();
-    const { series: navSeries, meta } = await this.getNavHistory(schemeCode);
+    const { series: navSeries, meta } = await this.getNavHistory(schemeCode, forceRefresh);
     let scheme = this.byCode.get(schemeCode.trim());
 
     if (!scheme && meta?.scheme_code) {
@@ -421,7 +675,7 @@ class MutualFundService {
       const name = meta.scheme_name || `Scheme ${schemeCode}`;
       scheme = {
         schemeCode: String(meta.scheme_code),
-        schemeName: name,
+        schemeName: formatSchemeName(name),
         amcName: meta.fund_house || 'SEBI Registered AMC',
         schemeType: meta.scheme_type || 'Open Ended Schemes',
         sebiCategory: cat,
@@ -432,6 +686,7 @@ class MutualFundService {
         isinReinvestment: meta.isin_div_reinvestment || null,
         nav: latestPt?.value ?? null,
         navDate: latestPt?.date ?? null,
+        isEtf: isEtfScheme(name, cat),
         navProvenance: {
           sourceName: 'MFAPI / AMFI India NAV Archive',
           sourceUrl: `${MFAPI_BASE_URL}/${schemeCode}`,
@@ -446,7 +701,11 @@ class MutualFundService {
     if (!scheme) return null;
 
     const benchmarkSpec = pickBenchmarkForScheme(scheme.sebiCategory, scheme.schemeName);
-    const benchmarkSeries = await this.getBenchmarkSeries(benchmarkSpec.symbol);
+    const [benchmarkResult, directRegularCounterpart] = await Promise.all([
+      this.getBenchmarkSeries(benchmarkSpec.symbol),
+      this.computeCounterpart(scheme, navSeries),
+    ]);
+    const benchmarkSeries = benchmarkResult.points;
 
     const periodicReturns = computePeriodicReturnsTable(navSeries, benchmarkSeries);
     const calendarYearReturns = computeCalendarYearReturns(navSeries, benchmarkSeries);
@@ -528,14 +787,18 @@ class MutualFundService {
       benchmark: {
         symbol: benchmarkSpec.symbol,
         name: benchmarkSpec.name,
+        isUnavailable: benchmarkResult.isUnavailable,
+        unavailableNote: benchmarkResult.unavailableNote,
         provenance: {
           sourceName: 'Yahoo Finance Benchmark Index Series',
           observationDate: benchmarkSeries[benchmarkSeries.length - 1]?.date ?? null,
           retrievedAt,
           frequency: 'Daily',
-          status: benchmarkSeries.length > 0 ? 'DELAYED' : 'UNAVAILABLE',
+          status: !benchmarkResult.isUnavailable && benchmarkSeries.length > 0 ? 'DELAYED' : 'UNAVAILABLE',
+          note: benchmarkResult.unavailableNote,
         },
       },
+      directRegularCounterpart,
       navSeries,
       benchmarkSeries,
       periodicReturns,

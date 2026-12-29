@@ -6,6 +6,18 @@ import { ProvenanceStrip, ProvenanceTag } from '../../components/multiasset/Prov
 import { MultiSeriesLineChart } from '../../components/multiasset/TerminalCharts';
 import { MultiAssetRiskRayPanel } from '../../components/multiasset/MultiAssetRiskRayPanel';
 import { MultiAssetSharkLensPanel } from '../../components/multiasset/MultiAssetSharkLensPanel';
+import {
+  AnalyticsToggleBar,
+  BehavioralInsightsCard,
+  CompareExtrasCard,
+  DrawdownPatienceCard,
+  MacroRegimeCard,
+  SipSwpPanel,
+  VerdictCard,
+  type AnalyticsToggleState,
+} from '../../components/analytics/NorthManAnalyticsCards';
+import { hasRealVariance } from '../../lib/northmanEngine';
+import { useMacroReferenceData } from '../../hooks/useMacroReferenceData';
 import { AskNorthManAiButton } from '../../components/ai/AskNorthManAiButton';
 import { LearnTermButton } from '../../components/learning/LearnTermButton';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
@@ -27,6 +39,12 @@ export function EtfDetailPage() {
     etfs: EtfDetailResponse[];
     categoryMismatchWarning: string | null;
   } | null>(null);
+  const macro = useMacroReferenceData('2016-01-01');
+  const [lens, setLens] = useState<AnalyticsToggleState>({
+    realInflation: false,
+    postTax: false,
+    currencyUsd: false,
+  });
 
   const compareList = (searchParams.get('compare') ?? '')
     .split(',')
@@ -87,9 +105,13 @@ export function EtfDetailPage() {
   }
 
   const { etf, priceSeries, navSeries, benchmarkSeries, periodicReturns, trackingMetrics, riskMetrics } = detail;
+  const primarySeries = navSeries.length >= 30 ? navSeries : priceSeries;
+  const validBenchmarkSeries =
+    benchmarkSeries.length >= 2 && hasRealVariance(benchmarkSeries) ? benchmarkSeries : undefined;
+  const etfIsDebt = /debt|gilt|bond|liquid|g-sec|bharat/i.test(`${etf.category} ${etf.name}`);
 
   return (
-    <div className="space-y-4 md:space-y-6">
+    <div className="space-y-4 md:space-y-6 pb-24">
       <section className="border-b border-nm-border-subtle pb-4 md:pb-5 space-y-3">
         <Link
           to="/asset-intelligence/etfs"
@@ -224,9 +246,45 @@ export function EtfDetailPage() {
               ...(navSeries.length >= 2
                 ? [{ id: 'nav', label: `${etf.symbol} AMFI NAV`, color: chartPalette.green, points: navSeries }]
                 : []),
-              { id: 'bench', label: etf.underlyingBenchmark, color: chartPalette.amber, points: benchmarkSeries, dashed: true },
+              ...(validBenchmarkSeries
+                ? [{ id: 'bench', label: etf.underlyingBenchmark, color: chartPalette.amber, points: validBenchmarkSeries, dashed: true }]
+                : []),
             ]}
           />
+
+          <VerdictCard
+            series={primarySeries}
+            benchmarkSeries={validBenchmarkSeries}
+            volatilityPct={riskMetrics.volatilityPct}
+          />
+
+          <AnalyticsToggleBar
+            value={lens}
+            onChange={setLens}
+            cpiAvailable={macro.cpiAvailable}
+            fxAvailable={macro.fxAvailable}
+            assetType={etfIsDebt ? 'debt' : 'equity'}
+            nominalCagrPct={
+              periodicReturns.find((r) => r.label === '3Y')?.fundReturnPct ??
+              periodicReturns.find((r) => r.label === '1Y')?.fundReturnPct ??
+              null
+            }
+            cpiSeries={macro.cpiSeries}
+            series={primarySeries}
+            usdInrSeries={macro.usdInrSeries}
+          />
+
+          <DrawdownPatienceCard series={primarySeries} />
+
+          <SipSwpPanel
+            series={primarySeries}
+            showSwp
+            idPrefix={`etf-${etf.symbol}`}
+          />
+
+          <BehavioralInsightsCard series={primarySeries} />
+
+          <MacroRegimeCard series={primarySeries} cpiSeries={macro.cpiSeries} />
 
           <div className="rounded-md border border-nm-border-subtle bg-nm-bg-card overflow-hidden">
             <div className="border-b border-nm-border-subtle bg-nm-bg-secondary px-4 py-2.5 flex items-center justify-between">
@@ -380,6 +438,23 @@ export function EtfDetailPage() {
                   </tbody>
                 </table>
               </div>
+
+              {comparison.etfs.length >= 2 && (
+                <CompareExtrasCard
+                  labelA={comparison.etfs[0].etf.symbol}
+                  seriesA={
+                    comparison.etfs[0].navSeries.length >= 30
+                      ? comparison.etfs[0].navSeries
+                      : comparison.etfs[0].priceSeries
+                  }
+                  labelB={comparison.etfs[1].etf.symbol}
+                  seriesB={
+                    comparison.etfs[1].navSeries.length >= 30
+                      ? comparison.etfs[1].navSeries
+                      : comparison.etfs[1].priceSeries
+                  }
+                />
+              )}
             </>
           )}
         </div>

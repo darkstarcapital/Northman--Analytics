@@ -112,6 +112,9 @@ export interface MutualFundSummary {
   nav: number | null;
   navDate: string | null;
   navProvenance: ProvenanceMeta;
+  isEtf?: boolean;
+  return1YPct?: number | null;
+  return3YPct?: number | null;
 }
 
 export interface MutualFundHoldingEntry {
@@ -165,13 +168,30 @@ export interface MutualFundRiskMetrics {
   windowLabel: string;
 }
 
+export interface DirectRegularCounterpart {
+  directSchemeCode: string;
+  directSchemeName: string;
+  regularSchemeCode: string;
+  regularSchemeName: string;
+  horizonYearsUsed: number;
+  directCagrPct: number;
+  regularCagrPct: number;
+  annualGapPct: number;
+  estimated10YSipImpactInr: number;
+  overlapStartDate: string;
+  overlapEndDate: string;
+}
+
 export interface MutualFundDetailResponse {
   scheme: MutualFundSummary;
   benchmark: {
     symbol: string;
     name: string;
     provenance: ProvenanceMeta;
+    isUnavailable?: boolean;
+    unavailableNote?: string;
   };
+  directRegularCounterpart?: DirectRegularCounterpart | null;
   navSeries: NavPoint[];
   benchmarkSeries: NavPoint[];
   periodicReturns: MutualFundPeriodReturn[];

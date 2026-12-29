@@ -25,6 +25,17 @@ import { BenchmarkComparisonChart } from '../components/ui/BenchmarkComparisonCh
 import { DataTable } from '../components/ui/DataTable';
 import { EmptyStatePanel, UnavailableStatePanel } from '../components/ui/StateViews';
 import { LearnTermButton } from '../components/learning/LearnTermButton';
+import {
+  AnalyticsToggleBar,
+  BehavioralInsightsCard,
+  DrawdownPatienceCard,
+  MacroRegimeCard,
+  SipSwpPanel,
+  VerdictCard,
+  type AnalyticsToggleState,
+} from '../components/analytics/NorthManAnalyticsCards';
+import { hasRealVariance, normalizeSeries, type TimeSeriesPoint } from '../lib/northmanEngine';
+import { useMacroReferenceData } from '../hooks/useMacroReferenceData';
 
 const TIMEFRAMES: Timeframe[] = ['1D', '1W', '1M', '3M', '6M', '1Y', '3Y', 'ALL'];
 const MOBILE_PAGE_SIZE = 10;
@@ -45,6 +56,12 @@ export function IndexDetailPage({ forcedIndexId }: { forcedIndexId?: IndexId }) 
   const [showMethodologyModal, setShowMethodologyModal] = useState(false);
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
   const [mobilePage, setMobilePage] = useState(0);
+  const macro = useMacroReferenceData('2016-01-01');
+  const [lens, setLens] = useState<AnalyticsToggleState>({
+    realInflation: false,
+    postTax: false,
+    currencyUsd: false,
+  });
 
   const numFmt = workspace.settings.numberFormat;
   const formatNum = (v: number) =>
@@ -201,10 +218,85 @@ export function IndexDetailPage({ forcedIndexId }: { forcedIndexId?: IndexId }) 
 
   const chartSeries = indexData.historyByTimeframe[timeframe] ?? indexData.historyByTimeframe['1Y'];
 
+  const { engineSeries, engineBenchSeries, engineCagrPct, engineVolPct, engineBenchVolPct } = useMemo(() => {
+    const raw =
+      (indexData.historyByTimeframe.ALL?.length ?? 0) >= 30
+        ? indexData.historyByTimeframe.ALL
+        : (indexData.historyByTimeframe['3Y']?.length ?? 0) >= 30
+          ? indexData.historyByTimeframe['3Y']
+          : indexData.historyByTimeframe['1Y'] ?? [];
+
+    const s = normalizeSeries(raw.map((p) => ({ date: p.time.slice(0, 10), value: p.value })));
+    const bRaw = normalizeSeries(
+      raw
+        .filter((p) => typeof p.benchmark === 'number' && p.benchmark > 0)
+        .map((p) => ({ date: p.time.slice(0, 10), value: p.benchmark as number }))
+    );
+    const b = bRaw.length >= 2 && hasRealVariance(bRaw) ? bRaw : undefined;
+
+    const calcVol = (arr: TimeSeriesPoint[]) => {
+      if (arr.length < 20) return null;
+      const rets: number[] = [];
+      for (let i = 1; i < arr.length; i += 1) {
+        rets.push((arr[i].value - arr[i - 1].value) / arr[i - 1].value);
+      }
+      const mean = rets.reduce((acc, r) => acc + r, 0) / rets.length;
+      const variance = rets.reduce((acc, r) => acc + (r - mean) ** 2, 0) / Math.max(1, rets.length - 1);
+      return Number((Math.sqrt(variance) * Math.sqrt(252) * 100).toFixed(2));
+    };
+
+    let cagr: number | null = Number.isFinite(indexData.indexReturn1Y) ? indexData.indexReturn1Y : null;
+    if (s.length >= 2) {
+      const spanDays = (Date.parse(s[s.length - 1].date) - Date.parse(s[0].date)) / 86_400_000;
+      if (spanDays >= 350 && s[0].value > 0 && s[s.length - 1].value > 0) {
+        cagr = Number(((Math.pow(s[s.length - 1].value / s[0].value, 365.25 / spanDays) - 1) * 100).toFixed(2));
+      }
+    }
+
+    return {
+      engineSeries: s,
+      engineBenchSeries: b,
+      engineCagrPct: cagr,
+      engineVolPct: calcVol(s),
+      engineBenchVolPct: b ? calcVol(b) : null,
+    };
+  }, [indexData.historyByTimeframe, indexData.indexReturn1Y]);
+
+  const sharedAnalyticsBlocks = (prefix: string) =>
+    engineSeries.length >= 15 ? (
+      <div className="space-y-4">
+        <VerdictCard
+          series={engineSeries}
+          benchmarkSeries={engineBenchSeries}
+          volatilityPct={engineVolPct}
+          benchmarkVolatilityPct={engineBenchVolPct}
+        />
+        <AnalyticsToggleBar
+          value={lens}
+          onChange={setLens}
+          cpiAvailable={macro.cpiAvailable}
+          fxAvailable={macro.fxAvailable}
+          assetType="equity"
+          nominalCagrPct={engineCagrPct}
+          cpiSeries={macro.cpiSeries}
+          series={engineSeries}
+          usdInrSeries={macro.usdInrSeries}
+        />
+        <DrawdownPatienceCard series={engineSeries} />
+        <SipSwpPanel
+          series={engineSeries}
+          showSwp={false}
+          idPrefix={`${prefix}-idx-${indexData.id}`}
+        />
+        <BehavioralInsightsCard series={engineSeries} />
+        <MacroRegimeCard series={engineSeries} cpiSeries={macro.cpiSeries} />
+      </div>
+    ) : null;
+
   return (
     <>
       {/* ================= MOBILE INDEX DETAIL (< md) ================= */}
-      <div className="md:hidden space-y-4">
+      <div className="md:hidden space-y-4 pb-24">
         {/* Compact Index Header */}
         <section className="space-y-2.5 border-b border-nm-border-subtle pb-4">
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-nm-text-muted">
@@ -357,6 +449,8 @@ export function IndexDetailPage({ forcedIndexId }: { forcedIndexId?: IndexId }) 
             accentColor={indexData.accentColor}
           />
         </section>
+
+        {sharedAnalyticsBlocks('mob')}
 
         {/* Index Allocation */}
         <section className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-4 space-y-3">
@@ -680,7 +774,7 @@ export function IndexDetailPage({ forcedIndexId }: { forcedIndexId?: IndexId }) 
       </div>
 
       {/* ================= DESKTOP INDEX DETAIL (>= md, preserved) ================= */}
-      <div className="hidden md:block space-y-6">
+      <div className="hidden md:block space-y-6 pb-24">
         {/* A. Index Overview Header */}
         <section className="flex flex-col gap-4 border-b border-nm-border-subtle pb-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-3xl">
@@ -897,6 +991,8 @@ export function IndexDetailPage({ forcedIndexId }: { forcedIndexId?: IndexId }) 
             ))}
           </div>
         </section>
+
+        {sharedAnalyticsBlocks('desk')}
 
         {/* E. Index Market Pulse */}
         <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-5">

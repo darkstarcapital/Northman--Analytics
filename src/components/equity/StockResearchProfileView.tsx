@@ -1,9 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Building2, Check, ExternalLink, Globe, MapPin, Plus } from 'lucide-react';
-import { fetchStockResearchProfile } from '../../hooks/useEquityData';
+import { fetchStockChart, fetchStockResearchProfile } from '../../hooks/useEquityData';
 import { useTerminalData } from '../../hooks/useTerminalData';
-import type { StockResearchProfile } from '../../types/equity';
+import { useMacroReferenceData } from '../../hooks/useMacroReferenceData';
+import type { StockChartPoint, StockResearchProfile } from '../../types/equity';
+import {
+  AnalyticsToggleBar,
+  BehavioralInsightsCard,
+  DrawdownPatienceCard,
+  MacroRegimeCard,
+  SipSwpPanel,
+  VerdictCard,
+  type AnalyticsToggleState,
+} from '../analytics/NorthManAnalyticsCards';
+import { hasRealVariance, normalizeSeries, type TimeSeriesPoint } from '../../lib/northmanEngine';
 import {
   formatCrores,
   formatIndianNumber,
@@ -72,6 +83,13 @@ export function StockResearchProfileView({
     ssrNotFound ? `Security '${symbolOrIsin}' could not be loaded from NSE/BSE equity master.` : null
   );
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
+  const [chartPoints5Y, setChartPoints5Y] = useState<StockChartPoint[]>([]);
+  const macro = useMacroReferenceData('2016-01-01');
+  const [lens, setLens] = useState<AnalyticsToggleState>({
+    realInflation: false,
+    postTax: false,
+    currencyUsd: false,
+  });
 
   useEffect(() => {
     if (!symbolOrIsin) return;
@@ -82,6 +100,7 @@ export function StockResearchProfileView({
     }
     setError(null);
     setActiveTab('overview');
+    setChartPoints5Y([]);
     fetchStockResearchProfile(symbolOrIsin, controller.signal)
       .then((res) => {
         setProfile(res);
@@ -93,8 +112,57 @@ export function StockResearchProfileView({
       .finally(() => {
         setLoading(false);
       });
+    fetchStockChart(symbolOrIsin, '5Y', controller.signal)
+      .then((res) => {
+        setChartPoints5Y(res.points ?? []);
+      })
+      .catch(() => {
+        // Non-fatal: quantitative cards simply hide if chart feed is unavailable
+      });
     return () => controller.abort();
   }, [symbolOrIsin, ssrNotFound]);
+
+  const { stockSeries, stockBenchSeries, stockCagrPct, stockVolPct, benchVolPct } = useMemo(() => {
+    const stock = normalizeSeries(
+      chartPoints5Y.map((p) => ({ date: p.time.slice(0, 10), value: p.close }))
+    );
+    const benchRaw: TimeSeriesPoint[] = normalizeSeries(
+      chartPoints5Y
+        .filter((p) => typeof p.benchmarkClose === 'number' && p.benchmarkClose > 0)
+        .map((p) => ({ date: p.time.slice(0, 10), value: p.benchmarkClose as number }))
+    );
+    const bench = benchRaw.length >= 2 && hasRealVariance(benchRaw) ? benchRaw : undefined;
+
+    const calcAnnVol = (s: TimeSeriesPoint[]) => {
+      if (s.length < 20) return null;
+      const rets: number[] = [];
+      for (let i = 1; i < s.length; i += 1) {
+        rets.push((s[i].value - s[i - 1].value) / s[i - 1].value);
+      }
+      const mean = rets.reduce((acc, r) => acc + r, 0) / rets.length;
+      const variance = rets.reduce((acc, r) => acc + (r - mean) ** 2, 0) / Math.max(1, rets.length - 1);
+      return Number((Math.sqrt(variance) * Math.sqrt(252) * 100).toFixed(2));
+    };
+
+    let cagr: number | null = null;
+    if (stock.length >= 2) {
+      const first = stock[0];
+      const last = stock[stock.length - 1];
+      const spanDays =
+        (Date.parse(last.date) - Date.parse(first.date)) / 86_400_000;
+      if (spanDays >= 350 && first.value > 0 && last.value > 0) {
+        cagr = Number(((Math.pow(last.value / first.value, 365.25 / spanDays) - 1) * 100).toFixed(2));
+      }
+    }
+
+    return {
+      stockSeries: stock,
+      stockBenchSeries: bench,
+      stockCagrPct: cagr,
+      stockVolPct: calcAnnVol(stock),
+      benchVolPct: bench ? calcAnnVol(bench) : null,
+    };
+  }, [chartPoints5Y]);
 
   const fmtNum = (val: number | null, d = 2) => {
     if (val === null || !Number.isFinite(val)) return '—';
@@ -137,7 +205,7 @@ export function StockResearchProfileView({
   const divVal = ratios.groups[1]?.items.find((i) => i.key === 'dividendYield')?.formatted ?? 'Unavailable';
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-24">
       {/* Header Identification & Live Market Strip */}
       <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 md:p-6 space-y-4">
         {showBackBar && (
@@ -374,6 +442,41 @@ export function StockResearchProfileView({
       {activeTab === 'overview' && (
         <div className="space-y-5">
           <StockPriceChart symbol={security.primarySymbol} numberFormat={numFmt} />
+
+          {stockSeries.length >= 15 && (
+            <div className="space-y-4">
+              <VerdictCard
+                series={stockSeries}
+                benchmarkSeries={stockBenchSeries}
+                volatilityPct={stockVolPct}
+                benchmarkVolatilityPct={benchVolPct}
+              />
+
+              <AnalyticsToggleBar
+                value={lens}
+                onChange={setLens}
+                cpiAvailable={macro.cpiAvailable}
+                fxAvailable={macro.fxAvailable}
+                assetType="equity"
+                nominalCagrPct={stockCagrPct}
+                cpiSeries={macro.cpiSeries}
+                series={stockSeries}
+                usdInrSeries={macro.usdInrSeries}
+              />
+
+              <DrawdownPatienceCard series={stockSeries} />
+
+              <SipSwpPanel
+                series={stockSeries}
+                showSwp={false}
+                idPrefix={`stk-${security.primarySymbol}`}
+              />
+
+              <BehavioralInsightsCard series={stockSeries} />
+
+              <MacroRegimeCard series={stockSeries} cpiSeries={macro.cpiSeries} />
+            </div>
+          )}
 
           {/* Company Profile & Business Overview */}
           <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 md:p-5 space-y-4">

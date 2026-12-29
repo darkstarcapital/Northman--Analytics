@@ -5,12 +5,16 @@ import { useTerminalData } from '../hooks/useTerminalData';
 import type { IndexId } from '../types/terminal';
 import { formatCrores, formatINR, formatSignedPercent } from '../utils/formatters';
 import { buildIndexComparisonRows, computeMarketBreadth } from '../utils/marketMath';
+import { CompareExtrasCard } from '../components/analytics/NorthManAnalyticsCards';
+import { normalizeSeries } from '../lib/northmanEngine';
 import { cn } from '../utils/cn';
 
 export function AnalyticsPage() {
   const { indices, allConstituents, workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
   const [selectedIndex, setSelectedIndex] = useState<IndexId>('defense');
+  const [compareA, setCompareA] = useState<IndexId>('defense');
+  const [compareB, setCompareB] = useState<IndexId>('bank');
 
   const indexList = useMemo(() => [indices.defense, indices.bank, indices.it], [indices]);
   const comparisonRows = useMemo(() => buildIndexComparisonRows(indexList), [indexList]);
@@ -28,8 +32,22 @@ export function AnalyticsPage() {
       .slice(0, 8);
   }, [allConstituents]);
 
+  const seriesForIndex = (id: IndexId) => {
+    const idx = indices[id];
+    const raw =
+      (idx.historyByTimeframe.ALL?.length ?? 0) >= 30
+        ? idx.historyByTimeframe.ALL
+        : (idx.historyByTimeframe['3Y']?.length ?? 0) >= 30
+          ? idx.historyByTimeframe['3Y']
+          : idx.historyByTimeframe['1Y'] ?? [];
+    return normalizeSeries(raw.map((p) => ({ date: p.time.slice(0, 10), value: p.value })));
+  };
+
+  const compareSeriesA = useMemo(() => seriesForIndex(compareA), [indices, compareA]);
+  const compareSeriesB = useMemo(() => seriesForIndex(compareB), [indices, compareB]);
+
   return (
-    <div className="space-y-4 md:space-y-6">
+    <div className="space-y-4 md:space-y-6 pb-24">
       <section className="border-b border-nm-border-subtle pb-4 md:pb-5">
         <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
           Analytics
@@ -98,6 +116,67 @@ export function AnalyticsPage() {
             );
           })}
         </div>
+      </section>
+
+      {/* Cross-Index Correlation & 50/50 Annual Rebalance Bonus */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-medium text-nm-text-secondary">
+            Pairwise Index Diversification Lab
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="inline-flex items-center gap-1 rounded border border-nm-border-subtle bg-nm-bg-secondary p-0.5">
+              <span className="px-1.5 text-slate-400">A</span>
+              {(['defense', 'bank', 'it'] as IndexId[]).map((id) => (
+                <button
+                  key={`a-${id}`}
+                  type="button"
+                  onClick={() => {
+                    setCompareA(id);
+                    if (id === compareB) {
+                      const nextB = (['defense', 'bank', 'it'] as IndexId[]).find((x) => x !== id)!;
+                      setCompareB(nextB);
+                    }
+                  }}
+                  className={cn(
+                    'rounded px-2 py-0.5 capitalize cursor-pointer',
+                    compareA === id ? 'bg-nm-bg-elevated text-nm-green' : 'text-nm-text-secondary hover:text-nm-text-primary'
+                  )}
+                >
+                  {id}
+                </button>
+              ))}
+            </div>
+            <span className="text-slate-500">vs</span>
+            <div className="inline-flex items-center gap-1 rounded border border-nm-border-subtle bg-nm-bg-secondary p-0.5">
+              <span className="px-1.5 text-slate-400">B</span>
+              {(['defense', 'bank', 'it'] as IndexId[]).map((id) => (
+                <button
+                  key={`b-${id}`}
+                  type="button"
+                  disabled={id === compareA}
+                  onClick={() => setCompareB(id)}
+                  className={cn(
+                    'rounded px-2 py-0.5 capitalize',
+                    compareB === id
+                      ? 'bg-nm-bg-elevated text-nm-blue cursor-pointer'
+                      : id === compareA
+                        ? 'text-slate-600 cursor-not-allowed'
+                        : 'text-nm-text-secondary hover:text-nm-text-primary cursor-pointer'
+                  )}
+                >
+                  {id}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <CompareExtrasCard
+          labelA={indices[compareA].shortName}
+          seriesA={compareSeriesA}
+          labelB={indices[compareB].shortName}
+          seriesB={compareSeriesB}
+        />
       </section>
 
       {/* Weight Concentration & Valuation Screen */}

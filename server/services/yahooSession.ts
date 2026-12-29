@@ -219,6 +219,9 @@ export interface YahooChartResult {
       close?: Array<number | null>;
       volume?: Array<number | null>;
     }>;
+    adjclose?: Array<{
+      adjclose?: Array<number | null>;
+    }>;
   };
   events?: {
     dividends?: Record<string, { amount?: number; date?: number }>;
