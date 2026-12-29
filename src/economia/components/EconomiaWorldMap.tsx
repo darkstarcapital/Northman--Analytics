@@ -20,7 +20,7 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { FeatureCollection, Geometry, Position } from 'geojson';
 import worldAtlas from 'world-atlas/countries-110m.json';
 import type { EconomiaWorldMapDatum, EconomiaWorldMapPayload } from '../../types/economia';
-import { EcoDataInfoButton, formatEcoValue } from './EconomiaCommon';
+import { EcoDataInfoButton, EcoYearBadge, formatCompactCountryName, formatEcoValue } from './EconomiaCommon';
 
 export interface EconomiaWorldMapProps {
   payload: EconomiaWorldMapPayload | null;
@@ -638,9 +638,9 @@ export function EconomiaWorldMap({
   const battleBId = battlePair[1]?.entityId ?? null;
 
   return (
-    <div id="world-atlas" className="eco-card p-3.5 sm:p-5 scroll-mt-16 flex flex-col">
+    <div id="world-atlas" className="eco-card p-3 sm:p-5 scroll-mt-16 flex flex-col">
       {/* Top Heading + Primary Mode Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-semibold tracking-[0.04em]" style={{ color: 'var(--eco-cobalt)' }}>
@@ -659,12 +659,12 @@ export function EconomiaWorldMap({
             )}
           </div>
           <h2
-            className="mt-0.5 text-lg sm:text-xl font-bold tracking-[-0.02em] leading-snug"
+            className="mt-0.5 text-[16.5px] sm:text-xl font-bold tracking-[-0.02em] leading-snug"
             style={{ color: 'var(--eco-ink)' }}
           >
             {headingTitle}
           </h2>
-          <p className="mt-0.5 text-xs eco-num" style={{ color: 'var(--eco-muted)' }}>
+          <p className="mt-0.5 text-[11.5px] sm:text-xs eco-num" style={{ color: 'var(--eco-muted)' }}>
             {payload
               ? `${payload.countriesWithData} reporting economies · ${selectedPeriod === 'latest' ? 'Ref ' : 'Year '}${displayedYear}`
               : 'Tap any country or pulsing hotspot to explore.'}
@@ -672,18 +672,18 @@ export function EconomiaWorldMap({
         </div>
 
         {/* Map Controls Row (Regions/Bubbles toggle + Compare Battle pill + Year select) */}
-        <div className="flex items-center gap-2 overflow-x-auto eco-no-scrollbar pb-0.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right pb-0.5 shrink-0 pr-4 md:pr-0">
           <div
             role="group"
             aria-label="Map visualization style"
-            className="inline-flex items-center p-1 rounded-xl shrink-0"
+            className="inline-flex items-center p-0.5 sm:p-1 rounded-xl shrink-0"
             style={{ backgroundColor: '#f1f5f9' }}
           >
             <button
               type="button"
               onClick={() => setMapMode('choropleth')}
               aria-pressed={mapMode === 'choropleth'}
-              className={`inline-flex items-center gap-1.5 px-3 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                 mapMode === 'choropleth'
                   ? 'bg-white text-[#0f172a] shadow-xs'
                   : 'text-[#64748b] hover:text-[#0f172a]'
@@ -696,7 +696,7 @@ export function EconomiaWorldMap({
               type="button"
               onClick={() => setMapMode('bubbles')}
               aria-pressed={mapMode === 'bubbles'}
-              className={`inline-flex items-center gap-1.5 px-3 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[34px] rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                 mapMode === 'bubbles'
                   ? 'bg-white text-[#0f172a] shadow-xs'
                   : 'text-[#64748b] hover:text-[#0f172a]'
@@ -717,7 +717,7 @@ export function EconomiaWorldMap({
               onBattleModeChange(next);
               if (!next) onBattlePairChange([null, null]);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 min-h-[42px] text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 sm:px-3.5 min-h-[40px] sm:min-h-[42px] text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               battleMode
                 ? 'bg-[#2563eb] text-white border-[#2563eb]'
                 : 'bg-white text-[#0f172a] border-[#e2e8f0] hover:border-[#93c5fd]'
@@ -735,7 +735,7 @@ export function EconomiaWorldMap({
                 stopPlayback();
                 onPeriodChange(e.target.value);
               }}
-              className="eco-input h-[42px] px-2.5 text-xs font-semibold eco-num shrink-0 cursor-pointer rounded-xl"
+              className="eco-input h-[40px] sm:h-[42px] px-2.5 text-xs font-semibold eco-num shrink-0 cursor-pointer rounded-xl"
             >
               <option value="latest">Latest</option>
               {payload.availablePeriods.map((p) => (
@@ -752,7 +752,7 @@ export function EconomiaWorldMap({
       <div
         role="tablist"
         aria-label="Atlas indicator selector"
-        className="mt-3 flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar pb-0.5"
+        className="mt-2 sm:mt-3 flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0"
       >
         {indicatorOptions.map((opt) => {
           const active = opt.indicatorId === selectedIndicatorId;
@@ -767,7 +767,7 @@ export function EconomiaWorldMap({
                 stopPlayback();
                 onIndicatorChange(opt.indicatorId);
               }}
-              className={`inline-flex items-center justify-center rounded-full px-4 min-h-[40px] text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
+              className={`inline-flex items-center justify-center rounded-full px-3.5 sm:px-4 min-h-[38px] sm:min-h-[40px] text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
                 active
                   ? 'bg-[#0f172a] text-white border-[#0f172a]'
                   : 'bg-white text-[#475569] border-[#e2e8f0] hover:border-[#cbd5e1] hover:text-[#0f172a]'
@@ -783,7 +783,7 @@ export function EconomiaWorldMap({
       <div
         role="group"
         aria-label="Highlight countries by threshold"
-        className="mt-2 flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar pb-0.5"
+        className="mt-1.5 sm:mt-2 flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0"
       >
         {screenerOptions.map((opt) => {
           const active = screenerId === opt.id;
@@ -1177,9 +1177,7 @@ export function EconomiaWorldMap({
                   : 'No data'}
               </span>
               {hovered.datum?.period && (
-                <span className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>
-                  {hovered.datum.period}
-                </span>
+                <EcoYearBadge period={hovered.datum.period} referenceYear={latestRefYear} compact />
               )}
             </div>
           </div>
@@ -1198,7 +1196,7 @@ export function EconomiaWorldMap({
               unit={payload?.indicator?.unit}
               headingTitle={headingTitle}
               shortMetric={shortMetric}
-              isStale={Boolean(isSelectedStale)}
+              referenceYear={latestRefYear}
               onClose={() => setSelectedCountry(null)}
               onCompare={() => {
                 if (!selectedCountry.datum) return;
@@ -1237,7 +1235,7 @@ export function EconomiaWorldMap({
             unit={payload?.indicator?.unit}
             headingTitle={headingTitle}
             shortMetric={shortMetric}
-            isStale={Boolean(isSelectedStale)}
+            referenceYear={latestRefYear}
             onClose={() => setSelectedCountry(null)}
             onCompare={() => {
               if (!selectedCountry.datum) return;
@@ -1366,7 +1364,7 @@ function PreviewCardBody({
   unit,
   headingTitle,
   shortMetric,
-  isStale,
+  referenceYear,
   onClose,
   onCompare,
   onShowPeers,
@@ -1378,7 +1376,7 @@ function PreviewCardBody({
   unit?: string | null;
   headingTitle: string;
   shortMetric: string;
-  isStale: boolean;
+  referenceYear: number;
   onClose: () => void;
   onCompare: () => void;
   onShowPeers: () => void;
@@ -1399,7 +1397,7 @@ function PreviewCardBody({
               <span className="text-lg shrink-0">{selectedCountry.datum.flagEmoji}</span>
             )}
             <span className="text-[15px] font-bold truncate" style={{ color: 'var(--eco-ink)' }}>
-              {selectedCountry.name}
+              {formatCompactCountryName(selectedCountry.name)}
             </span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs eco-num">
@@ -1413,16 +1411,7 @@ function PreviewCardBody({
               </span>
             )}
             {selectedCountry.datum?.period && (
-              <span
-                className={isStale ? 'rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold' : ''}
-                style={
-                  isStale
-                    ? { backgroundColor: 'var(--eco-amber-soft)', color: 'var(--eco-amber)' }
-                    : { color: 'var(--eco-muted)' }
-                }
-              >
-                {selectedCountry.datum.period}
-              </span>
+              <EcoYearBadge period={selectedCountry.datum.period} referenceYear={referenceYear} compact />
             )}
           </div>
         </div>

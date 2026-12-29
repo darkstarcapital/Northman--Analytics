@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Maximize2, X } from 'lucide-react';
-import { formatEcoValue } from './EconomiaCommon';
+import { EcoYearBadge, formatCompactCountryName, formatEcoValue } from './EconomiaCommon';
 
 export interface EcoChartPoint {
   period: string;
@@ -39,6 +39,96 @@ interface EconomiaChartProps {
   allowFullscreen?: boolean;
 }
 
+function niceNumber(range: number, round: boolean): number {
+  if (range <= 0 || !Number.isFinite(range)) return 1;
+  const exponent = Math.floor(Math.log10(range));
+  const fraction = range / Math.pow(10, exponent);
+  let niceFraction: number;
+  if (round) {
+    if (fraction < 1.5) niceFraction = 1;
+    else if (fraction < 3) niceFraction = 2;
+    else if (fraction < 7) niceFraction = 5;
+    else niceFraction = 10;
+  } else {
+    if (fraction <= 1) niceFraction = 1;
+    else if (fraction <= 2) niceFraction = 2;
+    else if (fraction <= 5) niceFraction = 5;
+    else niceFraction = 10;
+  }
+  return niceFraction * Math.pow(10, exponent);
+}
+
+function computeNiceTicks(rawMin: number, rawMax: number, targetCount = 5): {
+  lo: number;
+  hi: number;
+  ticks: number[];
+} {
+  if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) {
+    return { lo: 0, hi: 1, ticks: [0, 0.5, 1] };
+  }
+  let min = rawMin;
+  let max = rawMax;
+  if (min === max) {
+    const pad = Math.abs(min) * 0.2 || 1;
+    min -= pad;
+    max += pad;
+  }
+  const range = niceNumber(max - min, false);
+  const step = niceNumber(range / Math.max(2, targetCount - 1), true);
+  const lo = Math.floor(min / step) * step;
+  const hi = Math.ceil(max / step) * step;
+  const ticks: number[] = [];
+  const safety = 20;
+  for (let i = 0; i <= safety; i += 1) {
+    const v = lo + i * step;
+    // avoid floating point -0 or 1.9999999999
+    const clean = Math.abs(v) < step * 1e-6 ? 0 : Number(v.toPrecision(10));
+    if (clean > hi + step * 1e-6) break;
+    ticks.push(clean);
+  }
+  return { lo, hi, ticks };
+}
+
+function selectXAxisTickIndices(periods: string[], plotW: number, targetCount = 6): number[] {
+  const n = periods.length;
+  if (n === 0) return [];
+  if (n <= 1) return [0];
+  if (n <= targetCount) return periods.map((_, i) => i);
+
+  // Estimate min pixel spacing based on label text length (roughly 6.8px per char + generous gap)
+  const sampleLen = Math.max(...periods.map((p) => p.length), 4);
+  const minGapPx = Math.max(54, sampleLen * 8 + 18);
+  const xOf = (idx: number) => (idx / (n - 1)) * plotW;
+
+  const step = Math.max(1, Math.ceil((n - 1) / Math.max(2, targetCount - 1)));
+  const indices: number[] = [];
+  for (let i = 0; i < n; i += step) {
+    indices.push(i);
+  }
+  const last = n - 1;
+  if (indices[indices.length - 1] !== last) {
+    const prev = indices[indices.length - 1];
+    if (xOf(last) - xOf(prev) < minGapPx && indices.length > 1) {
+      // Replace penultimate tick with the final period so labels never collide
+      indices[indices.length - 1] = last;
+    } else if (xOf(last) - xOf(prev) >= minGapPx) {
+      indices.push(last);
+    }
+  }
+  // Final collision sweep left-to-right just in case
+  const clean: number[] = [indices[0]];
+  for (let k = 1; k < indices.length; k += 1) {
+    const curr = indices[k];
+    const prev = clean[clean.length - 1];
+    if (xOf(curr) - xOf(prev) >= minGapPx) {
+      clean.push(curr);
+    } else if (k === indices.length - 1 && clean.length > 1) {
+      clean[clean.length - 1] = curr;
+    }
+  }
+  return clean;
+}
+
 function EconomiaChartCanvas({
   series,
   unit,
@@ -46,10 +136,11 @@ function EconomiaChartCanvas({
   kind = 'line',
   emptyMessage = 'No observations available to chart.',
   showMarkers,
-}: Omit<EconomiaChartProps, 'title' | 'allowFullscreen'>) {
+  labelHint,
+}: Omit<EconomiaChartProps, 'title' | 'allowFullscreen'> & { labelHint?: string }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const { periods, yMin, yMax, matrix, hasEstimateOrProj } = useMemo(() => {
+  const { periods, yMin, yMax, tickValues, matrix, hasEstimateOrProj } = useMemo(() => {
     const pSet = new Set<string>();
     let min = Infinity;
     let max = -Infinity;
@@ -74,23 +165,29 @@ function EconomiaChartCanvas({
         periods: [] as string[],
         yMin: 0,
         yMax: 1,
+        tickValues: [0, 0.5, 1],
         matrix: [] as Array<Array<EcoChartPoint | null>>,
         hasEstimateOrProj: false,
       };
     }
 
     if (kind === 'bar' && min > 0) min = 0;
-    const span = max - min || Math.abs(max) * 0.2 || 1;
-    const pad = span * 0.1;
-    const lo = min === 0 && kind === 'bar' ? 0 : min - pad;
-    const hi = max + pad;
+    const { lo, hi, ticks } = computeNiceTicks(min, max, 5);
+    const finalLo = kind === 'bar' && min === 0 ? Math.max(0, lo) : lo;
 
     const rows = series.map((s) => {
       const map = new Map(s.points.map((p) => [p.period, p]));
       return sortedPeriods.map((p) => map.get(p) ?? null);
     });
 
-    return { periods: sortedPeriods, yMin: lo, yMax: hi, matrix: rows, hasEstimateOrProj: flagFound };
+    return {
+      periods: sortedPeriods,
+      yMin: finalLo,
+      yMax: hi,
+      tickValues: ticks.filter((t) => t >= finalLo - 1e-9),
+      matrix: rows,
+      hasEstimateOrProj: flagFound,
+    };
   }, [series, kind]);
 
   if (!periods.length) {
@@ -111,8 +208,8 @@ function EconomiaChartCanvas({
   const autoMarkers = showMarkers ?? periods.length <= 24;
   const W = 760;
   const H = height;
-  const PAD_L = 62;
-  const PAD_R = 18;
+  const PAD_L = 66;
+  const PAD_R = 24;
   const PAD_T = 18;
   const PAD_B = 34;
   const plotW = W - PAD_L - PAD_R;
@@ -122,9 +219,7 @@ function EconomiaChartCanvas({
     periods.length === 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (periods.length - 1)) * plotW;
   const yOf = (val: number) => PAD_T + plotH - ((val - yMin) / (yMax - yMin || 1)) * plotH;
 
-  const yTicks = 4;
-  const tickValues = Array.from({ length: yTicks + 1 }, (_, i) => yMin + ((yMax - yMin) * i) / yTicks);
-  const labelStep = Math.max(1, Math.ceil(periods.length / 8));
+  const xTickIndices = selectXAxisTickIndices(periods, plotW, 6);
 
   return (
     <div className="space-y-2">
@@ -164,18 +259,18 @@ function EconomiaChartCanvas({
                   y1={y}
                   x2={W - PAD_R}
                   y2={y}
-                  stroke={Math.abs(tv) < 1e-9 ? '#9eb0c6' : '#e4eaf1'}
-                  strokeWidth={Math.abs(tv) < 1e-9 ? 1.1 : 0.8}
+                  stroke={Math.abs(tv) < 1e-9 ? '#94a3b8' : '#e2e8f0'}
+                  strokeWidth={Math.abs(tv) < 1e-9 ? 1.15 : 0.8}
                 />
                 <text
                   x={PAD_L - 8}
                   y={y + 4}
                   textAnchor="end"
-                  fontSize="10.5"
-                  fill="#68778a"
+                  fontSize="11"
+                  fill="#64748b"
                   className="eco-num"
                 >
-                  {formatEcoValue(tv, unit)}
+                  {formatEcoValue(tv, unit, true, labelHint)}
                 </text>
               </g>
             );
@@ -350,16 +445,20 @@ function EconomiaChartCanvas({
           )}
 
           {/* X-axis period labels */}
-          {periods.map((p, idx) => {
-            if (idx % labelStep !== 0 && idx !== periods.length - 1) return null;
+          {xTickIndices.map((idx) => {
+            const p = periods[idx];
+            const isLast = idx === periods.length - 1;
+            const isFirst = idx === 0;
+            const anchor = isLast && periods.length > 1 ? 'end' : isFirst && periods.length > 1 ? 'start' : 'middle';
+            const xPos = xOf(idx);
             return (
               <text
-                key={p}
-                x={xOf(idx)}
+                key={`${p}-${idx}`}
+                x={xPos}
                 y={H - 10}
-                textAnchor="middle"
-                fontSize="10.5"
-                fill="#68778a"
+                textAnchor={anchor}
+                fontSize="11"
+                fill="#64748b"
                 className="eco-num"
               >
                 {p}
@@ -405,7 +504,7 @@ function EconomiaChartCanvas({
                     <span className="h-2 w-2 rounded-full" style={{ backgroundColor: s.color }} />
                     <span style={{ color: 'var(--eco-ink-soft)' }}>{s.label}:</span>
                     <strong style={{ color: 'var(--eco-ink)' }}>
-                      {pt && pt.value !== null ? formatEcoValue(pt.value, unit, false) : 'No data'}
+                      {pt && pt.value !== null ? formatEcoValue(pt.value, unit, false, labelHint) : 'No data'}
                     </strong>
                     {(pt?.statusFlag === 'projection' || pt?.statusFlag === 'forecast' || pt?.statusFlag === 'estimate') && (
                       <span className="text-[10px] font-medium capitalize" style={{ color: 'var(--eco-ochre)' }}>
@@ -447,7 +546,7 @@ export function EconomiaChart({
         </div>
       )}
 
-      <EconomiaChartCanvas {...props} />
+      <EconomiaChartCanvas {...props} labelHint={title} />
 
       {fullscreen && (
         <div
@@ -482,7 +581,7 @@ export function EconomiaChart({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <EconomiaChartCanvas {...props} height={440} />
+            <EconomiaChartCanvas {...props} labelHint={title} height={440} />
           </div>
         </div>
       )}
@@ -493,6 +592,8 @@ export function EconomiaChart({
 export function EconomiaHorizontalBarChart({
   items,
   unit,
+  labelHint,
+  referenceYear,
   limit = 12,
 }: {
   items: Array<{
@@ -501,8 +602,11 @@ export function EconomiaHorizontalBarChart({
     flagEmoji?: string | null;
     value: number;
     period?: string | null;
+    statusFlag?: string | null;
   }>;
   unit?: string | null;
+  labelHint?: string | null;
+  referenceYear?: number;
   limit?: number;
 }) {
   const slice = items.slice(0, limit);
@@ -514,10 +618,10 @@ export function EconomiaHorizontalBarChart({
       {slice.map((item) => {
         const pct = Math.max(2, Math.min(100, (Math.abs(item.value) / maxAbs) * 100));
         return (
-          <div key={item.id} className="grid grid-cols-[minmax(120px,180px)_1fr_auto] items-center gap-3 text-xs">
+          <div key={item.id} className="grid grid-cols-[minmax(98px,156px)_1fr_auto] items-center gap-2.5 sm:gap-3 text-xs">
             <div className="truncate font-medium flex items-center gap-1.5" style={{ color: 'var(--eco-ink)' }}>
-              {item.flagEmoji && <span>{item.flagEmoji}</span>}
-              <span className="truncate">{item.label}</span>
+              {item.flagEmoji && <span className="shrink-0">{item.flagEmoji}</span>}
+              <span className="truncate">{formatCompactCountryName(item.label)}</span>
             </div>
             <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--eco-surface-alt)' }}>
               <div
@@ -528,12 +632,15 @@ export function EconomiaHorizontalBarChart({
                 }}
               />
             </div>
-            <div className="text-right eco-num font-semibold whitespace-nowrap" style={{ color: 'var(--eco-ink)' }}>
-              {formatEcoValue(item.value, unit, true)}
+            <div className="text-right eco-num font-semibold whitespace-nowrap inline-flex items-center justify-end gap-1.5" style={{ color: 'var(--eco-ink)' }}>
+              <span>{formatEcoValue(item.value, unit, true, labelHint)}</span>
               {item.period && (
-                <span className="ml-1.5 text-[10.5px] font-normal" style={{ color: 'var(--eco-muted)' }}>
-                  {item.period}
-                </span>
+                <EcoYearBadge
+                  period={item.period}
+                  statusFlag={item.statusFlag}
+                  referenceYear={referenceYear}
+                  compact
+                />
               )}
             </div>
           </div>

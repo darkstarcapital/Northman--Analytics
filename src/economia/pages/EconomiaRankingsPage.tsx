@@ -10,7 +10,10 @@ import {
   EcoEmptyPanel,
   EcoErrorPanel,
   EcoLoadingPanel,
+  EcoYearBadge,
+  formatCompactCountryName,
   formatEcoValue,
+  getIndicatorPolarity,
 } from '../components/EconomiaCommon';
 import { EconomiaHorizontalBarChart } from '../components/EconomiaChart';
 
@@ -139,7 +142,7 @@ export function EconomiaRankingsPage() {
         </div>
 
         {/* Category Tabs */}
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0">
           {RANKING_CATEGORIES.map((cat) => {
             const active = categoryFilter === cat;
             return (
@@ -350,6 +353,8 @@ export function EconomiaRankingsPage() {
                   period: mode === 'latest' ? entry.period : null,
                 }))}
                 unit={data.indicator?.unit ?? data.entries[0]?.unit}
+                labelHint={data.indicator?.title ?? activeOption.label}
+                referenceYear={Number(data.resolvedPeriod?.slice(0, 4)) || undefined}
                 limit={12}
               />
             </section>
@@ -374,6 +379,9 @@ export function EconomiaRankingsPage() {
                     {data.entries.map((entry) => {
                       const pct = Math.max(2, Math.min(100, (Math.abs(entry.value) / maxAbs) * 100));
                       const delta = entry.rankChange;
+                      const polarity = getIndicatorPolarity(`${indicatorId} ${data.indicator?.title ?? ''}`);
+                      const rankUpGood = direction === 'asc' ? polarity !== 'higher_is_better' : polarity !== 'lower_is_better';
+                      const refYear = Number(data.resolvedPeriod?.slice(0, 4)) || undefined;
                       const comparePair =
                         entry.entitySlug === 'united-states'
                           ? 'united-states,china'
@@ -389,7 +397,7 @@ export function EconomiaRankingsPage() {
                             ) : delta > 0 ? (
                               <span
                                 className="inline-flex items-center gap-0.5 font-semibold"
-                                style={{ color: 'var(--eco-teal)' }}
+                                style={{ color: rankUpGood ? 'var(--eco-teal)' : 'var(--eco-rose)' }}
                                 title={entry.previousRank ? `Up from #${entry.previousRank} in ${entry.previousPeriod ?? data.previousPeriod ?? 'prior period'}` : undefined}
                               >
                                 <ArrowUpRight className="h-3.5 w-3.5" />
@@ -398,7 +406,7 @@ export function EconomiaRankingsPage() {
                             ) : delta < 0 ? (
                               <span
                                 className="inline-flex items-center gap-0.5 font-semibold"
-                                style={{ color: 'var(--eco-rose)' }}
+                                style={{ color: rankUpGood ? 'var(--eco-rose)' : 'var(--eco-teal)' }}
                                 title={entry.previousRank ? `Down from #${entry.previousRank} in ${entry.previousPeriod ?? data.previousPeriod ?? 'prior period'}` : undefined}
                               >
                                 <ArrowDownRight className="h-3.5 w-3.5" />
@@ -420,8 +428,8 @@ export function EconomiaRankingsPage() {
                               className="inline-flex items-center gap-2 font-semibold hover:underline"
                               style={{ color: 'var(--eco-ink)' }}
                             >
-                              {entry.flagEmoji && <span>{entry.flagEmoji}</span>}
-                              <span>{entry.entityName}</span>
+                              {entry.flagEmoji && <span className="shrink-0">{entry.flagEmoji}</span>}
+                              <span>{formatCompactCountryName(entry.entityName)}</span>
                             </Link>
                             <div className="sm:hidden text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>
                               {entry.region ?? '—'}
@@ -442,10 +450,10 @@ export function EconomiaRankingsPage() {
                             </div>
                           </td>
                           <td className="px-4 py-2.5 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                            {formatEcoValue(entry.value, entry.unit ?? data.indicator?.unit, false)}
+                            {formatEcoValue(entry.value, entry.unit ?? data.indicator?.unit, false, data.indicator?.title ?? activeOption.label)}
                           </td>
                           <td className="px-4 py-2.5 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
-                            {entry.period}
+                            <EcoYearBadge period={entry.period} referenceYear={refYear} compact />
                           </td>
                           <td className="px-4 py-2.5 text-right hidden md:table-cell">
                             <Link

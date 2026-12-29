@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Search } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronUp, Search, SlidersHorizontal } from 'lucide-react';
 import type { EconomiaSearchResponse } from '../../types/economia';
 import { searchEconomiaIndicators } from '../api';
 import { EconomiaShell } from '../components/EconomiaShell';
@@ -9,6 +9,7 @@ import {
   EcoEmptyPanel,
   EcoErrorPanel,
   EcoLoadingPanel,
+  normalizeIndicatorCategoryLabel,
 } from '../components/EconomiaCommon';
 
 const SUGGESTED_QUERIES = [
@@ -29,6 +30,7 @@ export function EconomiaIndicatorsPage() {
   const [provider, setProvider] = useState(searchParams.get('provider') ?? 'all');
   const [frequency, setFrequency] = useState(searchParams.get('frequency') ?? 'all');
   const [hasDataOnly, setHasDataOnly] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
 
   const [data, setData] = useState<EconomiaSearchResponse | null>(null);
@@ -97,6 +99,12 @@ export function EconomiaIndicatorsPage() {
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const hasFilters = Boolean(activeQuery || category !== 'all' || provider !== 'all' || frequency !== 'all' || hasDataOnly);
 
+  const activeFacetCount =
+    (provider !== 'all' ? 1 : 0) +
+    (category !== 'all' ? 1 : 0) +
+    (frequency !== 'all' ? 1 : 0) +
+    (hasDataOnly ? 1 : 0);
+
   return (
     <EconomiaShell>
       <div className="space-y-6">
@@ -113,31 +121,43 @@ export function EconomiaIndicatorsPage() {
         </div>
 
         {/* Search & Facet Bar */}
-        <div className="eco-card p-4 space-y-3">
+        <div className="eco-card p-4 space-y-3 overflow-hidden">
           <form onSubmit={submitQuery} className="flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1">
+            <div className="relative flex-1 min-w-0">
               <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--eco-muted)' }} />
               <input
                 type="search"
                 value={queryInput}
                 onChange={(e) => setQueryInput(e.target.value)}
-                placeholder="Search by concept, synonym, or indicator code (e.g., jobless, CPI, NY.GDP.MKTP.CD)..."
+                placeholder="Search indicators or codes..."
                 className="eco-input w-full h-10 pl-9 pr-3 text-sm"
               />
             </div>
-            <button type="submit" className="eco-btn-primary h-10 px-5 text-xs font-semibold cursor-pointer">
-              Search
-            </button>
+            <div className="flex items-center gap-2">
+              <button type="submit" className="eco-btn-primary flex-1 sm:flex-initial h-10 px-5 text-xs font-semibold cursor-pointer">
+                Search
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((v) => !v)}
+                aria-expanded={filtersOpen}
+                className="md:hidden eco-btn-secondary h-10 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer shrink-0"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Filters{activeFacetCount > 0 ? ` (${activeFacetCount})` : ''}</span>
+                {filtersOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           </form>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px]">
-            <span style={{ color: 'var(--eco-muted)' }}>Try:</span>
+          <div className="flex items-center gap-3 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right text-[11.5px] py-0.5 pr-6 md:pr-0">
+            <span className="shrink-0" style={{ color: 'var(--eco-muted)' }}>Try:</span>
             {SUGGESTED_QUERIES.map((sq) => (
               <button
                 key={sq}
                 type="button"
                 onClick={() => applySuggestion(sq)}
-                className="font-medium hover:underline cursor-pointer"
+                className="font-medium hover:underline cursor-pointer whitespace-nowrap shrink-0"
                 style={{ color: 'var(--eco-cobalt)' }}
               >
                 {sq}
@@ -145,12 +165,15 @@ export function EconomiaIndicatorsPage() {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--eco-border)' }}>
+          <div
+            className={`${filtersOpen ? 'grid' : 'hidden'} md:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2.5 border-t`}
+            style={{ borderColor: 'var(--eco-border)' }}
+          >
             <select
               aria-label="Filter by source"
               value={provider}
               onChange={(e) => { setProvider(e.target.value); setPage(1); }}
-              className="eco-input h-9 px-3 text-xs"
+              className="eco-input w-full min-w-0 h-10 px-3 text-xs"
             >
               <option value="all">All sources</option>
               {data?.facets.providers.map((p) => (
@@ -162,7 +185,7 @@ export function EconomiaIndicatorsPage() {
               aria-label="Filter by category"
               value={category}
               onChange={(e) => { setCategory(e.target.value); setPage(1); }}
-              className="eco-input h-9 px-3 text-xs"
+              className="eco-input w-full min-w-0 h-10 px-3 text-xs"
             >
               <option value="all">All categories</option>
               {data?.facets.categories.map((c) => (
@@ -174,7 +197,7 @@ export function EconomiaIndicatorsPage() {
               aria-label="Filter by frequency"
               value={frequency}
               onChange={(e) => { setFrequency(e.target.value); setPage(1); }}
-              className="eco-input h-9 px-3 text-xs"
+              className="eco-input w-full min-w-0 h-10 px-3 text-xs"
             >
               <option value="all">All frequencies</option>
               {data?.facets.frequencies.map((f) => (
@@ -182,14 +205,31 @@ export function EconomiaIndicatorsPage() {
               ))}
             </select>
 
-            <label className="flex items-center gap-2 text-xs px-2 cursor-pointer" style={{ color: 'var(--eco-ink-soft)' }}>
-              <input
-                type="checkbox"
-                checked={hasDataOnly}
-                onChange={(e) => { setHasDataOnly(e.target.checked); setPage(1); }}
-              />
-              <span>With observations only</span>
-            </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hasDataOnly}
+              onClick={() => { setHasDataOnly((v) => !v); setPage(1); }}
+              className="flex items-center justify-between gap-2.5 h-10 px-3 rounded-xl border text-xs font-medium cursor-pointer transition-colors"
+              style={{
+                borderColor: hasDataOnly ? '#93c5fd' : 'var(--eco-border)',
+                backgroundColor: hasDataOnly ? '#eff6ff' : 'var(--eco-surface)',
+                color: hasDataOnly ? '#1d4ed8' : 'var(--eco-ink-soft)',
+              }}
+            >
+              <span className="truncate">With observations only</span>
+              <span
+                className="relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors"
+                style={{ backgroundColor: hasDataOnly ? '#2563eb' : '#cbd5e1' }}
+                aria-hidden="true"
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform mt-0.5 ${
+                    hasDataOnly ? 'translate-x-[18px]' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            </button>
           </div>
         </div>
 
@@ -236,15 +276,16 @@ export function EconomiaIndicatorsPage() {
               <span className="eco-num">Page {page} of {totalPages}</span>
             </div>
 
-            <div className="divide-y eco-card overflow-hidden" style={{ borderColor: 'var(--eco-border)' }}>
+            <div className="divide-y divide-[#f1f5f9] eco-card overflow-hidden" style={{ borderColor: 'var(--eco-border)' }}>
               {data.results.map(({ indicator }) => {
                 const isMetadataOnly = Boolean(indicator.unavailableReason && indicator.observationsCount === 0 && indicator.seriesCount === 0 && indicator.unavailableReason.toLowerCase().includes('metadata'));
                 const isUnavailable = Boolean(indicator.unavailableReason && indicator.observationsCount === 0 && !isMetadataOnly);
+                const cleanCategory = normalizeIndicatorCategoryLabel(indicator.title, indicator.categoryLabel);
                 return (
                   <Link
                     key={indicator.id}
                     to={`/economia/indicators/${encodeURIComponent(indicator.id)}`}
-                    className="block p-4 hover:bg-[#f4f7fb] transition-colors"
+                    className="block p-4 hover:bg-[#f8fafc] transition-colors"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
@@ -257,7 +298,7 @@ export function EconomiaIndicatorsPage() {
                             {indicator.sourceIndicatorId}
                           </span>
                           <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
-                          <span style={{ color: 'var(--eco-teal)' }}>{indicator.categoryLabel}</span>
+                          <span style={{ color: 'var(--eco-teal)' }}>{cleanCategory}</span>
                           {indicator.unit && (
                             <>
                               <span style={{ color: 'var(--eco-border-strong)' }}>·</span>

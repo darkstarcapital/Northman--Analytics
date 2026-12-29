@@ -3,6 +3,299 @@ import { AlertCircle, Database, Download, ExternalLink, Info, X } from 'lucide-r
 import type { EconomiaProviderStatus } from '../../types/economia';
 import { getEconomiaExportUrl } from '../api';
 
+export type EcoIndicatorPolarity = 'higher_is_better' | 'lower_is_better' | 'neutral';
+
+export function isPercentageIndicator(unit?: string | null, labelHint?: string | null): boolean {
+  const rawUnit = (unit ?? '').trim();
+  const lowerUnit = rawUnit.toLowerCase();
+  const lowerLabel = (labelHint ?? '').toLowerCase();
+
+  const isPerPopulation =
+    lowerUnit.includes('per 1,000') ||
+    lowerUnit.includes('per 1000') ||
+    lowerUnit.includes('per 100,000') ||
+    lowerUnit.includes('per 100000');
+  if (isPerPopulation) return false;
+
+  const unitIsQualifier = !rawUnit || /^(modeled|modelled|estimate|index\b)/i.test(rawUnit);
+  const labelImpliesPct =
+    lowerLabel.includes('(%)') ||
+    lowerLabel.includes('(% of') ||
+    lowerLabel.includes('annual %') ||
+    lowerLabel.includes('unemployment') ||
+    lowerLabel.includes('inflation') ||
+    lowerLabel.includes('gross debt') ||
+    lowerLabel.includes('government debt') ||
+    lowerLabel.includes('percent') ||
+    lowerLabel.includes('renewable energy consumption') ||
+    lowerLabel.includes('access to electricity') ||
+    lowerLabel.includes('value added (%');
+
+  return (
+    lowerUnit.includes('%') ||
+    lowerUnit.includes('percent') ||
+    lowerUnit.includes('percentage') ||
+    lowerUnit.includes('share of') ||
+    (unitIsQualifier && labelImpliesPct)
+  );
+}
+
+export function isYearsIndicator(unit?: string | null, labelHint?: string | null): boolean {
+  const lowerUnit = (unit ?? '').toLowerCase();
+  const lowerLabel = (labelHint ?? '').toLowerCase();
+  return (
+    lowerLabel.includes('life expectancy') ||
+    (/\byears?\b/.test(lowerUnit) && !lowerUnit.includes('us$') && !lowerUnit.includes('constant'))
+  );
+}
+
+export function getIndicatorPolarity(indicatorIdOrLabel?: string | null): EcoIndicatorPolarity {
+  const s = (indicatorIdOrLabel ?? '').toLowerCase();
+  if (!s) return 'neutral';
+  if (
+    /unemploy|inflation|cpi\b|consumer price|gross debt|government debt|public debt|central gov.*debt|poverty|gini|mortality|co2|emission|deficit|ggxwdg|gc\.dod|sl\.uem|fp\.cpi/.test(
+      s
+    )
+  ) {
+    return 'lower_is_better';
+  }
+  if (
+    /gdp|gni|life expectancy|export|renewable|electricity|literacy|school|income|productivity|employment|ny\.gdp|sp\.dyn\.le00|eg\.fec|eg\.elc|ne\.exp/.test(
+      s
+    )
+  ) {
+    if (/current account|net\b|balance/.test(s)) return 'neutral';
+    return 'higher_is_better';
+  }
+  return 'neutral';
+}
+
+export function formatEcoDelta(params: {
+  changeAbs?: number | null;
+  changePct?: number | null;
+  unit?: string | null;
+  labelHint?: string | null;
+  indicatorId?: string | null;
+  previousPeriod?: string | null;
+}): {
+  text: string;
+  compactText: string;
+  color: string;
+  bg: string;
+  polarity: EcoIndicatorPolarity;
+  isFavorable: boolean | null;
+} | null {
+  const { changeAbs, changePct, unit, labelHint, indicatorId, previousPeriod } = params;
+  const isPct = isPercentageIndicator(unit, labelHint);
+  const isYrs = isYearsIndicator(unit, labelHint);
+  const polarity = getIndicatorPolarity(`${indicatorId ?? ''} ${labelHint ?? ''}`);
+
+  let deltaNum: number | null = null;
+  let suffix = '';
+  if (isPct && changeAbs !== null && changeAbs !== undefined && Number.isFinite(changeAbs)) {
+    deltaNum = changeAbs;
+    suffix = 'pp';
+  } else if (isYrs && changeAbs !== null && changeAbs !== undefined && Number.isFinite(changeAbs)) {
+    deltaNum = changeAbs;
+    suffix = ' yrs';
+  } else if (changePct !== null && changePct !== undefined && Number.isFinite(changePct)) {
+    deltaNum = changePct;
+    suffix = '%';
+  } else if (changeAbs !== null && changeAbs !== undefined && Number.isFinite(changeAbs)) {
+    deltaNum = changeAbs;
+    suffix = '';
+  }
+
+  if (deltaNum === null) return null;
+
+  const isZero = Math.abs(deltaNum) < 0.005;
+  const sign = deltaNum > 0 ? '+' : '';
+  const absVal = Math.abs(deltaNum);
+  const decimals = suffix === 'pp' ? (absVal >= 10 ? 1 : 2) : absVal >= 100 ? 0 : absVal >= 10 ? 1 : 2;
+  const compactText = isZero ? `0${suffix}` : `${sign}${deltaNum.toFixed(decimals)}${suffix}`;
+  const text = previousPeriod ? `${compactText} vs ${previousPeriod}` : compactText;
+
+  if (isZero || polarity === 'neutral') {
+    return {
+      text,
+      compactText,
+      color: '#475569',
+      bg: '#f1f5f9',
+      polarity,
+      isFavorable: null,
+    };
+  }
+
+  const isFavorable = polarity === 'higher_is_better' ? deltaNum > 0 : deltaNum < 0;
+  return {
+    text,
+    compactText,
+    color: isFavorable ? '#059669' : '#dc2626',
+    bg: isFavorable ? '#ecfdf5' : '#fef2f2',
+    polarity,
+    isFavorable,
+  };
+}
+
+export function extractPeriodYear(period?: string | null): number | null {
+  if (!period) return null;
+  const m = String(period).match(/\b(18\d{2}|19\d{2}|20\d{2}|21\d{2})\b/);
+  return m ? Number(m[1]) : null;
+}
+
+export function EcoYearBadge({
+  period,
+  statusFlag,
+  referenceYear,
+  compact = false,
+}: {
+  period?: string | null;
+  statusFlag?: string | null;
+  referenceYear?: number;
+  compact?: boolean;
+}) {
+  if (!period) return null;
+  const yr = extractPeriodYear(period);
+  const currentYear = new Date().getFullYear();
+  const refYear = referenceYear ?? currentYear;
+  const lowerFlag = (statusFlag ?? '').toLowerCase();
+  const isForecast =
+    lowerFlag.includes('forecast') ||
+    lowerFlag.includes('projection') ||
+    lowerFlag.includes('projected') ||
+    (yr !== null && yr > currentYear);
+  const isStale = !isForecast && yr !== null && refYear - yr > 2;
+
+  if (isForecast) {
+    return (
+      <span
+        className={`eco-num inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold whitespace-nowrap ${
+          compact ? 'text-[10px]' : 'text-[10.5px]'
+        }`}
+        style={{ backgroundColor: '#eff6ff', color: '#1d4ed8' }}
+        title={`Official projection / estimate for ${period}`}
+      >
+        <span>Est.</span>
+        <span>{period}</span>
+      </span>
+    );
+  }
+
+  if (isStale) {
+    return (
+      <span
+        className={`eco-num inline-flex items-center rounded px-1.5 py-0.5 font-semibold whitespace-nowrap ${
+          compact ? 'text-[10px]' : 'text-[10.5px]'
+        }`}
+        style={{ backgroundColor: '#fef3c7', color: '#b45309' }}
+        title={`Older reference period (${period})`}
+      >
+        {period}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`eco-num inline-flex items-center font-medium whitespace-nowrap ${
+        compact ? 'text-[10px]' : 'text-[11px]'
+      }`}
+      style={{ color: 'var(--eco-muted)' }}
+    >
+      {period}
+    </span>
+  );
+}
+
+const COMPACT_COUNTRY_NAMES: Record<string, string> = {
+  'Russian Federation': 'Russia',
+  'Korea, Rep.': 'South Korea',
+  'Korea, Dem. People\'s Rep.': 'North Korea',
+  'Iran, Islamic Rep.': 'Iran',
+  'Egypt, Arab Rep.': 'Egypt',
+  'Venezuela, RB': 'Venezuela',
+  'Syrian Arab Republic': 'Syria',
+  'Slovak Republic': 'Slovakia',
+  'Czech Republic': 'Czechia',
+  'Turkiye': 'Türkiye',
+  'Congo, Dem. Rep.': 'DR Congo',
+  'Congo, Rep.': 'Congo',
+  'Lao PDR': 'Laos',
+  'Kyrgyz Republic': 'Kyrgyzstan',
+  'Yemen, Rep.': 'Yemen',
+  'Bahamas, The': 'Bahamas',
+  'Gambia, The': 'Gambia',
+  'Brunei Darussalam': 'Brunei',
+  'Hong Kong SAR, China': 'Hong Kong',
+  'Macao SAR, China': 'Macao',
+  'United States of America': 'United States',
+  'United Arab Emirates': 'UAE',
+  'Bosnia and Herzegovina': 'Bosnia & Herz.',
+  'Trinidad and Tobago': 'Trinidad & Tobago',
+  'North America': 'N. America',
+  'Latin America & Caribbean': 'LatAm & Caribbean',
+  'Sub-Saharan Africa': 'Sub-Saharan Africa',
+  'East Asia & Pacific': 'E. Asia & Pacific',
+  'Europe & Central Asia': 'Europe & C. Asia',
+  'Middle East & North Africa': 'MENA',
+  'Middle East, North Africa, Afghanistan & Pakistan': 'MENA & Pakistan',
+};
+
+export function formatCompactCountryName(name: string | null | undefined, ultraCompact = false): string {
+  if (!name) return '';
+  const trimmed = name.trim();
+  if (ultraCompact) {
+    if (trimmed === 'United States' || trimmed === 'United States of America') return 'USA';
+    if (trimmed === 'United Kingdom') return 'UK';
+  }
+  return COMPACT_COUNTRY_NAMES[trimmed] ?? trimmed;
+}
+
+export function normalizeIndicatorCategoryLabel(
+  title: string | null | undefined,
+  fallbackLabel?: string | null
+): string {
+  const t = (title ?? '').toLowerCase();
+  if (!t) return fallbackLabel ?? 'Economics';
+  if (/\b(gdp|gross domestic product|gni|gross national income|gnp|final consumption|capital formation|gross savings)\b/.test(t)) {
+    return 'National Accounts';
+  }
+  if (/\b(unemploy|employment|labor force|labour force|wage|participation rate)\b/.test(t)) {
+    return 'Labour Markets';
+  }
+  if (/\b(inflation|consumer price|cpi\b|producer price|deflator|price index)\b/.test(t)) {
+    return 'Inflation & Prices';
+  }
+  if (/\b(interest rate|policy rate|money supply|broad money|exchange rate|central bank)\b/.test(t)) {
+    return 'Monetary Policy';
+  }
+  if (/\b(government debt|public debt|gross debt|fiscal|tax revenue|budget|deficit|government expenditure|central government|general government)\b/.test(t)) {
+    return 'Public Finance';
+  }
+  if (/\b(exports?|imports?|trade balance|current account|foreign direct investment|remittances?|total reserves|external debt)\b/.test(t)) {
+    return 'Trade & External';
+  }
+  if (/\b(access to electricity|renewable energy|electric power|energy use|fossil fuel|oil|natural gas|coal)\b/.test(t)) {
+    return 'Energy & Infra';
+  }
+  if (/\b(population|urban population|rural population|fertility|birth rate|death rate|migration|age dependency)\b/.test(t)) {
+    return 'Demographics';
+  }
+  if (/\b(agriculture|agricultural|manufacturing|industrial|services.*value added|industry.*value added|crop|cereal|tourism)\b/.test(t)) {
+    return 'Industry';
+  }
+  if (/\b(life expectancy|mortality|poverty|gini|literacy|school|education|health|sanitation|drinking water)\b/.test(t)) {
+    return 'Social Dev';
+  }
+  if (/\b(co2|carbon|greenhouse|emission|forest|air pollution|pm2\.5|freshwater|land area)\b/.test(t)) {
+    return 'Environment';
+  }
+  if (/\b(research and development|r&d|patent|broadband|internet user|mobile cellular|ict\b)\b/.test(t)) {
+    return 'Tech & R&D';
+  }
+  return fallbackLabel ?? 'Economics';
+}
+
 export function formatEcoValue(
   value: number | null | undefined,
   unit?: string | null,
@@ -12,7 +305,6 @@ export function formatEcoValue(
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   const rawUnit = (unit ?? '').trim();
   const lowerUnit = rawUnit.toLowerCase();
-  const lowerLabel = (labelHint ?? '').toLowerCase();
   const abs = Math.abs(value);
 
   if (lowerUnit.includes('us$') || lowerUnit.includes('usd') || lowerUnit.includes('international $')) {
@@ -32,29 +324,12 @@ export function formatEcoValue(
     return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: abs >= 100 ? 0 : 1 }).format(value)} €M`;
   }
 
-  const isPerPopulation =
-    lowerUnit.includes('per 1,000') ||
-    lowerUnit.includes('per 1000') ||
-    lowerUnit.includes('per 100,000') ||
-    lowerUnit.includes('per 100000');
-  const unitIsQualifier = !rawUnit || /^(modeled|modelled|estimate)/i.test(rawUnit);
-  const labelImpliesPct =
-    lowerLabel.includes('(%)') ||
-    lowerLabel.includes('(% of') ||
-    lowerLabel.includes('annual %') ||
-    lowerLabel.includes('unemployment') ||
-    lowerLabel.includes('inflation') ||
-    lowerLabel.includes('percent');
-
-  if (
-    !isPerPopulation &&
-    (lowerUnit.includes('%') ||
-      lowerUnit.includes('percent') ||
-      lowerUnit.includes('percentage') ||
-      lowerUnit.includes('share of') ||
-      (unitIsQualifier && labelImpliesPct))
-  ) {
+  if (isPercentageIndicator(rawUnit, labelHint)) {
     return `${value.toFixed(Math.abs(value) >= 10 ? 1 : 2)}%`;
+  }
+
+  if (isYearsIndicator(rawUnit, labelHint)) {
+    return `${value.toFixed(abs >= 10 ? 2 : 1)} yrs`;
   }
 
   if (compact) {

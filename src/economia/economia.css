@@ -102,6 +102,40 @@
   display: none;
 }
 
+.economia-root .eco-scroll-fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+}
+
+@media (min-width: 768px) {
+  .economia-root .eco-scroll-fade-right {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+.economia-root .divide-y > :not(:first-child) {
+  border-color: #f1f5f9;
+}
+
+.economia-root .overflow-x-auto {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.economia-root .overflow-x-auto::-webkit-scrollbar {
+  height: 6px;
+}
+
+.economia-root .overflow-x-auto::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.economia-root .overflow-x-auto::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+
 .economia-root .eco-table th {
   color: var(--eco-muted);
   font-size: 11px;
@@ -113,7 +147,7 @@
 }
 
 .economia-root .eco-table td {
-  border-bottom: 1px solid var(--eco-border);
+  border-bottom: 1px solid #f1f5f9;
 }
 
 .economia-root .eco-table tbody tr:last-child td {

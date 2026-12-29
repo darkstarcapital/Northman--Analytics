@@ -24,6 +24,9 @@ import {
   EcoDataInfoButton,
   EcoErrorPanel,
   EcoSparkline,
+  EcoYearBadge,
+  formatCompactCountryName,
+  formatEcoDelta,
   formatEcoValue,
 } from '../components/EconomiaCommon';
 import { EconomiaWorldMap, getShortMetricLabel } from '../components/EconomiaWorldMap';
@@ -651,7 +654,7 @@ export function EconomiaOverviewPage() {
           </div>
 
           {/* Single-row horizontal scrollable country flag pills */}
-          <div className="flex items-center gap-2 overflow-x-auto eco-no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 py-0.5">
+          <div className="flex items-center gap-2 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right -mx-3.5 px-3.5 pr-8 sm:mx-0 sm:px-0 py-0.5">
             {countryPills.map((c) => (
               <Link
                 key={c.slug}
@@ -806,92 +809,44 @@ export function EconomiaOverviewPage() {
                   )}
                 </div>
               ) : (
-                <div className="eco-card p-4 sm:p-5">
-                  <div className="flex items-start justify-between gap-2 pb-3 border-b" style={{ borderColor: 'var(--eco-border)' }}>
+                <div className="eco-card px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 bg-[#f8fafc]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg shrink-0"
+                      style={{ backgroundColor: '#eff6ff', color: '#2563eb' }}
+                    >
+                      <ArrowLeftRight className="h-4 w-4" />
+                    </span>
                     <div className="min-w-0">
-                      <div className="text-[11px] font-semibold tracking-[0.04em]" style={{ color: 'var(--eco-cobalt)' }}>
-                        Quick Compare
+                      <div className="text-xs sm:text-[13px] font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                        Compare any two economies head-to-head
                       </div>
-                      <h3 className="mt-0.5 text-base font-semibold tracking-[-0.015em] truncate" style={{ color: 'var(--eco-ink)' }}>
-                        {quickCompareRows.isLowBetter ? 'Lowest 5' : 'Top 5'} ·{' '}
-                        {mapPayload?.indicator?.title
-                          ? mapPayload.indicator.title.split('(')[0].trim()
-                          : 'GDP'}
-                      </h3>
+                      <div className="text-[11.5px]" style={{ color: 'var(--eco-muted)' }}>
+                        Tap &ldquo;Compare&rdquo; on the map above, or open the multi-country workspace.
+                      </div>
                     </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBattleMode(true);
+                        setBattlePair([null, null]);
+                        document.getElementById('world-atlas')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg px-3 min-h-[36px] text-xs font-semibold text-white bg-[#2563eb] hover:bg-[#1d4ed8] cursor-pointer whitespace-nowrap"
+                    >
+                      <span>Start Battle</span>
+                    </button>
                     <Link
                       to={`/economia/compare?entities=${encodeURIComponent(compareEntitiesParam)}&indicator=${encodeURIComponent(selectedMapInd)}`}
-                      className="inline-flex items-center gap-1 text-xs font-semibold hover:underline whitespace-nowrap shrink-0 mt-0.5"
-                      style={{ color: 'var(--eco-cobalt)' }}
+                      className="inline-flex items-center gap-1 rounded-lg border bg-white px-3 min-h-[36px] text-xs font-semibold hover:border-[#2563eb] hover:text-[#2563eb] whitespace-nowrap"
+                      style={{ borderColor: 'var(--eco-border)', color: 'var(--eco-ink-soft)' }}
                     >
-                      <span>Full compare</span>
+                      <span>Full Compare</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   </div>
-
-                  {quickCompareRows.rows.length > 0 ? (
-                    <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                      {quickCompareRows.rows.map((row, idx) => {
-                        const pct =
-                          quickCompareRows.maxAbs > 0
-                            ? Math.max(6, Math.min(100, (Math.abs(row.value as number) / quickCompareRows.maxAbs) * 100))
-                            : 0;
-                        const stale = isYearStale(row.period, globalRefYear);
-                        return (
-                          <Link
-                            key={row.entityId}
-                            to={`/economia/countries/${row.slug}`}
-                            className="group rounded-xl border border-[#f1f5f9] bg-[#f8fafc] p-3 hover:border-[#93c5fd] hover:bg-white transition-colors flex flex-col justify-between gap-2"
-                          >
-                            <div className="flex items-center justify-between gap-1.5 text-xs">
-                              <span className="flex items-center gap-1.5 min-w-0 font-semibold group-hover:text-[#2563eb]" style={{ color: 'var(--eco-ink)' }}>
-                                <span className="text-[11px] eco-num" style={{ color: 'var(--eco-muted)' }}>
-                                  #{idx + 1}
-                                </span>
-                                {row.flagEmoji && <span className="shrink-0">{row.flagEmoji}</span>}
-                                <span className="truncate">{row.name}</span>
-                              </span>
-                            </div>
-                            <div className="flex items-baseline justify-between gap-2 eco-num">
-                              <span className="text-base font-bold" style={{ color: 'var(--eco-ink)' }}>
-                                {formatEcoValue(
-                                  row.value,
-                                  mapPayload?.indicator?.unit,
-                                  true,
-                                  mapPayload?.indicator?.title
-                                )}
-                              </span>
-                              {row.period && (
-                                <span
-                                  className={stale ? 'rounded px-1.5 py-0.5 text-[10px] font-semibold' : 'text-[10.5px]'}
-                                  style={
-                                    stale
-                                      ? { backgroundColor: 'var(--eco-amber-soft)', color: 'var(--eco-amber)' }
-                                      : { color: 'var(--eco-muted)' }
-                                  }
-                                >
-                                  {row.period}
-                                </span>
-                              )}
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-[#e2e8f0] overflow-hidden">
-                              <div
-                                className="h-full rounded-full transition-[width] duration-300"
-                                style={{
-                                  width: `${pct}%`,
-                                  backgroundColor: idx === 0 ? '#2563eb' : idx === 1 ? '#3b82f6' : '#60a5fa',
-                                }}
-                              />
-                            </div>
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="mt-4 text-xs" style={{ color: 'var(--eco-muted)' }}>
-                      No reported observations available for this metric and reference period.
-                    </p>
-                  )}
                 </div>
               )}
             </section>
@@ -919,15 +874,25 @@ export function EconomiaOverviewPage() {
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
                   {[...coreMetrics, ...extraMetrics].map((m, idx) => {
                     const isExtra = idx >= coreMetrics.length;
-                    const delta = formatCompactDelta(m.changeAbs, m.changePct, m.unit, m.label);
-                    const stale = isYearStale(m.period, globalRefYear);
+                    const delta = formatEcoDelta({
+                      changeAbs: m.changeAbs,
+                      changePct: m.changePct,
+                      unit: m.unit,
+                      labelHint: m.label,
+                      indicatorId: m.indicatorId,
+                    });
                     const shortLabel = getShortKpiLabel(m.indicatorId, m.label);
-                    const sparkColor = delta && !delta.positive ? '#dc2626' : '#2563eb';
+                    const sparkColor =
+                      delta?.isFavorable === false
+                        ? '#dc2626'
+                        : delta?.isFavorable === true
+                          ? '#059669'
+                          : '#2563eb';
                     const hasSpark = Array.isArray(m.history) && m.history.length >= 2;
                     return (
                       <div
                         key={m.indicatorId}
-                        className={`eco-card eco-card-hover p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 min-w-0 ${
+                        className={`eco-card eco-card-hover p-3.5 sm:p-4 flex flex-col justify-between gap-2 min-w-0 ${
                           isExtra && !showAllMetrics ? 'hidden lg:flex' : 'flex'
                         }`}
                       >
@@ -953,63 +918,49 @@ export function EconomiaOverviewPage() {
                           />
                         </div>
 
-                        <div className="flex items-end justify-between gap-1.5 min-w-0">
-                          <Link
-                            to={`/economia/indicators/${encodeURIComponent(m.indicatorId)}?entity=wld`}
-                            className="min-w-0"
+                        <Link
+                          to={`/economia/indicators/${encodeURIComponent(m.indicatorId)}?entity=wld`}
+                          className="block min-w-0"
+                        >
+                          <div
+                            className="text-[21px] sm:text-[24px] font-bold eco-num tracking-[-0.025em] leading-tight whitespace-nowrap"
+                            style={{ color: m.value !== null ? 'var(--eco-ink)' : 'var(--eco-muted)' }}
                           >
-                            <div
-                              className="text-[19px] sm:text-[23px] font-bold eco-num tracking-[-0.025em] leading-none truncate"
-                              style={{ color: m.value !== null ? 'var(--eco-ink)' : 'var(--eco-muted)' }}
-                            >
-                              {formatEcoValue(m.value, m.unit, true, m.label)}
-                            </div>
-                          </Link>
+                            {formatEcoValue(m.value, m.unit, true, m.label)}
+                          </div>
+                        </Link>
 
-                          {hasSpark && (
-                            <div className="shrink-0">
-                              <EcoSparkline
-                                points={m.history}
-                                width={48}
-                                height={22}
-                                color={sparkColor}
-                              />
-                            </div>
-                          )}
-                        </div>
+                        {hasSpark && (
+                          <div className="w-full overflow-hidden">
+                            <EcoSparkline
+                              points={m.history}
+                              width={132}
+                              height={24}
+                              color={sparkColor}
+                            />
+                          </div>
+                        )}
 
-                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5 min-w-0 pt-0.5">
                           {delta ? (
                             <span
                               className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold eco-num whitespace-nowrap"
                               style={{
-                                backgroundColor: delta.positive
-                                  ? 'var(--eco-emerald-soft)'
-                                  : 'var(--eco-rose-soft)',
-                                color: delta.positive
-                                  ? 'var(--eco-emerald)'
-                                  : 'var(--eco-rose)',
+                                backgroundColor: delta.bg,
+                                color: delta.color,
                               }}
                             >
-                              {delta.text}
+                              {delta.compactText}
                             </span>
                           ) : (
                             <span />
                           )}
-                          <span
-                            className={
-                              stale
-                                ? 'rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold eco-num shrink-0'
-                                : 'text-[11px] font-medium eco-num shrink-0'
-                            }
-                            style={
-                              stale
-                                ? { backgroundColor: 'var(--eco-amber-soft)', color: 'var(--eco-amber)' }
-                                : { color: 'var(--eco-muted)' }
-                            }
-                          >
-                            {m.period ?? '—'}
-                          </span>
+                          <EcoYearBadge
+                            period={m.period}
+                            statusFlag={m.statusFlag}
+                            referenceYear={globalRefYear}
+                            compact
+                          />
                         </div>
                       </div>
                     );
@@ -1123,7 +1074,7 @@ export function EconomiaOverviewPage() {
                 </div>
 
                 {filteredRankRows.length > 0 ? (
-                  <div className="mt-2 divide-y" style={{ borderColor: '#f1f5f9' }}>
+                  <div className="mt-2 divide-y divide-[#f1f5f9]">
                     {filteredRankRows.map((entry) => (
                       <Link
                         key={entry.entityId}
@@ -1148,7 +1099,7 @@ export function EconomiaOverviewPage() {
                           </span>
                           {entry.flagEmoji && <span className="text-base shrink-0">{entry.flagEmoji}</span>}
                           <span className="text-sm font-medium truncate" style={{ color: 'var(--eco-ink)' }}>
-                            {entry.entityName}
+                            {formatCompactCountryName(entry.entityName)}
                           </span>
                         </div>
 
@@ -1156,20 +1107,11 @@ export function EconomiaOverviewPage() {
                           <span className="text-sm font-bold" style={{ color: 'var(--eco-ink)' }}>
                             {formatEcoValue(entry.value, entry.unit, true, activeGroup.title)}
                           </span>
-                          <span
-                            className={
-                              entry.stale
-                                ? 'rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold'
-                                : 'text-[11px] font-medium'
-                            }
-                            style={
-                              entry.stale
-                                ? { backgroundColor: 'var(--eco-amber-soft)', color: 'var(--eco-amber)' }
-                                : { color: 'var(--eco-muted)' }
-                            }
-                          >
-                            {entry.period}
-                          </span>
+                          <EcoYearBadge
+                            period={entry.period}
+                            referenceYear={Number(activeGroup.referencePeriod?.slice(0, 4)) || globalRefYear}
+                            compact
+                          />
                         </div>
                       </Link>
                     ))}

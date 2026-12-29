@@ -17,6 +17,8 @@ import {
   EcoDataInfoButton,
   EcoErrorPanel,
   EcoLoadingPanel,
+  EcoYearBadge,
+  formatCompactCountryName,
   formatEcoValue,
 } from '../components/EconomiaCommon';
 import {
@@ -295,6 +297,7 @@ function ComparisonPanel({
             <EconomiaHorizontalBarChart
               items={barItems}
               unit={comparison.indicator.unit}
+              labelHint={comparison.indicator.title}
               limit={MAX_ECONOMIES}
             />
           </div>
@@ -360,7 +363,7 @@ function ComparisonPanel({
                         style={{ backgroundColor: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length] }}
                       />
                       {s.entity.flagEmoji && <span>{s.entity.flagEmoji}</span>}
-                      <span>{s.entity.name}</span>
+                      <span>{formatCompactCountryName(s.entity.name)}</span>
                     </Link>
                   </td>
                   <td className="px-3 py-2.5 hidden sm:table-cell" style={{ color: 'var(--eco-muted)' }}>
@@ -368,11 +371,13 @@ function ComparisonPanel({
                   </td>
                   <td className="px-3 py-2.5 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
                     {s.available
-                      ? formatEcoValue(s.series.latestValue, s.series.unit ?? comparison.indicator.unit, false)
+                      ? formatEcoValue(s.series.latestValue, s.series.unit ?? comparison.indicator.unit, false, comparison.indicator.title)
                       : '—'}
                   </td>
                   <td className="px-3 py-2.5 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
-                    {s.available ? s.series.latestPeriod ?? '—' : '—'}
+                    {s.available && s.series.latestPeriod ? (
+                      <EcoYearBadge period={s.series.latestPeriod} compact />
+                    ) : '—'}
                   </td>
                   <td className="px-3 py-2.5 text-right eco-num hidden md:table-cell" style={{ color: 'var(--eco-muted)' }}>
                     {s.available ? `${s.series.earliestPeriod ?? '—'}–${s.series.latestPeriod ?? '—'}` : '—'}
@@ -414,7 +419,7 @@ function ComparisonPanel({
                         style={{ backgroundColor: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length] }}
                       />
                       {s.entity.flagEmoji && <span>{s.entity.flagEmoji}</span>}
-                      <span>{s.entity.name}</span>
+                      <span>{formatCompactCountryName(s.entity.name)}</span>
                     </Link>
                   </td>
                   <td className="px-3 py-2 hidden sm:table-cell" style={{ color: 'var(--eco-muted)' }}>
@@ -422,11 +427,13 @@ function ComparisonPanel({
                   </td>
                   <td className="px-3 py-2 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
                     {s.available
-                      ? formatEcoValue(s.series.latestValue, s.series.unit ?? comparison.indicator.unit, false)
+                      ? formatEcoValue(s.series.latestValue, s.series.unit ?? comparison.indicator.unit, false, comparison.indicator.title)
                       : '—'}
                   </td>
                   <td className="px-3 py-2 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
-                    {s.available ? s.series.latestPeriod ?? '—' : '—'}
+                    {s.available && s.series.latestPeriod ? (
+                      <EcoYearBadge period={s.series.latestPeriod} compact />
+                    ) : '—'}
                   </td>
                   <td className="px-3 py-2 text-right eco-num hidden md:table-cell" style={{ color: 'var(--eco-muted)' }}>
                     {s.available ? `${s.series.earliestPeriod ?? '—'}–${s.series.latestPeriod ?? '—'}` : 'No data'}
@@ -602,19 +609,19 @@ export function EconomiaComparePage() {
         </div>
 
         {/* Selector Controls */}
-        <div className="eco-card p-4 space-y-4">
+        <div className="eco-card p-4 space-y-4 overflow-hidden">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Indicators Picker */}
-            <div className="space-y-2">
+            <div className="space-y-2 min-w-0">
               <label className="block text-[11px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--eco-muted)' }}>
                 Indicators ({selectedIndicators.length} / {MAX_INDICATORS})
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2 min-w-0">
                 <select
                   aria-label="Add indicator to compare"
                   value={addIndicatorId}
                   onChange={(e) => setAddIndicatorId(e.target.value)}
-                  className="eco-input flex-1 h-10 px-3 text-xs font-medium"
+                  className="eco-input w-full min-w-0 max-w-full flex-1 h-10 px-3 text-xs font-medium box-border"
                 >
                   <option value="">Add indicator...</option>
                   {COMPARE_INDICATORS.filter((opt) => !selectedIndicators.includes(opt.id)).map((opt) => (
@@ -625,27 +632,27 @@ export function EconomiaComparePage() {
                   type="button"
                   onClick={addIndicator}
                   disabled={!addIndicatorId || selectedIndicators.length >= MAX_INDICATORS}
-                  className="eco-btn-secondary px-3.5 h-10 inline-flex items-center gap-1 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  className="eco-btn-secondary px-3.5 h-10 inline-flex items-center justify-center gap-1 text-xs font-semibold disabled:opacity-40 cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Add</span>
                 </button>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5 min-w-0">
                 {selectedIndicators.map((indId) => {
                   const found = COMPARE_INDICATORS.find((i) => i.id === indId);
                   const live = comparisons.find((c) => c.indicator.id === indId);
                   return (
                     <span
                       key={indId}
-                      className="inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium"
+                      className="inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium max-w-full min-w-0"
                       style={{
                         borderColor: '#bdd2f5',
                         backgroundColor: 'var(--eco-cobalt-soft)',
                         color: 'var(--eco-cobalt)',
                       }}
                     >
-                      <span className="max-w-[240px] truncate">
+                      <span className="truncate">
                         {found?.label ?? live?.indicator.title ?? indId}
                       </span>
                       {selectedIndicators.length > 1 && (
@@ -653,7 +660,7 @@ export function EconomiaComparePage() {
                           type="button"
                           onClick={() => removeIndicator(indId)}
                           aria-label={`Remove ${found?.label ?? indId}`}
-                          className="hover:opacity-70 cursor-pointer"
+                          className="hover:opacity-70 cursor-pointer shrink-0"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -665,18 +672,18 @@ export function EconomiaComparePage() {
             </div>
 
             {/* Economies Picker */}
-            <div className="space-y-2">
+            <div className="space-y-2 min-w-0">
               <label className="block text-[11px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--eco-muted)' }}>
                 Economies ({selectedSlugs.length} / {MAX_ECONOMIES})
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2 min-w-0">
                 <select
                   aria-label="Add economy to compare"
                   value={addSlug}
                   onChange={(e) => setAddSlug(e.target.value)}
-                  className="eco-input flex-1 h-10 px-3 text-xs"
+                  className="eco-input w-full min-w-0 max-w-full flex-1 h-10 px-3 text-xs box-border"
                 >
-                  <option value="">Add country, territory, or aggregate...</option>
+                  <option value="">Add economy...</option>
                   {countries
                     .filter((c) => !selectedSlugs.includes(c.slug))
                     .map((c) => (
@@ -689,19 +696,19 @@ export function EconomiaComparePage() {
                   type="button"
                   onClick={addCountry}
                   disabled={!addSlug || selectedSlugs.length >= MAX_ECONOMIES}
-                  className="eco-btn-primary px-3.5 h-10 inline-flex items-center gap-1 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  className="eco-btn-primary px-3.5 h-10 inline-flex items-center justify-center gap-1 text-xs font-semibold disabled:opacity-40 cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Add</span>
                 </button>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5 min-w-0">
                 {selectedSlugs.map((slug, idx) => {
                   const meta = entityMetaMap.get(slug);
                   return (
                     <span
                       key={slug}
-                      className="inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium"
+                      className="inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium max-w-full min-w-0"
                       style={{
                         borderColor: 'var(--eco-border-strong)',
                         backgroundColor: 'var(--eco-bg)',
@@ -712,9 +719,9 @@ export function EconomiaComparePage() {
                         className="h-2 w-2 rounded-full shrink-0"
                         style={{ backgroundColor: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length] }}
                       />
-                      <span>{meta?.name ?? slug}</span>
+                      <span className="truncate">{formatCompactCountryName(meta?.name ?? slug)}</span>
                       {meta && meta.type !== 'country' && (
-                        <span className="text-[10px]" style={{ color: 'var(--eco-muted)' }}>
+                        <span className="text-[10px] shrink-0" style={{ color: 'var(--eco-muted)' }}>
                           ({formatEntityTypeLabel(meta.type)})
                         </span>
                       )}
@@ -723,7 +730,7 @@ export function EconomiaComparePage() {
                           type="button"
                           onClick={() => removeCountry(slug)}
                           aria-label={`Remove ${meta?.name ?? slug}`}
-                          className="ml-0.5 hover:opacity-70 cursor-pointer"
+                          className="ml-0.5 hover:opacity-70 cursor-pointer shrink-0"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -736,23 +743,23 @@ export function EconomiaComparePage() {
           </div>
 
           {/* View Mode Switcher */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--eco-border)' }}>
-            <div className="flex flex-wrap rounded-md border overflow-hidden text-xs" style={{ borderColor: 'var(--eco-border-strong)' }}>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t min-w-0" style={{ borderColor: 'var(--eco-border)' }}>
+            <div className="flex items-center gap-1 p-1 rounded-xl overflow-x-auto eco-no-scrollbar eco-scroll-fade-right max-w-full" style={{ backgroundColor: '#f1f5f9' }}>
               {([
-                { id: 'line', label: 'Historical Line' },
+                { id: 'line', label: 'Line' },
                 { id: 'bar', label: 'Latest Bar' },
-                { id: 'index100', label: 'Index (Base = 100)' },
-                { id: 'table', label: 'Comparison Table' },
+                { id: 'index100', label: 'Index = 100' },
+                { id: 'table', label: 'Table' },
               ] as const).map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => setViewMode(m.id)}
-                  className="px-3 py-1.5 font-semibold cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: viewMode === m.id ? 'var(--eco-cobalt)' : 'var(--eco-surface)',
-                    color: viewMode === m.id ? '#FFFFFF' : 'var(--eco-ink-soft)',
-                  }}
+                  className={`px-3.5 min-h-[36px] rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    viewMode === m.id
+                      ? 'bg-white text-[#0f172a] shadow-xs'
+                      : 'text-[#64748b] hover:text-[#0f172a]'
+                  }`}
                 >
                   {m.label}
                 </button>

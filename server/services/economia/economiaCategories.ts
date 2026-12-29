@@ -161,9 +161,35 @@ const CATEGORY_RULES: Array<{ id: EconomiaCategoryId; patterns: RegExp[] }> = [
     ],
   },
   {
-    id: 'environment-resources',
+    id: 'national-accounts',
     patterns: [
-      /\b(co2|carbon|greenhouse|ghg|emission|methane|nitrous oxide|forest|deforestation|biodiversity|pm2\.5|air pollution|freshwater|water stress|land area|protected area|waste|climate|mineral|natural resource|depletion)\b/i,
+      /\b(gdp|gross domestic product|gni|gross national income|gnp|gross value added|gva)\b/i,
+      /\b(household.*consumption|government.*consumption|final consumption|capital formation|gross savings|national accounts)\b/i,
+      /\b(purchasing power parity|ppp\b|real gdp|nominal gdp|ngdp|gdp growth|gdp per capita)\b/i,
+    ],
+  },
+  {
+    id: 'regional-subnational',
+    patterns: [
+      /\b(nuts[123]|subnational|regional gdp|province|state-level|metropolitan|municipality)\b/i,
+    ],
+  },
+  {
+    id: 'demographics',
+    patterns: [
+      /\b(population|birth rate|death rate|fertility|migration|immigrant|emigrant|urbanization|urban population|rural population|age dependency|demographic|crude birth|crude death|sex ratio|median age|net migration|refugee)\b/i,
+    ],
+  },
+  {
+    id: 'infrastructure-energy',
+    patterns: [
+      /\b(access to electricity|electric|energy|renewable|fossil fuel|oil production|crude oil|natural gas|coal|power consumption|transport|rail|road|airport|air transport|container port|seaport|water.*withdrawal|fuel|kwh|pipeline|logistic)\b/i,
+    ],
+  },
+  {
+    id: 'industry-production',
+    patterns: [
+      /\b(manufacturing|agriculture|agricultural|crop|livestock|cereal|fishery|fishing|mining|construction|industrial production|industry.*value added|services.*value added|tourism|tourist|business density|new business|capacity util|factory|food production|arable)\b/i,
     ],
   },
   {
@@ -179,35 +205,9 @@ const CATEGORY_RULES: Array<{ id: EconomiaCategoryId; patterns: RegExp[] }> = [
     ],
   },
   {
-    id: 'infrastructure-energy',
+    id: 'environment-resources',
     patterns: [
-      /\b(electric|energy|renewable|fossil fuel|oil production|crude oil|natural gas|coal|power consumption|transport|rail|road|airport|air transport|container port|seaport|water.*withdrawal|fuel|kwh|pipeline|logistic)\b/i,
-    ],
-  },
-  {
-    id: 'industry-production',
-    patterns: [
-      /\b(manufacturing|agriculture|agricultural|crop|livestock|cereal|fishery|fishing|mining|construction|industrial production|industry.*value added|services.*value added|tourism|tourist|business density|new business|capacity util|factory|food production|arable)\b/i,
-    ],
-  },
-  {
-    id: 'demographics',
-    patterns: [
-      /\b(population|birth rate|death rate|fertility|migration|immigrant|emigrant|urbanization|urban population|rural population|age dependency|demographic|crude birth|crude death|sex ratio|median age|net migration|refugee)\b/i,
-    ],
-  },
-  {
-    id: 'regional-subnational',
-    patterns: [
-      /\b(nuts[123]|subnational|regional gdp|province|state-level|metropolitan|municipality)\b/i,
-    ],
-  },
-  {
-    id: 'national-accounts',
-    patterns: [
-      /\b(gdp|gross domestic product|gni|gross national income|gnp|gross value added|gva)\b/i,
-      /\b(household.*consumption|government.*consumption|final consumption|capital formation|gross savings|national accounts)\b/i,
-      /\b(purchasing power parity|ppp\b|real gdp|nominal gdp|ngdp|gdp growth|gdp per capita)\b/i,
+      /\b(co2|carbon|greenhouse|ghg|emission|methane|nitrous oxide|forest|deforestation|biodiversity|pm2\.5|air pollution|freshwater|water stress|land area|protected area|waste|climate|mineral|natural resource|depletion)\b/i,
     ],
   },
 ];
@@ -218,12 +218,21 @@ export function classifyEconomiaIndicator(
   sourceTopic?: string | null,
   sourceId?: string | null
 ): EconomiaCategoryId {
-  const combined = [title, sourceTopic ?? '', description ?? '', sourceId ?? '']
+  const cleanTitle = (title ?? '').trim();
+  if (cleanTitle) {
+    for (const rule of CATEGORY_RULES) {
+      if (rule.patterns.some((re) => re.test(cleanTitle))) {
+        return rule.id;
+      }
+    }
+  }
+
+  const secondary = [sourceTopic ?? '', description ?? '', sourceId ?? '']
     .join(' ')
     .slice(0, 600);
 
   for (const rule of CATEGORY_RULES) {
-    if (rule.patterns.some((re) => re.test(combined))) {
+    if (rule.patterns.some((re) => re.test(secondary))) {
       return rule.id;
     }
   }

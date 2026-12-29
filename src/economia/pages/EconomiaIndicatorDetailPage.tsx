@@ -32,8 +32,11 @@ import {
   EcoEmptyPanel,
   EcoErrorPanel,
   EcoLoadingPanel,
+  EcoYearBadge,
+  formatCompactCountryName,
   formatEcoDate,
   formatEcoValue,
+  normalizeIndicatorCategoryLabel,
 } from '../components/EconomiaCommon';
 import { ECO_SERIES_COLORS, EconomiaChart } from '../components/EconomiaChart';
 
@@ -287,7 +290,7 @@ export function EconomiaIndicatorDetailPage() {
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold uppercase tracking-[0.08em]">
                     <span style={{ color: 'var(--eco-cobalt)' }}>{indicator.providerName ?? indicator.providerId}</span>
                     <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
-                    <span style={{ color: 'var(--eco-teal)' }}>{indicator.categoryLabel}</span>
+                    <span style={{ color: 'var(--eco-teal)' }}>{normalizeIndicatorCategoryLabel(indicator.title, indicator.categoryLabel)}</span>
                     <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
                     <span className="eco-num" style={{ color: 'var(--eco-muted)' }}>{indicator.sourceIndicatorId}</span>
                   </div>
@@ -404,16 +407,16 @@ export function EconomiaIndicatorDetailPage() {
                         : selectedSeries.entityName ?? selectedSeries.entityId}
                     </h2>
                     <p className="text-xs eco-num mt-0.5" style={{ color: 'var(--eco-muted)' }}>
-                      Latest: <strong style={{ color: 'var(--eco-ink)' }}>{formatEcoValue(selectedSeries.latestValue, selectedSeries.unit ?? indicator.unit, false)}</strong> ({selectedSeries.latestPeriod ?? '—'}) · {observations.length} published observations
+                      Latest: <strong style={{ color: 'var(--eco-ink)' }}>{formatEcoValue(selectedSeries.latestValue, selectedSeries.unit ?? indicator.unit, false, indicator.title)}</strong> ({selectedSeries.latestPeriod ?? '—'}) · {observations.length} published observations
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <select
                       aria-label="Select primary economy"
                       value={selectedSeries.entitySlug ?? ''}
                       onChange={(e) => handleEntityChange(e.target.value)}
-                      className="eco-input h-9 px-3 text-xs min-w-[175px]"
+                      className="eco-input h-9 px-3 text-xs w-full sm:w-auto min-w-0 max-w-full sm:min-w-[175px]"
                     >
                       {seriesList.map((s) => (
                         <option key={s.id} value={s.entitySlug ?? s.entityId}>
@@ -470,12 +473,12 @@ export function EconomiaIndicatorDetailPage() {
                 {seriesList.length > 1 && (
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t text-xs" style={{ borderColor: 'var(--eco-border)' }}>
                     <span className="text-[11px] font-medium" style={{ color: 'var(--eco-muted)' }}>Overlay economy:</span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0">
                       <select
                         aria-label="Add economy to chart"
                         value={compareAddSlug}
                         onChange={(e) => setCompareAddSlug(e.target.value)}
-                        className="eco-input h-8 px-2.5 text-xs min-w-[160px]"
+                        className="eco-input h-8 px-2.5 text-xs flex-1 min-w-0 max-w-full sm:min-w-[160px]"
                       >
                         <option value="">Choose economy...</option>
                         {seriesList
@@ -617,9 +620,11 @@ export function EconomiaIndicatorDetailPage() {
                     <tbody>
                       {pagedObservations.map((o) => (
                         <tr key={`${o.period}-${o.vintageId}`}>
-                          <td className="px-4 py-2 eco-num font-medium" style={{ color: 'var(--eco-ink)' }}>{o.period}</td>
+                          <td className="px-4 py-2 eco-num font-medium" style={{ color: 'var(--eco-ink)' }}>
+                            <EcoYearBadge period={o.period} statusFlag={o.statusFlag} compact />
+                          </td>
                           <td className="px-4 py-2 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                            {formatEcoValue(o.valueNum, o.unit ?? indicator.unit, false)}
+                            {formatEcoValue(o.valueNum, o.unit ?? indicator.unit, false, indicator.title)}
                           </td>
                           <td className="px-4 py-2 hidden sm:table-cell" style={{ color: 'var(--eco-muted)' }}>
                             {o.unit ?? indicator.unit ?? '—'}
@@ -718,14 +723,14 @@ export function EconomiaIndicatorDetailPage() {
                                 className="font-medium hover:underline cursor-pointer text-left"
                                 style={{ color: isSelected ? 'var(--eco-cobalt)' : 'var(--eco-ink)' }}
                               >
-                                {s.entityName ?? s.entityId}
+                                {formatCompactCountryName(s.entityName ?? s.entityId)}
                               </button>
                             </td>
                             <td className="px-4 py-2 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                              {formatEcoValue(s.latestValue, s.unit ?? indicator.unit)}
+                              {formatEcoValue(s.latestValue, s.unit ?? indicator.unit, true, indicator.title)}
                             </td>
                             <td className="px-4 py-2 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
-                              {s.latestPeriod ?? '—'}
+                              {s.latestPeriod ? <EcoYearBadge period={s.latestPeriod} compact /> : '—'}
                             </td>
                             <td className="px-4 py-2 text-right eco-num hidden sm:table-cell" style={{ color: 'var(--eco-muted)' }}>
                               {s.earliestPeriod && s.latestPeriod ? `${s.earliestPeriod}–${s.latestPeriod}` : '—'}
