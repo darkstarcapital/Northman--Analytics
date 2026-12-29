@@ -175,7 +175,7 @@ export function EcoYearBadge({
         style={{ backgroundColor: '#eff6ff', color: '#1d4ed8' }}
         title={`Official projection / estimate for ${period}`}
       >
-        <span>Est.</span>
+        <span>{lowerFlag.includes('proj') || (yr !== null && yr > currentYear) ? 'Proj.' : 'Est.'}</span>
         <span>{period}</span>
       </span>
     );
@@ -205,6 +205,53 @@ export function EcoYearBadge({
       {period}
     </span>
   );
+}
+
+const CANONICAL_INDICATOR_LABELS: Record<string, string> = {
+  'world_bank:NY.GDP.MKTP.CD': 'GDP (current US$)',
+  'world_bank:NY.GDP.MKTP.KD.ZG': 'GDP growth (annual %)',
+  'world_bank:NY.GDP.PCAP.CD': 'GDP per capita (current US$)',
+  'world_bank:FP.CPI.TOTL.ZG': 'Inflation, consumer prices (annual %)',
+  'world_bank:SL.UEM.TOTL.ZS': 'Unemployment, total (% of labor force)',
+  'world_bank:SL.UEM.1524.ZS': 'Unemployment, youth total (% ages 15–24)',
+  'world_bank:GC.DOD.TOTL.GD.ZS': 'Central government debt, total (% of GDP)',
+  'world_bank:BN.CAB.XOKA.GD.ZS': 'Current account balance (% of GDP)',
+  'world_bank:NE.EXP.GNFS.ZS': 'Exports of goods and services (% of GDP)',
+  'world_bank:SP.DYN.LE00.IN': 'Life expectancy at birth (years)',
+  'world_bank:EG.FEC.RNEW.ZS': 'Renewable energy consumption (% of total)',
+  'world_bank:FI.RES.TOTL.CD': 'Total reserves, incl. gold (current US$)',
+  'world_bank:SP.POP.TOTL': 'Population, total',
+  'imf:NGDP_RPCH': 'GDP growth, IMF (annual %, incl. proj.)',
+  'imf:PCPIPCH': 'Inflation, IMF (annual %, incl. proj.)',
+  'imf:GGXWDG_NGDP': 'General government gross debt (% of GDP)',
+};
+
+export function getCanonicalIndicatorLabel(
+  indicatorId: string | null | undefined,
+  fallback?: string | null
+): string {
+  if (!indicatorId) return fallback ?? '';
+  return CANONICAL_INDICATOR_LABELS[indicatorId] ?? fallback ?? indicatorId;
+}
+
+export function describeUnitScale(
+  unit: string | null | undefined,
+  values: Array<number | null | undefined>
+): string {
+  const base = (unit ?? 'see source').trim();
+  const maxAbs = values.reduce<number>(
+    (acc, v) => (v !== null && v !== undefined && Number.isFinite(v) ? Math.max(acc, Math.abs(v)) : acc),
+    0
+  );
+  if (maxAbs === 0) return base;
+  const lower = base.toLowerCase();
+  if (lower.includes('%') || lower.includes('percent') || lower.includes('year') || lower.includes('index')) {
+    return base;
+  }
+  if (maxAbs >= 1e12) return `${base} (trillions)`;
+  if (maxAbs >= 1e9) return `${base} (billions)`;
+  if (maxAbs >= 1e6) return `${base} (millions)`;
+  return base;
 }
 
 const COMPACT_COUNTRY_NAMES: Record<string, string> = {

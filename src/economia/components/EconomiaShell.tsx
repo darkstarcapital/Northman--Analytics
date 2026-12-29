@@ -159,7 +159,7 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
 
             <Link
               to="/economia/intro?mode=to-terminal&next=/"
-              className="inline-flex h-9 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer bg-[#0f172a] text-white hover:bg-[#1e293b]"
+              className="inline-flex h-9 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 md:border-transparent md:bg-[#0f172a] md:text-white md:hover:bg-[#1e293b]"
               title="Return to NorthMan Terminal"
             >
               <Terminal className="h-3.5 w-3.5" />

@@ -150,7 +150,7 @@ export function EconomiaIndicatorsPage() {
             </div>
           </form>
 
-          <div className="flex items-center gap-3 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right text-[11.5px] py-0.5 pr-6 md:pr-0">
+          <div className="flex items-center gap-3 overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right text-[11.5px] py-0.5 pr-6 md:pr-0">
             <span className="shrink-0" style={{ color: 'var(--eco-muted)' }}>Try:</span>
             {SUGGESTED_QUERIES.map((sq) => (
               <button

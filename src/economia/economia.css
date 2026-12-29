@@ -93,15 +93,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.economia-root .eco-no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-.economia-root .eco-no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
 .economia-root .eco-scroll-fade-right {
   -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
   mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
@@ -134,6 +125,23 @@
 .economia-root .overflow-x-auto::-webkit-scrollbar-thumb {
   background-color: #cbd5e1;
   border-radius: 9999px;
+}
+
+.economia-root .no-scrollbar,
+.economia-root .eco-no-scrollbar,
+.economia-root .overflow-x-auto.no-scrollbar,
+.economia-root .overflow-x-auto.eco-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.economia-root .no-scrollbar::-webkit-scrollbar,
+.economia-root .eco-no-scrollbar::-webkit-scrollbar,
+.economia-root .overflow-x-auto.no-scrollbar::-webkit-scrollbar,
+.economia-root .overflow-x-auto.eco-no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .economia-root .eco-table th {

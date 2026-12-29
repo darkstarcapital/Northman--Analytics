@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Download, Plus, X } from 'lucide-react';
+import { AlertTriangle, Download, X } from 'lucide-react';
 import type {
   EconomiaComparisonPayload,
   EconomiaCountrySummary,
@@ -20,6 +20,7 @@ import {
   EcoYearBadge,
   formatCompactCountryName,
   formatEcoValue,
+  getCanonicalIndicatorLabel,
 } from '../components/EconomiaCommon';
 import {
   ECO_SERIES_COLORS,
@@ -28,21 +29,21 @@ import {
 } from '../components/EconomiaChart';
 
 const COMPARE_INDICATORS = [
-  { id: 'world_bank:NY.GDP.MKTP.KD.ZG', label: 'Real GDP Growth (Annual %)' },
-  { id: 'world_bank:NY.GDP.MKTP.CD', label: 'GDP (Current US$)' },
-  { id: 'world_bank:NY.GDP.PCAP.CD', label: 'GDP per Capita (Current US$)' },
-  { id: 'world_bank:FP.CPI.TOTL.ZG', label: 'Inflation, Consumer Prices (%)' },
-  { id: 'world_bank:SL.UEM.TOTL.ZS', label: 'Unemployment Rate (%)' },
-  { id: 'world_bank:SL.UEM.1524.ZS', label: 'Youth Unemployment Rate (15-24, %)' },
-  { id: 'world_bank:GC.DOD.TOTL.GD.ZS', label: 'Central Government Debt (% GDP)' },
-  { id: 'world_bank:BN.CAB.XOKA.GD.ZS', label: 'Current Account Balance (% GDP)' },
-  { id: 'world_bank:NE.EXP.GNFS.ZS', label: 'Exports of Goods & Services (% GDP)' },
-  { id: 'world_bank:SP.DYN.LE00.IN', label: 'Life Expectancy at Birth (Years)' },
-  { id: 'world_bank:EG.FEC.RNEW.ZS', label: 'Renewable Energy Share (%)' },
-  { id: 'world_bank:SP.POP.TOTL', label: 'Total Population' },
-  { id: 'imf:NGDP_RPCH', label: 'IMF Real GDP Growth (incl. Projections)' },
-  { id: 'imf:PCPIPCH', label: 'IMF Inflation (incl. Projections)' },
-  { id: 'imf:GGXWDG_NGDP', label: 'IMF General Gov Gross Debt (% GDP)' },
+  { id: 'world_bank:NY.GDP.MKTP.KD.ZG', label: 'GDP growth (annual %)' },
+  { id: 'world_bank:NY.GDP.MKTP.CD', label: 'GDP (current US$)' },
+  { id: 'world_bank:NY.GDP.PCAP.CD', label: 'GDP per capita (current US$)' },
+  { id: 'world_bank:FP.CPI.TOTL.ZG', label: 'Inflation, consumer prices (annual %)' },
+  { id: 'world_bank:SL.UEM.TOTL.ZS', label: 'Unemployment, total (% of labor force)' },
+  { id: 'world_bank:SL.UEM.1524.ZS', label: 'Unemployment, youth total (% ages 15–24)' },
+  { id: 'world_bank:GC.DOD.TOTL.GD.ZS', label: 'Central government debt, total (% of GDP)' },
+  { id: 'world_bank:BN.CAB.XOKA.GD.ZS', label: 'Current account balance (% of GDP)' },
+  { id: 'world_bank:NE.EXP.GNFS.ZS', label: 'Exports of goods and services (% of GDP)' },
+  { id: 'world_bank:SP.DYN.LE00.IN', label: 'Life expectancy at birth (years)' },
+  { id: 'world_bank:EG.FEC.RNEW.ZS', label: 'Renewable energy consumption (% of total)' },
+  { id: 'world_bank:SP.POP.TOTL', label: 'Population, total' },
+  { id: 'imf:NGDP_RPCH', label: 'GDP growth, IMF (annual %, incl. proj.)' },
+  { id: 'imf:PCPIPCH', label: 'Inflation, IMF (annual %, incl. proj.)' },
+  { id: 'imf:GGXWDG_NGDP', label: 'General government gross debt (% of GDP)' },
 ];
 
 type CompareViewMode = 'line' | 'bar' | 'index100' | 'table';
@@ -232,12 +233,14 @@ function ComparisonPanel({
     [comparison]
   );
 
+  const displayTitle = getCanonicalIndicatorLabel(comparison.indicator.id, comparison.indicator.title);
+
   return (
     <section className="eco-card p-5 sm:p-6 space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold" style={{ color: 'var(--eco-ink)' }}>
-            {comparison.indicator.title}
+            {displayTitle}
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--eco-muted)' }}>
             {comparison.indicator.providerName ?? comparison.indicator.providerId} · Unit:{' '}
@@ -246,7 +249,7 @@ function ComparisonPanel({
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <EcoDataInfoButton
-            title={comparison.indicator.title}
+            title={displayTitle}
             providerName={comparison.indicator.providerName ?? comparison.indicator.providerId}
             unit={comparison.indicator.unit}
             frequency={comparison.indicator.frequency}
@@ -485,8 +488,6 @@ export function EconomiaComparePage() {
 
   const [viewMode, setViewMode] = useState<CompareViewMode>('line');
   const [countries, setCountries] = useState<EconomiaCountrySummary[]>([]);
-  const [addSlug, setAddSlug] = useState('');
-  const [addIndicatorId, setAddIndicatorId] = useState('');
 
   const [comparisons, setComparisons] = useState<EconomiaComparisonPayload[]>([]);
   const [topWarnings, setTopWarnings] = useState<EconomiaComparisonPayload['warnings']>([]);
@@ -541,10 +542,9 @@ export function EconomiaComparePage() {
     setSearchParams(next);
   };
 
-  const addCountry = () => {
-    if (!addSlug || selectedSlugs.includes(addSlug) || selectedSlugs.length >= MAX_ECONOMIES) return;
-    updateParams(selectedIndicators, [...selectedSlugs, addSlug]);
-    setAddSlug('');
+  const addCountryBySlug = (slug: string) => {
+    if (!slug || selectedSlugs.includes(slug) || selectedSlugs.length >= MAX_ECONOMIES) return;
+    updateParams(selectedIndicators, [...selectedSlugs, slug]);
   };
 
   const removeCountry = (slug: string) => {
@@ -552,10 +552,9 @@ export function EconomiaComparePage() {
     updateParams(selectedIndicators, selectedSlugs.filter((s) => s !== slug));
   };
 
-  const addIndicator = () => {
-    if (!addIndicatorId || selectedIndicators.includes(addIndicatorId) || selectedIndicators.length >= MAX_INDICATORS) return;
-    updateParams([...selectedIndicators, addIndicatorId], selectedSlugs);
-    setAddIndicatorId('');
+  const addIndicatorById = (indId: string) => {
+    if (!indId || selectedIndicators.includes(indId) || selectedIndicators.length >= MAX_INDICATORS) return;
+    updateParams([...selectedIndicators, indId], selectedSlugs);
   };
 
   const removeIndicator = (indId: string) => {
@@ -616,28 +615,26 @@ export function EconomiaComparePage() {
               <label className="block text-[11px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--eco-muted)' }}>
                 Indicators ({selectedIndicators.length} / {MAX_INDICATORS})
               </label>
-              <div className="flex flex-col sm:flex-row gap-2 min-w-0">
-                <select
-                  aria-label="Add indicator to compare"
-                  value={addIndicatorId}
-                  onChange={(e) => setAddIndicatorId(e.target.value)}
-                  className="eco-input w-full min-w-0 max-w-full flex-1 h-10 px-3 text-xs font-medium box-border"
-                >
-                  <option value="">Add indicator...</option>
-                  {COMPARE_INDICATORS.filter((opt) => !selectedIndicators.includes(opt.id)).map((opt) => (
-                    <option key={opt.id} value={opt.id}>{opt.label}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={addIndicator}
-                  disabled={!addIndicatorId || selectedIndicators.length >= MAX_INDICATORS}
-                  className="eco-btn-secondary px-3.5 h-10 inline-flex items-center justify-center gap-1 text-xs font-semibold disabled:opacity-40 cursor-pointer shrink-0 whitespace-nowrap"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add</span>
-                </button>
-              </div>
+              <select
+                aria-label="Add indicator to compare"
+                value=""
+                disabled={selectedIndicators.length >= MAX_INDICATORS}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val) addIndicatorById(val);
+                  e.target.value = '';
+                }}
+                className="eco-input w-full min-w-0 max-w-full h-10 px-3 text-xs font-medium box-border disabled:opacity-50 cursor-pointer"
+              >
+                <option value="">
+                  {selectedIndicators.length >= MAX_INDICATORS
+                    ? `Max ${MAX_INDICATORS} indicators selected`
+                    : 'Add indicator...'}
+                </option>
+                {COMPARE_INDICATORS.filter((opt) => !selectedIndicators.includes(opt.id)).map((opt) => (
+                  <option key={opt.id} value={opt.id}>{opt.label}</option>
+                ))}
+              </select>
               <div className="flex flex-wrap gap-1.5 min-w-0">
                 {selectedIndicators.map((indId) => {
                   const found = COMPARE_INDICATORS.find((i) => i.id === indId);
@@ -676,32 +673,30 @@ export function EconomiaComparePage() {
               <label className="block text-[11px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--eco-muted)' }}>
                 Economies ({selectedSlugs.length} / {MAX_ECONOMIES})
               </label>
-              <div className="flex flex-col sm:flex-row gap-2 min-w-0">
-                <select
-                  aria-label="Add economy to compare"
-                  value={addSlug}
-                  onChange={(e) => setAddSlug(e.target.value)}
-                  className="eco-input w-full min-w-0 max-w-full flex-1 h-10 px-3 text-xs box-border"
-                >
-                  <option value="">Add economy...</option>
-                  {countries
-                    .filter((c) => !selectedSlugs.includes(c.slug))
-                    .map((c) => (
-                      <option key={c.slug} value={c.slug}>
-                        {c.name} ({formatEntityTypeLabel(c.entityType)})
-                      </option>
-                    ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={addCountry}
-                  disabled={!addSlug || selectedSlugs.length >= MAX_ECONOMIES}
-                  className="eco-btn-primary px-3.5 h-10 inline-flex items-center justify-center gap-1 text-xs font-semibold disabled:opacity-40 cursor-pointer shrink-0 whitespace-nowrap"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add</span>
-                </button>
-              </div>
+              <select
+                aria-label="Add economy to compare"
+                value=""
+                disabled={selectedSlugs.length >= MAX_ECONOMIES}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val) addCountryBySlug(val);
+                  e.target.value = '';
+                }}
+                className="eco-input w-full min-w-0 max-w-full h-10 px-3 text-xs box-border disabled:opacity-50 cursor-pointer"
+              >
+                <option value="">
+                  {selectedSlugs.length >= MAX_ECONOMIES
+                    ? `Max ${MAX_ECONOMIES} economies selected`
+                    : 'Add economy...'}
+                </option>
+                {countries
+                  .filter((c) => !selectedSlugs.includes(c.slug))
+                  .map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      {c.name} ({formatEntityTypeLabel(c.entityType)})
+                    </option>
+                  ))}
+              </select>
               <div className="flex flex-wrap gap-1.5 min-w-0">
                 {selectedSlugs.map((slug, idx) => {
                   const meta = entityMetaMap.get(slug);
@@ -744,7 +739,7 @@ export function EconomiaComparePage() {
 
           {/* View Mode Switcher */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t min-w-0" style={{ borderColor: 'var(--eco-border)' }}>
-            <div className="flex items-center gap-1 p-1 rounded-xl overflow-x-auto eco-no-scrollbar eco-scroll-fade-right max-w-full" style={{ backgroundColor: '#f1f5f9' }}>
+            <div className="flex items-center gap-1 p-1 rounded-xl overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right max-w-full" style={{ backgroundColor: '#f1f5f9' }}>
               {([
                 { id: 'line', label: 'Line' },
                 { id: 'bar', label: 'Latest Bar' },

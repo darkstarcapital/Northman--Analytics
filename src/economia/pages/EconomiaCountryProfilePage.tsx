@@ -20,8 +20,10 @@ import {
   EcoLoadingPanel,
   EcoSparkline,
   EcoYearBadge,
+  describeUnitScale,
   formatEcoDelta,
   formatEcoValue,
+  getCanonicalIndicatorLabel,
 } from '../components/EconomiaCommon';
 import { ECO_SERIES_COLORS, EconomiaChart } from '../components/EconomiaChart';
 
@@ -266,12 +268,7 @@ export function EconomiaCountryProfilePage() {
                         indicatorId: m.indicatorId,
                         previousPeriod: m.previousPeriod,
                       });
-                      const sparkColor =
-                        delta?.isFavorable === false
-                          ? '#dc2626'
-                          : delta?.isFavorable === true
-                            ? '#059669'
-                            : '#2563eb';
+                      const canonicalLabel = getCanonicalIndicatorLabel(m.indicatorId, m.label);
                       return (
                         <div key={m.indicatorId} className="eco-card eco-card-hover p-4 flex flex-col justify-between gap-2.5 min-w-0">
                           <div className="flex items-start justify-between gap-2">
@@ -281,7 +278,7 @@ export function EconomiaCountryProfilePage() {
                                 className="text-xs font-semibold leading-snug hover:underline block"
                                 style={{ color: 'var(--eco-ink-soft)' }}
                               >
-                                {m.label}
+                                {canonicalLabel}
                               </Link>
                               <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] mt-1" style={{ color: 'var(--eco-muted)' }}>
                                 <span>{m.providerName}</span>
@@ -290,7 +287,7 @@ export function EconomiaCountryProfilePage() {
                               </div>
                             </div>
                             <EcoDataInfoButton
-                              title={m.label}
+                              title={canonicalLabel}
                               providerName={m.providerName}
                               unit={m.unit}
                               period={m.period}
@@ -316,7 +313,7 @@ export function EconomiaCountryProfilePage() {
                                 </span>
                               )}
                             </div>
-                            <EcoSparkline points={m.history} width={72} height={26} color={sparkColor} />
+                            <EcoSparkline points={m.history} width={72} height={26} color="#2563eb" />
                           </div>
                         </div>
                       );
@@ -330,7 +327,13 @@ export function EconomiaCountryProfilePage() {
               const nonOverlapping = structureShares.filter(
                 (s) => s.indicatorId !== 'world_bank:NV.IND.MANF.ZS'
               );
-              const stackedTotal = nonOverlapping.reduce((acc, s) => acc + Math.max(0, s.value), 0);
+              const rawSum = nonOverlapping.reduce((acc, s) => acc + Math.max(0, s.value), 0);
+              const denom = rawSum > 100.5 ? rawSum : 100;
+              const residual = rawSum < 99.5 ? Math.max(0, 100 - rawSum) : 0;
+              const hasResidual = residual >= 0.5;
+              const hasManufacturing = structureShares.some(
+                (s) => s.indicatorId === 'world_bank:NV.IND.MANF.ZS'
+              );
               return (
                 <section className="eco-card p-5 space-y-4">
                   <div>
@@ -338,24 +341,34 @@ export function EconomiaCountryProfilePage() {
                       Economic Structure (% of GDP)
                     </h2>
                     <p className="text-xs mt-0.5" style={{ color: 'var(--eco-muted)' }}>
-                      Published sector shares of gross domestic product. Manufacturing is a subset of Industry.
+                      Published sector shares plotted against 100% of GDP.
+                      {hasManufacturing ? ' Manufacturing is a subset of Industry (not double-counted in the bar).' : ''}
                     </p>
                   </div>
 
-                  {/* Segmented stacked horizontal bar (Agriculture + Industry + Services) */}
-                  {nonOverlapping.length >= 2 && stackedTotal > 0 && (
+                  {/* True-scale stacked horizontal bar (out of 100% of GDP) */}
+                  {nonOverlapping.length >= 2 && rawSum > 0 && (
                     <div className="space-y-2">
-                      <div className="flex h-3.5 w-full rounded-full overflow-hidden gap-[2px] bg-[#f1f5f9]">
+                      <div className="flex h-3.5 w-full rounded-full overflow-hidden gap-[1.5px] bg-[#f1f5f9]">
                         {nonOverlapping.map((seg) => (
                           <div
                             key={`seg-${seg.id}`}
                             style={{
-                              width: `${(Math.max(0, seg.value) / stackedTotal) * 100}%`,
+                              width: `${(Math.max(0, seg.value) / denom) * 100}%`,
                               backgroundColor: seg.color,
                             }}
                             title={`${seg.label}: ${seg.value.toFixed(1)}%${seg.period ? ` (${seg.period})` : ''}`}
                           />
                         ))}
+                        {hasResidual && (
+                          <div
+                            style={{
+                              width: `${(residual / denom) * 100}%`,
+                              backgroundColor: '#cbd5e1',
+                            }}
+                            title={`Other / Residual (incl. taxes less subsidies & statistical discrepancy): ${residual.toFixed(1)}%`}
+                          />
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
                         {nonOverlapping.map((seg) => (
@@ -365,6 +378,13 @@ export function EconomiaCountryProfilePage() {
                             <strong style={{ color: 'var(--eco-ink)' }}>{seg.value.toFixed(1)}%</strong>
                           </span>
                         ))}
+                        {hasResidual && (
+                          <span className="inline-flex items-center gap-1.5 eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
+                            <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ backgroundColor: '#cbd5e1' }} />
+                            <span>Other / Residual</span>
+                            <strong style={{ color: 'var(--eco-ink)' }}>{residual.toFixed(1)}%</strong>
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}
@@ -408,15 +428,15 @@ export function EconomiaCountryProfilePage() {
                       {selectedSeries.frequency} Time Series
                     </div>
                     <h2 className="mt-0.5 text-lg font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                      {selectedSeries.title}
+                      {getCanonicalIndicatorLabel(selectedSeries.indicatorId, selectedSeries.title)}
                     </h2>
                     <p className="text-xs mt-0.5 eco-num" style={{ color: 'var(--eco-muted)' }}>
-                      Unit: {selectedSeries.unit ?? 'see source'} · {selectedSeries.earliestPeriod ?? '—'} to {selectedSeries.latestPeriod ?? '—'}
+                      Unit: {describeUnitScale(selectedSeries.unit, selectedObs.map((o) => o.valueNum))} · {selectedSeries.earliestPeriod ?? '—'} to {selectedSeries.latestPeriod ?? '—'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <EcoDataInfoButton
-                      title={selectedSeries.title}
+                      title={getCanonicalIndicatorLabel(selectedSeries.indicatorId, selectedSeries.title)}
                       providerName={selectedSeries.providerName ?? selectedSeries.providerId}
                       unit={selectedSeries.unit}
                       period={
@@ -646,7 +666,7 @@ export function EconomiaCountryProfilePage() {
                               className="text-left text-[13px] font-semibold leading-snug hover:underline cursor-pointer"
                               style={{ color: selectedSeries?.id === s.id ? 'var(--eco-cobalt)' : 'var(--eco-ink)' }}
                             >
-                              {s.indicatorTitle}
+                              {getCanonicalIndicatorLabel(s.indicatorId, s.indicatorTitle)}
                             </button>
                             <div className="mt-0.5 text-[11px]" style={{ color: 'var(--eco-muted)' }}>
                               {s.providerName ?? s.providerId} · {s.frequency}
@@ -714,7 +734,7 @@ export function EconomiaCountryProfilePage() {
                                 className="text-left font-medium hover:underline cursor-pointer"
                                 style={{ color: selectedSeries?.id === s.id ? 'var(--eco-cobalt)' : 'var(--eco-ink)' }}
                               >
-                                {s.indicatorTitle}
+                                {getCanonicalIndicatorLabel(s.indicatorId, s.indicatorTitle)}
                               </button>
                             </td>
                             <td className="px-4 py-2.5" style={{ color: 'var(--eco-ink-soft)' }}>

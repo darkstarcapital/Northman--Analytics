@@ -672,7 +672,7 @@ export function EconomiaWorldMap({
         </div>
 
         {/* Map Controls Row (Regions/Bubbles toggle + Compare Battle pill + Year select) */}
-        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right pb-0.5 shrink-0 pr-4 md:pr-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right pb-0.5 shrink-0 pr-4 md:pr-0">
           <div
             role="group"
             aria-label="Map visualization style"
@@ -752,7 +752,7 @@ export function EconomiaWorldMap({
       <div
         role="tablist"
         aria-label="Atlas indicator selector"
-        className="mt-2 sm:mt-3 flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0"
+        className="mt-2 sm:mt-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0"
       >
         {indicatorOptions.map((opt) => {
           const active = opt.indicatorId === selectedIndicatorId;
@@ -783,7 +783,7 @@ export function EconomiaWorldMap({
       <div
         role="group"
         aria-label="Highlight countries by threshold"
-        className="mt-1.5 sm:mt-2 flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0"
+        className="mt-1.5 sm:mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0"
       >
         {screenerOptions.map((opt) => {
           const active = screenerId === opt.id;
@@ -864,7 +864,7 @@ export function EconomiaWorldMap({
               <span>Reset map</span>
             </button>
           </div>
-          <div className="flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right pr-4 md:pr-0">
             {peerResult.peers.map((p) => (
               <Link
                 key={p.entityId}

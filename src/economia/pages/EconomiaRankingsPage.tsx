@@ -13,6 +13,7 @@ import {
   EcoYearBadge,
   formatCompactCountryName,
   formatEcoValue,
+  getCanonicalIndicatorLabel,
   getIndicatorPolarity,
 } from '../components/EconomiaCommon';
 import { EconomiaHorizontalBarChart } from '../components/EconomiaChart';
@@ -25,16 +26,16 @@ interface RankingIndicatorOption {
 }
 
 const RANKING_INDICATORS: RankingIndicatorOption[] = [
-  { id: 'world_bank:NY.GDP.MKTP.CD', label: 'GDP (Current US$)', category: 'Growth & Output', defaultDir: 'desc' },
-  { id: 'world_bank:NY.GDP.MKTP.KD.ZG', label: 'Real GDP Growth (%)', category: 'Growth & Output', defaultDir: 'desc' },
-  { id: 'world_bank:NY.GDP.PCAP.CD', label: 'GDP per Capita (US$)', category: 'Growth & Output', defaultDir: 'desc' },
-  { id: 'world_bank:SP.POP.TOTL', label: 'Total Population', category: 'People & Demographics', defaultDir: 'desc' },
-  { id: 'world_bank:SP.DYN.LE00.IN', label: 'Life Expectancy (Years)', category: 'People & Demographics', defaultDir: 'desc' },
-  { id: 'world_bank:FP.CPI.TOTL.ZG', label: 'CPI Inflation (%)', category: 'Prices & Labour', defaultDir: 'asc' },
-  { id: 'world_bank:SL.UEM.TOTL.ZS', label: 'Unemployment Rate (%)', category: 'Prices & Labour', defaultDir: 'asc' },
-  { id: 'world_bank:GC.DOD.TOTL.GD.ZS', label: 'Central Government Debt (% GDP)', category: 'Public Finance & Reserves', defaultDir: 'desc' },
-  { id: 'world_bank:FI.RES.TOTL.CD', label: 'Total Reserves incl. Gold (US$)', category: 'Public Finance & Reserves', defaultDir: 'desc' },
-  { id: 'world_bank:EG.FEC.RNEW.ZS', label: 'Renewable Energy Share (%)', category: 'Energy & Sustainability', defaultDir: 'desc' },
+  { id: 'world_bank:NY.GDP.MKTP.CD', label: 'GDP (current US$)', category: 'Growth & Output', defaultDir: 'desc' },
+  { id: 'world_bank:NY.GDP.MKTP.KD.ZG', label: 'GDP growth (annual %)', category: 'Growth & Output', defaultDir: 'desc' },
+  { id: 'world_bank:NY.GDP.PCAP.CD', label: 'GDP per capita (current US$)', category: 'Growth & Output', defaultDir: 'desc' },
+  { id: 'world_bank:SP.POP.TOTL', label: 'Population, total', category: 'People & Demographics', defaultDir: 'desc' },
+  { id: 'world_bank:SP.DYN.LE00.IN', label: 'Life expectancy at birth (years)', category: 'People & Demographics', defaultDir: 'desc' },
+  { id: 'world_bank:FP.CPI.TOTL.ZG', label: 'Inflation, consumer prices (annual %)', category: 'Prices & Labour', defaultDir: 'asc' },
+  { id: 'world_bank:SL.UEM.TOTL.ZS', label: 'Unemployment, total (% of labor force)', category: 'Prices & Labour', defaultDir: 'asc' },
+  { id: 'world_bank:GC.DOD.TOTL.GD.ZS', label: 'Central government debt, total (% of GDP)', category: 'Public Finance & Reserves', defaultDir: 'desc' },
+  { id: 'world_bank:FI.RES.TOTL.CD', label: 'Total reserves, incl. gold (current US$)', category: 'Public Finance & Reserves', defaultDir: 'desc' },
+  { id: 'world_bank:EG.FEC.RNEW.ZS', label: 'Renewable energy consumption (% of total)', category: 'Energy & Sustainability', defaultDir: 'desc' },
 ];
 
 const RANKING_CATEGORIES = ['All Categories', ...Array.from(new Set(RANKING_INDICATORS.map((i) => i.category)))];
@@ -142,7 +143,7 @@ export function EconomiaRankingsPage() {
         </div>
 
         {/* Category Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right pb-0.5 pr-6 md:pr-0">
           {RANKING_CATEGORIES.map((cat) => {
             const active = categoryFilter === cat;
             return (
@@ -162,7 +163,7 @@ export function EconomiaRankingsPage() {
                     }
                   }
                 }}
-                className="px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer"
+                className="px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 style={{
                   backgroundColor: active ? 'var(--eco-cobalt-soft)' : 'var(--eco-surface)',
                   color: active ? 'var(--eco-cobalt)' : 'var(--eco-ink-soft)',
@@ -265,7 +266,7 @@ export function EconomiaRankingsPage() {
                   {data.previousPeriod ? ` · Movement vs ${data.previousPeriod}` : ''}
                 </span>
                 <EcoDataInfoButton
-                  title={data.indicator.title}
+                  title={getCanonicalIndicatorLabel(data.indicator.id, data.indicator.title)}
                   providerName={data.indicator.providerName ?? data.indicator.providerId}
                   unit={data.indicator.unit}
                   period={mode === 'common' ? periodParam : data.resolvedPeriod}
@@ -325,7 +326,7 @@ export function EconomiaRankingsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                    Top {Math.min(12, data.entries.length)} Economies — {data.indicator?.title ?? activeOption.label}
+                    Top {Math.min(12, data.entries.length)} Economies — {getCanonicalIndicatorLabel(data.indicator?.id ?? activeOption.id, data.indicator?.title ?? activeOption.label)}
                   </h2>
                   <p className="text-[11.5px]" style={{ color: 'var(--eco-muted)' }}>
                     {mode === 'common'

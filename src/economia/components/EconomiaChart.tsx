@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Maximize2, X } from 'lucide-react';
-import { EcoYearBadge, formatCompactCountryName, formatEcoValue } from './EconomiaCommon';
+import {
+  EcoYearBadge,
+  formatCompactCountryName,
+  formatEcoValue,
+  isPercentageIndicator,
+  isYearsIndicator,
+} from './EconomiaCommon';
 
 export interface EcoChartPoint {
   period: string;
@@ -127,6 +133,83 @@ function selectXAxisTickIndices(periods: string[], plotW: number, targetCount = 
     }
   }
   return clean;
+}
+
+function formatAxisTick(
+  val: number,
+  unit: string | null | undefined,
+  labelHint: string | null | undefined,
+  allTicks: number[]
+): string {
+  if (!Number.isFinite(val)) return '—';
+  const rawUnit = (unit ?? '').trim();
+  const lowerUnit = rawUnit.toLowerCase();
+  const isCurrency =
+    lowerUnit.includes('us$') || lowerUnit.includes('usd') || lowerUnit.includes('international $');
+  const isEur = lowerUnit.includes('eur');
+  const isPct = !isCurrency && !isEur && isPercentageIndicator(rawUnit, labelHint);
+  const isYrs = !isCurrency && !isEur && !isPct && isYearsIndicator(rawUnit, labelHint);
+
+  const maxAbs = allTicks.reduce((acc, t) => (Number.isFinite(t) ? Math.max(acc, Math.abs(t)) : acc), 0);
+
+  let scale = 1;
+  let suffix = '';
+  if (isCurrency) {
+    if (maxAbs >= 1e12) {
+      scale = 1e12;
+      suffix = 'T';
+    } else if (maxAbs >= 1e9) {
+      scale = 1e9;
+      suffix = 'B';
+    } else if (maxAbs >= 1e6) {
+      scale = 1e6;
+      suffix = 'M';
+    } else if (maxAbs >= 1e4) {
+      scale = 1e3;
+      suffix = 'K';
+    }
+  } else if (isEur) {
+    suffix = ' €M';
+  } else if (isPct) {
+    suffix = '%';
+  } else if (isYrs) {
+    suffix = ' yrs';
+  } else {
+    if (maxAbs >= 1e12) {
+      scale = 1e12;
+      suffix = 'T';
+    } else if (maxAbs >= 1e9) {
+      scale = 1e9;
+      suffix = 'B';
+    } else if (maxAbs >= 1e6) {
+      scale = 1e6;
+      suffix = 'M';
+    } else if (maxAbs >= 1e4) {
+      scale = 1e3;
+      suffix = 'K';
+    }
+  }
+
+  const scaledTicks = allTicks.filter(Number.isFinite).map((t) => t / scale);
+  let decimals = 0;
+  for (const d of [0, 1, 2]) {
+    const allExact = scaledTicks.every((st) => Math.abs(st - Number(st.toFixed(d))) < 1e-4);
+    decimals = d;
+    if (allExact) break;
+  }
+
+  const scaled = val / scale;
+  const normalized = Math.abs(scaled) < 1e-9 ? 0 : scaled;
+  const numStr =
+    scale === 1 && decimals === 0 && !isPct && !isYrs
+      ? new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(normalized)
+      : normalized.toFixed(decimals);
+
+  if (isCurrency) {
+    if (normalized === 0) return '$0';
+    return normalized < 0 ? `-$${numStr.replace('-', '')}${suffix}` : `$${numStr}${suffix}`;
+  }
+  return `${numStr}${suffix}`;
 }
 
 function EconomiaChartCanvas({
@@ -270,7 +353,7 @@ function EconomiaChartCanvas({
                   fill="#64748b"
                   className="eco-num"
                 >
-                  {formatEcoValue(tv, unit, true, labelHint)}
+                  {formatAxisTick(tv, unit, labelHint, tickValues)}
                 </text>
               </g>
             );

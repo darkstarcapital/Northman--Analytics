@@ -28,6 +28,7 @@ import {
   formatCompactCountryName,
   formatEcoDelta,
   formatEcoValue,
+  getCanonicalIndicatorLabel,
 } from '../components/EconomiaCommon';
 import { EconomiaWorldMap, getShortMetricLabel } from '../components/EconomiaWorldMap';
 import {
@@ -654,7 +655,7 @@ export function EconomiaOverviewPage() {
           </div>
 
           {/* Single-row horizontal scrollable country flag pills */}
-          <div className="flex items-center gap-2 overflow-x-auto eco-no-scrollbar eco-scroll-fade-right -mx-3.5 px-3.5 pr-8 sm:mx-0 sm:px-0 py-0.5">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right -mx-3.5 px-3.5 pr-8 sm:mx-0 sm:px-0 py-0.5">
             {countryPills.map((c) => (
               <Link
                 key={c.slug}
@@ -881,13 +882,8 @@ export function EconomiaOverviewPage() {
                       labelHint: m.label,
                       indicatorId: m.indicatorId,
                     });
-                    const shortLabel = getShortKpiLabel(m.indicatorId, m.label);
-                    const sparkColor =
-                      delta?.isFavorable === false
-                        ? '#dc2626'
-                        : delta?.isFavorable === true
-                          ? '#059669'
-                          : '#2563eb';
+                    const canonicalLabel = getCanonicalIndicatorLabel(m.indicatorId, m.label);
+                    const shortLabel = getShortKpiLabel(m.indicatorId, canonicalLabel);
                     const hasSpark = Array.isArray(m.history) && m.history.length >= 2;
                     return (
                       <div
@@ -901,12 +897,12 @@ export function EconomiaOverviewPage() {
                             to={`/economia/indicators/${encodeURIComponent(m.indicatorId)}?entity=wld`}
                             className="text-[11.5px] sm:text-xs font-medium truncate hover:underline"
                             style={{ color: 'var(--eco-muted)' }}
-                            title={m.label}
+                            title={canonicalLabel}
                           >
                             {shortLabel}
                           </Link>
                           <EcoDataInfoButton
-                            title={m.label}
+                            title={canonicalLabel}
                             providerName={m.providerName}
                             unit={m.unit}
                             period={m.period}
@@ -936,7 +932,7 @@ export function EconomiaOverviewPage() {
                               points={m.history}
                               width={132}
                               height={24}
-                              color={sparkColor}
+                              color="#2563eb"
                             />
                           </div>
                         )}
@@ -1001,7 +997,7 @@ export function EconomiaOverviewPage() {
                       Global Rankings
                     </h2>
                     <p className="text-xs mt-0.5" style={{ color: 'var(--eco-muted)' }}>
-                      {activeGroup.title} · {activeGroup.providerName}
+                      {getCanonicalIndicatorLabel(activeGroup.indicatorId, activeGroup.title)} · {activeGroup.providerName}
                     </p>
                   </div>
                   <Link
@@ -1021,7 +1017,7 @@ export function EconomiaOverviewPage() {
                   <div
                     role="tablist"
                     aria-label="Ranking categories"
-                    className="inline-flex items-center gap-1 p-1 rounded-xl overflow-x-auto eco-no-scrollbar max-w-full"
+                    className="inline-flex items-center gap-1 p-1 rounded-xl overflow-x-auto no-scrollbar eco-no-scrollbar eco-scroll-fade-right max-w-full"
                     style={{ backgroundColor: '#f1f5f9' }}
                   >
                     {leaderGroups.map((grp, idx) => {
@@ -1079,14 +1075,13 @@ export function EconomiaOverviewPage() {
                       <Link
                         key={entry.entityId}
                         to={`/economia/countries/${entry.entitySlug}`}
-                        className="relative flex items-center justify-between gap-3 py-2.5 px-2 min-h-[44px] rounded-xl overflow-hidden hover:bg-[#f8fafc] transition-colors"
+                        className="relative flex items-center justify-between gap-3 py-2.5 px-2 min-h-[46px] bg-white hover:bg-[#f8fafc] transition-colors"
                       >
                         <div
                           aria-hidden="true"
-                          className="absolute inset-y-1 left-0 rounded-lg pointer-events-none"
+                          className="absolute bottom-0 left-0 h-[3px] rounded-full bg-[#2563eb] pointer-events-none"
                           style={{
                             width: `${entry.barPct}%`,
-                            backgroundColor: 'rgba(37, 99, 235, 0.05)',
                           }}
                         />
 
