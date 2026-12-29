@@ -340,6 +340,7 @@ export interface EconomiaLeaderEntry {
   rankChange?: number | null;
   previousValue?: number | null;
   previousPeriod?: string | null;
+  entityType?: EconomiaEntityType;
 }
 
 export interface EconomiaLeaderGroup {

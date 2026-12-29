@@ -6,10 +6,13 @@ import { getEconomiaExportUrl } from '../api';
 export function formatEcoValue(
   value: number | null | undefined,
   unit?: string | null,
-  compact = true
+  compact = true,
+  labelHint?: string | null
 ): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-  const lowerUnit = (unit ?? '').toLowerCase();
+  const rawUnit = (unit ?? '').trim();
+  const lowerUnit = rawUnit.toLowerCase();
+  const lowerLabel = (labelHint ?? '').toLowerCase();
   const abs = Math.abs(value);
 
   if (lowerUnit.includes('us$') || lowerUnit.includes('usd') || lowerUnit.includes('international $')) {
@@ -29,10 +32,27 @@ export function formatEcoValue(
     return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: abs >= 100 ? 0 : 1 }).format(value)} €M`;
   }
 
-  const isPerPopulation = lowerUnit.includes('per 1,000') || lowerUnit.includes('per 1000') || lowerUnit.includes('per 100,000') || lowerUnit.includes('per 100000');
+  const isPerPopulation =
+    lowerUnit.includes('per 1,000') ||
+    lowerUnit.includes('per 1000') ||
+    lowerUnit.includes('per 100,000') ||
+    lowerUnit.includes('per 100000');
+  const unitIsQualifier = !rawUnit || /^(modeled|modelled|estimate)/i.test(rawUnit);
+  const labelImpliesPct =
+    lowerLabel.includes('(%)') ||
+    lowerLabel.includes('(% of') ||
+    lowerLabel.includes('annual %') ||
+    lowerLabel.includes('unemployment') ||
+    lowerLabel.includes('inflation') ||
+    lowerLabel.includes('percent');
+
   if (
     !isPerPopulation &&
-    (lowerUnit.includes('%') || lowerUnit.includes('percent') || lowerUnit.includes('percentage') || lowerUnit.includes('share of'))
+    (lowerUnit.includes('%') ||
+      lowerUnit.includes('percent') ||
+      lowerUnit.includes('percentage') ||
+      lowerUnit.includes('share of') ||
+      (unitIsQualifier && labelImpliesPct))
   ) {
     return `${value.toFixed(Math.abs(value) >= 10 ? 1 : 2)}%`;
   }

@@ -191,7 +191,7 @@ export const MAP_INDICATORS: Array<{
 }> = [
   {
     indicatorId: 'world_bank:NY.GDP.MKTP.CD',
-    label: 'GDP (Current US$)',
+    label: 'GDP (current US$)',
     description: 'Gross domestic product at market prices in current US dollars.',
   },
   {
@@ -213,6 +213,11 @@ export const MAP_INDICATORS: Array<{
     indicatorId: 'world_bank:SL.UEM.TOTL.ZS',
     label: 'Unemployment Rate (%)',
     description: 'Share of the labor force without work but available for employment.',
+  },
+  {
+    indicatorId: 'world_bank:NE.EXP.GNFS.ZS',
+    label: 'Exports (% of GDP)',
+    description: 'Value of all goods and other market services provided to the rest of the world.',
   },
   {
     indicatorId: 'world_bank:SP.POP.TOTL',
@@ -967,20 +972,38 @@ export async function lazyFetchIndicatorIfMissing(
 
 export function getOverviewPayload(): EconomiaOverviewPayload {
   ensureEconomiaInitialized();
-  const cached = getCache<EconomiaOverviewPayload>('overview_v2');
+  const cached = getCache<EconomiaOverviewPayload>('overview_v3');
   if (cached) return cached;
 
   const totals = getGlobalTotals();
   const worldEntity = getEntityBySlugOrId('wld');
-  const globalSnapshot = worldEntity
+  const rawGlobalSnapshot = worldEntity
     ? getCountryHeadlineMetrics(worldEntity.id, GLOBAL_SNAPSHOT_INDICATORS, {
         includeHistory: true,
         historyLimit: 12,
       })
     : [];
 
+  const normalizePercentUnit = (unit: string | null, label: string): string | null => {
+    const labelLower = label.toLowerCase();
+    const impliesPct =
+      labelLower.includes('(%)') ||
+      labelLower.includes('(% of') ||
+      labelLower.includes('annual %') ||
+      labelLower.includes('percent');
+    if ((!unit || /^(modeled|modelled|estimate)/i.test(unit.trim())) && impliesPct) {
+      return '%';
+    }
+    return unit;
+  };
+
+  const globalSnapshot = rawGlobalSnapshot.map((m) => ({
+    ...m,
+    unit: normalizePercentUnit(m.unit, m.label),
+  }));
+
   const leaderDefs: Array<{ indicatorId: string; title: string; direction: 'desc' | 'asc' }> = [
-    { indicatorId: 'world_bank:NY.GDP.MKTP.CD', title: 'Largest Economies (GDP, US$)', direction: 'desc' },
+    { indicatorId: 'world_bank:NY.GDP.MKTP.CD', title: 'Largest Economies (GDP, current US$)', direction: 'desc' },
     { indicatorId: 'world_bank:NY.GDP.MKTP.KD.ZG', title: 'Fastest Growing Economies (%)', direction: 'desc' },
     { indicatorId: 'world_bank:FP.CPI.TOTL.ZG', title: 'Lowest CPI Inflation (%)', direction: 'asc' },
     { indicatorId: 'world_bank:SL.UEM.TOTL.ZS', title: 'Lowest Unemployment Rate (%)', direction: 'asc' },
@@ -988,16 +1011,20 @@ export function getOverviewPayload(): EconomiaOverviewPayload {
 
   const leaderGroups: EconomiaLeaderGroup[] = [];
   for (const def of leaderDefs) {
-    const res = getRankingRows(def.indicatorId, { direction: def.direction, limit: 6 });
+    const res = getRankingRows(def.indicatorId, { direction: def.direction, limit: 30 });
     if (res.indicator && res.entries.length > 0) {
+      const normalizedUnit = normalizePercentUnit(res.indicator.unit, res.indicator.title || def.title);
       leaderGroups.push({
         indicatorId: res.indicator.id,
         title: def.title,
-        unit: res.indicator.unit,
+        unit: normalizedUnit,
         referencePeriod: res.resolvedPeriod,
         providerName: res.indicator.providerName ?? res.indicator.providerId,
         direction: def.direction,
-        entries: res.entries,
+        entries: res.entries.map((e) => ({
+          ...e,
+          unit: normalizePercentUnit(e.unit, res.indicator!.title || def.title),
+        })),
       });
     }
   }
@@ -1007,7 +1034,7 @@ export function getOverviewPayload(): EconomiaOverviewPayload {
     return {
       indicatorId: m.indicatorId,
       label: m.label,
-      unit: ind?.unit ?? null,
+      unit: normalizePercentUnit(ind?.unit ?? null, m.label),
       providerName: ind?.providerName ?? 'World Bank',
       description: m.description,
     };
@@ -1019,9 +1046,9 @@ export function getOverviewPayload(): EconomiaOverviewPayload {
     'india',
     'germany',
     'japan',
-    'united-kingdom',
-    'brazil',
     'australia',
+    'brazil',
+    'south-africa',
   ]);
   const featuredEconomies = listCountries({ entityType: 'countries', sortBy: 'gdp' })
     .filter((c) => featuredSlugs.has(c.slug))
@@ -1044,7 +1071,7 @@ export function getOverviewPayload(): EconomiaOverviewPayload {
       'Economia separates sovereign countries, territories, and regional/world aggregates. Missing values indicate unreported observations and are never replaced with zero.',
   };
 
-  setCache('overview_v2', payload, 60_000);
+  setCache('overview_v3', payload, 60_000);
   return payload;
 }
 

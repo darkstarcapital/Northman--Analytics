@@ -2703,7 +2703,7 @@ export function getRankingRows(
     if (regionFilter) args.push(regionFilter);
     rawEntries = db
       .prepare(`
-        SELECT e.id AS entity_id, e.slug AS entity_slug, e.name AS entity_name,
+        SELECT e.id AS entity_id, e.slug AS entity_slug, e.name AS entity_name, e.entity_type,
                e.iso3, e.flag_emoji, e.region, o.value_num AS value, o.period, o.unit, o.status_flag
         FROM economia_observations o
         JOIN economia_entities e ON e.id = o.entity_id
@@ -2721,7 +2721,7 @@ export function getRankingRows(
     if (regionFilter) args.push(regionFilter);
     rawEntries = db
       .prepare(`
-        SELECT e.id AS entity_id, e.slug AS entity_slug, e.name AS entity_name,
+        SELECT e.id AS entity_id, e.slug AS entity_slug, e.name AS entity_name, e.entity_type,
                e.iso3, e.flag_emoji, e.region, s.latest_value AS value, s.latest_period AS period, s.unit,
                COALESCE((SELECT o.status_flag FROM economia_observations o WHERE o.series_id = s.id AND o.period = s.latest_period LIMIT 1), 'official') AS status_flag
         FROM economia_series s
@@ -2782,10 +2782,21 @@ export function getRankingRows(
     }
   }
 
+  const titleLower = indicator.title.toLowerCase();
+  const titleImpliesPercent =
+    titleLower.includes('(%)') ||
+    titleLower.includes('(% of') ||
+    titleLower.includes('annual %') ||
+    titleLower.includes('percent');
+
   const entries: EconomiaLeaderEntry[] = rawEntries.slice(0, limit).map((r, idx) => {
     const entityId = String(r.entity_id);
     const rank = idx + 1;
     const prev = prevRankMap.get(entityId);
+    const rawUnit = (r.unit as string | null) ?? indicator.unit;
+    const unitIsQualifier =
+      !rawUnit || /^(modeled|modelled|estimate)/i.test(rawUnit.trim());
+    const resolvedUnit = unitIsQualifier && titleImpliesPercent ? '%' : rawUnit;
     return {
       rank,
       entityId,
@@ -2796,12 +2807,13 @@ export function getRankingRows(
       region: (r.region as string | null) ?? null,
       value: Number(r.value),
       period: String(r.period),
-      unit: (r.unit as string | null) ?? indicator.unit,
+      unit: resolvedUnit,
       statusFlag: String(r.status_flag ?? 'official'),
       previousRank: prev ? prev.rank : null,
       rankChange: prev ? prev.rank - rank : null,
       previousValue: prev ? prev.value : null,
       previousPeriod: prev ? prev.period : null,
+      entityType: (r.entity_type as EconomiaEntityType) ?? 'country',
     };
   });
 
@@ -2896,8 +2908,18 @@ export function listDevelopments(
   if (filters?.excludeInternalSync) {
     where.push("d.id NOT LIKE 'dev:discovery:%'");
     where.push("d.id NOT LIKE 'dev:ingest:%'");
+    where.push("d.id NOT LIKE 'dev:campaign:%'");
     where.push("LOWER(d.title) NOT LIKE '%catalogue synchronized%'");
     where.push("LOWER(d.title) NOT LIKE '%macro series updated%'");
+    where.push("LOWER(d.title) NOT LIKE '%metadata records%'");
+    where.push("LOWER(d.title) NOT LIKE '%stopped_by_memory_limit%'");
+    where.push("LOWER(d.title) NOT LIKE '%stopped_by_storage_limit%'");
+    where.push("LOWER(d.title) NOT LIKE '%master core campaign%'");
+    where.push("LOWER(d.title) NOT LIKE '%master extended campaign%'");
+    where.push("LOWER(d.title) NOT LIKE '%master universal campaign%'");
+    where.push("LOWER(d.summary) NOT LIKE '%stopped_by_memory_limit%'");
+    where.push("LOWER(d.summary) NOT LIKE '%stopped_by_storage_limit%'");
+    where.push("LOWER(d.summary) NOT LIKE '%metadata records%'");
   }
 
   const sql = `

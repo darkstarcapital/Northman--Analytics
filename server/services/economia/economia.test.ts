@@ -33,10 +33,12 @@ import {
   closeEconomiaDb,
   getEconomiaStorageStats,
   getGlobalTotals,
+  getRankingRows,
   getRelatedIndicators,
   getSeriesById,
   getSeriesObservations,
   isTemporaryDirectoryPath,
+  listDevelopments,
   upsertDevelopment,
   upsertEntities,
   upsertIndicators,
@@ -1459,4 +1461,166 @@ test('Master Transformation: historical World Atlas, Rankings rankChange, Overvi
     assert.ok(typeof first.availabilityLabel === 'string');
   });
 });
+
+test('Overview data hygiene: unemployment % unit inference, ETL log exclusion, ranking entityType, and map labels', async () => {
+  const uemMeta = mapWorldBankIndicatorRow({
+    id: 'SL.UEM.TOTL.ZS',
+    name: 'Unemployment, total (% of total labor force) (modeled ILO estimate)',
+    unit: '',
+    source: { id: '2', value: 'World Development Indicators' },
+    sourceNote: 'Modeled ILO estimate.',
+    sourceOrganization: 'International Labour Organization',
+    topics: [{ id: '10', value: 'Social Protection & Labor' }],
+  });
+  assert.ok(uemMeta);
+  assert.match(uemMeta.unit ?? '', /%/);
+  assert.doesNotMatch(uemMeta.unit ?? '', /modeled ilo estimate/i);
+
+  await withTempEconomiaDb(async () => {
+    upsertEntities([
+      {
+        id: 'cym',
+        slug: 'cayman-islands',
+        name: 'Cayman Islands',
+        iso2: 'KY',
+        iso3: 'CYM',
+        isoNumeric: '136',
+        m49Code: null,
+        region: 'Latin America & Caribbean',
+        subregion: null,
+        incomeLevel: 'High income',
+        capital: 'George Town',
+        currencyCode: 'KYD',
+        currencyName: 'Cayman Islands dollar',
+        flagEmoji: '🇰🇾',
+        entityType: 'territory',
+        alternateNames: [],
+        sourceKey: 'world_bank',
+        sourceCode: 'CYM',
+      },
+    ]);
+
+    // Simulate legacy DB row where unit was stored as 'modeled ILO estimate'
+    upsertIndicators([
+      {
+        ...uemMeta,
+        unit: 'modeled ILO estimate',
+      },
+    ]);
+
+    upsertObservationBatches([
+      {
+        series: {
+          id: 'world_bank:SL.UEM.TOTL.ZS:aus',
+          indicatorId: 'world_bank:SL.UEM.TOTL.ZS',
+          entityId: 'aus',
+          providerId: 'world_bank',
+          sourceSeriesId: 'SL.UEM.TOTL.ZS:aus',
+          title: 'Unemployment — Australia',
+          frequency: 'Annual',
+          unit: 'modeled ILO estimate',
+          currency: null,
+          seasonalAdjustment: null,
+          methodology: null,
+          dimensions: {},
+          rightsClassification: 'open_redistribution',
+          canExport: true,
+          attributionText: 'World Bank',
+        },
+        observations: [
+          {
+            period: '2024',
+            periodSort: 20240000,
+            valueNum: 4.1,
+            valueText: null,
+            unit: 'modeled ILO estimate',
+            currency: null,
+            statusFlag: 'official',
+            obsFlags: null,
+            publicationDate: null,
+            vintageId: 'latest',
+          },
+        ],
+      },
+      {
+        series: {
+          id: 'world_bank:SL.UEM.TOTL.ZS:cym',
+          indicatorId: 'world_bank:SL.UEM.TOTL.ZS',
+          entityId: 'cym',
+          providerId: 'world_bank',
+          sourceSeriesId: 'SL.UEM.TOTL.ZS:cym',
+          title: 'Unemployment — Cayman Islands',
+          frequency: 'Annual',
+          unit: 'modeled ILO estimate',
+          currency: null,
+          seasonalAdjustment: null,
+          methodology: null,
+          dimensions: {},
+          rightsClassification: 'open_redistribution',
+          canExport: true,
+          attributionText: 'World Bank',
+        },
+        observations: [
+          {
+            period: '2016',
+            periodSort: 20160000,
+            valueNum: 3.4,
+            valueText: null,
+            unit: 'modeled ILO estimate',
+            currency: null,
+            statusFlag: 'official',
+            obsFlags: null,
+            publicationDate: null,
+            vintageId: 'latest',
+          },
+        ],
+      },
+    ]);
+
+    const rankRes = getRankingRows('world_bank:SL.UEM.TOTL.ZS', { direction: 'asc', limit: 10 });
+    assert.equal(rankRes.entries.length, 2);
+    assert.equal(rankRes.entries[0]?.entitySlug, 'cayman-islands');
+    assert.equal(rankRes.entries[0]?.entityType, 'territory');
+    assert.equal(rankRes.entries[0]?.unit, '%');
+    assert.equal(rankRes.entries[1]?.entitySlug, 'australia');
+    assert.equal(rankRes.entries[1]?.entityType, 'country');
+    assert.equal(rankRes.entries[1]?.unit, '%');
+
+    // Internal campaign / memory limit / metadata sync logs must never leak into public feed
+    upsertDevelopment({
+      id: 'dev:campaign:core-123',
+      providerId: 'world_bank',
+      kind: 'statistical_release',
+      title: 'Master core campaign stopped_by_memory_limit (RSS 412 MB)',
+      summary: 'Synced 120 metadata records before pause',
+      categoryId: null,
+      referencePeriod: null,
+      eventDate: new Date().toISOString(),
+      sourceUrl: null,
+      entitySlug: null,
+    });
+    upsertDevelopment({
+      id: 'dev:meta:world_bank:456',
+      providerId: 'world_bank',
+      kind: 'statistical_release',
+      title: 'Quarterly catalogue refresh',
+      summary: 'Updated 120 metadata records for indicators',
+      categoryId: null,
+      referencePeriod: null,
+      eventDate: new Date().toISOString(),
+      sourceUrl: null,
+      entitySlug: null,
+    });
+
+    const publicDevs = listDevelopments(20, { excludeInternalSync: true });
+    assert.equal(publicDevs.length, 0);
+
+    const overview = getOverviewPayload();
+    const gdpMap = overview.mapIndicators.find((m) => m.indicatorId === 'world_bank:NY.GDP.MKTP.CD');
+    const exportsMap = overview.mapIndicators.find((m) => m.indicatorId === 'world_bank:NE.EXP.GNFS.ZS');
+    assert.equal(gdpMap?.label, 'GDP (current US$)');
+    assert.ok(exportsMap, 'Expected Trade / Exports (% of GDP) in mapIndicators');
+  });
+});
+
 

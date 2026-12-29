@@ -56,9 +56,17 @@ export const WORLD_BANK_META: EconomiaProviderMeta = {
 };
 
 function inferUnitFromTitle(title: string): string | null {
-  const m = title.match(/\(([^)]{1,45})\)\s*$/);
-  if (!m) return null;
-  return m[1].trim();
+  const matches = [...title.matchAll(/\(([^)]{1,60})\)/g)];
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    const candidate = matches[i][1].trim();
+    if (!candidate) continue;
+    // Skip methodological suffixes such as "(modeled ILO estimate)" or "(projected)"
+    if (/^(modeled|modelled|estimate|estimated|ilo estimate|projected|preliminary|provisional)/i.test(candidate)) {
+      continue;
+    }
+    return candidate;
+  }
+  return null;
 }
 
 function inferFrequencyFromIdOrText(sourceId: string, text: string): string {

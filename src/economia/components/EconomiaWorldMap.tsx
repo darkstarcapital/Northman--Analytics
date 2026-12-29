@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { ArrowRight, Minus, Plus, RotateCcw, X } from 'lucide-react';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { FeatureCollection, Geometry, Position } from 'geojson';
@@ -19,8 +20,8 @@ interface EconomiaWorldMapProps {
 
 const VIEW_W = 960;
 const VIEW_H = 460;
+const ZOOM_LEVELS = [1, 1.5, 2.25, 3.25];
 
-// Clean lightweight projection (excludes Antarctica < -58° for balanced editorial framing)
 function projectPoint(lon: number, lat: number): [number, number] {
   const clampedLat = Math.max(-58, Math.min(83, lat));
   const x = ((lon + 180) / 360) * VIEW_W;
@@ -57,11 +58,11 @@ function geometryToPath(geom: Geometry): string {
   return '';
 }
 
-const COLOR_STOPS = ['#dbe7fb', '#adc6f6', '#769eef', '#356ae6', '#1e46b3'];
+const COLOR_STOPS = ['#dbeafe', '#93c5fd', '#60a5fa', '#2563eb', '#1e40af'];
 
 function getChoroplethColor(value: number | null, min: number | null, max: number | null, useLog: boolean): string {
   if (value === null || !Number.isFinite(value) || min === null || max === null || max <= min) {
-    return '#E4EAF1';
+    return '#e2e8f0';
   }
   let t = 0;
   if (useLog && min > 0 && value > 0) {
@@ -74,6 +75,25 @@ function getChoroplethColor(value: number | null, min: number | null, max: numbe
   return COLOR_STOPS[idx];
 }
 
+function getShortMetricLabel(indicatorId: string, fullLabel: string): string {
+  const id = indicatorId.toUpperCase();
+  if (id.includes('NY.GDP.MKTP.CD')) return 'GDP';
+  if (id.includes('NY.GDP.MKTP.KD.ZG')) return 'Growth';
+  if (id.includes('NY.GDP.PCAP')) return 'GDP/Cap';
+  if (id.includes('FP.CPI.TOTL.ZG')) return 'Inflation';
+  if (id.includes('SL.UEM.TOTL.ZS')) return 'Unemployment';
+  if (id.includes('NE.EXP.GNFS.ZS')) return 'Trade';
+  if (id.includes('SP.POP.TOTL')) return 'Population';
+  if (id.includes('SP.DYN.LE00')) return 'Life Exp.';
+  if (id.includes('EG.FEC.RNEW')) return 'Renewables';
+  return fullLabel.split('(')[0].trim().slice(0, 14);
+}
+
+function isAscendingRankIndicator(indicatorId: string): boolean {
+  const id = indicatorId.toUpperCase();
+  return id.includes('SL.UEM') || id.includes('FP.CPI');
+}
+
 export function EconomiaWorldMap({
   payload,
   loading = false,
@@ -83,8 +103,8 @@ export function EconomiaWorldMap({
   onPeriodChange,
   indicatorOptions,
 }: EconomiaWorldMapProps) {
-  const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
+  const [zoomIdx, setZoomIdx] = useState(0);
   const [hovered, setHovered] = useState<{
     isoNumeric: string;
     name: string;
@@ -93,6 +113,13 @@ export function EconomiaWorldMap({
     y: number;
     containerW: number;
   } | null>(null);
+  const [selectedCountry, setSelectedCountry] = useState<{
+    isoNumeric: string;
+    name: string;
+    datum?: EconomiaWorldMapDatum;
+  } | null>(null);
+
+  const zoom = ZOOM_LEVELS[zoomIdx];
 
   const features = useMemo(() => {
     const topo = worldAtlas as unknown as Topology<{ countries: GeometryCollection<{ name?: string }> }>;
@@ -116,6 +143,20 @@ export function EconomiaWorldMap({
     return map;
   }, [payload]);
 
+  const rankByEntityId = useMemo(() => {
+    const ranks = new Map<string, number>();
+    if (!payload?.data?.length) return ranks;
+    const valid = payload.data.filter(
+      (d) => d.value !== null && d.value !== undefined && Number.isFinite(d.value)
+    );
+    const asc = isAscendingRankIndicator(selectedIndicatorId);
+    valid.sort((a, b) => (asc ? (a.value as number) - (b.value as number) : (b.value as number) - (a.value as number)));
+    valid.forEach((d, idx) => {
+      ranks.set(d.entityId, idx + 1);
+    });
+    return ranks;
+  }, [payload, selectedIndicatorId]);
+
   const useLogScale = useMemo(() => {
     if (!payload || payload.min === null || payload.max === null) return false;
     return payload.min > 0 && payload.max / payload.min > 100;
@@ -132,24 +173,37 @@ export function EconomiaWorldMap({
     return availablePeriodsAsc.indexOf(selectedPeriod);
   }, [availablePeriodsAsc, selectedPeriod]);
 
+  const latestRefYear = useMemo(() => {
+    const parsed = Number(payload?.referencePeriod?.slice(0, 4));
+    return Number.isFinite(parsed) && parsed > 1900 ? parsed : new Date().getFullYear();
+  }, [payload?.referencePeriod]);
+
   const tooltipLeft = hovered
-    ? Math.max(8, Math.min(hovered.x + 14, Math.max(8, hovered.containerW - 238)))
+    ? Math.max(8, Math.min(hovered.x + 14, Math.max(8, hovered.containerW - 232)))
     : 0;
 
+  const headingTitle = payload?.indicator?.title ?? 'GDP (current US$)';
+  const selectedRank = selectedCountry?.datum ? rankByEntityId.get(selectedCountry.datum.entityId) : undefined;
+  const hoveredRank = hovered?.datum ? rankByEntityId.get(hovered.datum.entityId) : undefined;
+  const isSelectedStale =
+    selectedCountry?.datum?.period &&
+    Number(selectedCountry.datum.period.slice(0, 4)) < latestRefYear - 2;
+
   return (
-    <div className="eco-card p-4 sm:p-6">
-      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-4">
+    <div id="world-atlas" className="eco-card p-4 sm:p-5 scroll-mt-16 flex flex-col">
+      {/* Header Row */}
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <span
-              className="text-[11px] font-semibold uppercase tracking-[0.08em]"
+              className="text-[11px] font-semibold uppercase tracking-[0.06em]"
               style={{ color: 'var(--eco-cobalt)' }}
             >
               Interactive World Atlas
             </span>
             {payload?.indicator && (
               <EcoDataInfoButton
-                title={payload.indicator.title}
+                title={headingTitle}
                 providerName={payload.indicator.providerName}
                 unit={payload.indicator.unit}
                 period={payload.referencePeriod}
@@ -159,58 +213,304 @@ export function EconomiaWorldMap({
               />
             )}
           </div>
-          <h2 className="mt-0.5 text-lg font-semibold tracking-[-0.015em]" style={{ color: 'var(--eco-ink)' }}>
-            {payload?.indicator?.title ?? 'Global Macroeconomic Choropleth'}
+          <h2
+            className="mt-0.5 text-base sm:text-lg font-semibold tracking-[-0.015em] leading-snug"
+            style={{ color: 'var(--eco-ink)' }}
+          >
+            {headingTitle}
           </h2>
-          <p className="mt-0.5 text-xs" style={{ color: 'var(--eco-muted)' }}>
+          <p className="mt-0.5 text-xs eco-num" style={{ color: 'var(--eco-muted)' }}>
             {payload
-              ? `${payload.countriesWithData} of ${payload.countriesTotal} economies reporting${payload.referencePeriod ? ` · ${selectedPeriod === 'latest' ? 'Mostly ' : 'Period '}${payload.referencePeriod}` : ''} · Select any country to open its profile.`
-              : 'Select an indicator to inspect global distribution.'}
+              ? `${payload.countriesWithData} reporting economies${payload.referencePeriod ? ` · ${selectedPeriod === 'latest' ? 'Ref ' : ''}${payload.referencePeriod}` : ''}`
+              : 'Tap any country to inspect its profile.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {onPeriodChange && payload?.availablePeriods && payload.availablePeriods.length > 0 && (
           <select
-            aria-label="Select world map indicator"
-            value={selectedIndicatorId}
-            onChange={(e) => onIndicatorChange(e.target.value)}
-            className="eco-input h-9 px-3 text-xs font-medium min-w-[200px] cursor-pointer"
+            aria-label="Select world map reference period"
+            value={selectedPeriod}
+            onChange={(e) => onPeriodChange(e.target.value)}
+            className="eco-input h-9 px-2.5 text-xs font-medium eco-num shrink-0 cursor-pointer rounded-lg"
           >
-            {indicatorOptions.map((opt) => (
-              <option key={opt.indicatorId} value={opt.indicatorId}>
-                {opt.label}
+            <option value="latest">Latest</option>
+            {payload.availablePeriods.map((p) => (
+              <option key={p} value={p}>
+                {p}
               </option>
             ))}
           </select>
-
-          {onPeriodChange && payload?.availablePeriods && payload.availablePeriods.length > 0 && (
-            <select
-              aria-label="Select world map reference period"
-              value={selectedPeriod}
-              onChange={(e) => onPeriodChange(e.target.value)}
-              className="eco-input h-9 px-3 text-xs font-medium eco-num cursor-pointer"
-            >
-              <option value="latest">Latest reported</option>
-              {payload.availablePeriods.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+        )}
       </div>
 
-      {/* Optional Historical Year Slider (real persisted periods only) */}
+      {/* Horizontally Scrollable Metric Pill Toggles */}
+      <div
+        role="tablist"
+        aria-label="Atlas indicator selector"
+        className="mt-3.5 flex items-center gap-1.5 overflow-x-auto eco-no-scrollbar pb-0.5"
+      >
+        {indicatorOptions.map((opt) => {
+          const active = opt.indicatorId === selectedIndicatorId;
+          return (
+            <button
+              key={opt.indicatorId}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                setSelectedCountry(null);
+                onIndicatorChange(opt.indicatorId);
+              }}
+              className={`inline-flex items-center justify-center rounded-full px-3.5 min-h-[36px] text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
+                active
+                  ? 'bg-[#2563eb] text-white border-[#2563eb]'
+                  : 'bg-white text-[#475569] border-[#e2e8f0] hover:border-[#cbd5e1] hover:text-[#0f172a]'
+              }`}
+            >
+              {getShortMetricLabel(opt.indicatorId, opt.label)}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Map Surface with Zoom Controls & Scrollable Pan Container */}
+      <div
+        ref={containerRef}
+        className="relative mt-3 w-full rounded-xl border overflow-hidden"
+        style={{ backgroundColor: '#f1f5f9', borderColor: 'var(--eco-border)' }}
+        onMouseLeave={() => setHovered(null)}
+      >
+        {/* Zoom Controls */}
+        <div className="absolute top-2.5 right-2.5 z-20 flex flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => setZoomIdx((i) => Math.min(ZOOM_LEVELS.length - 1, i + 1))}
+            disabled={zoomIdx >= ZOOM_LEVELS.length - 1}
+            aria-label="Zoom in map"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border bg-white/95 text-[#0f172a] shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white"
+            style={{ borderColor: 'var(--eco-border)' }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoomIdx((i) => Math.max(0, i - 1))}
+            disabled={zoomIdx <= 0}
+            aria-label="Zoom out map"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border bg-white/95 text-[#0f172a] shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white"
+            style={{ borderColor: 'var(--eco-border)' }}
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          {zoomIdx > 0 && (
+            <button
+              type="button"
+              onClick={() => setZoomIdx(0)}
+              aria-label="Reset map zoom"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border bg-white/95 text-[#2563eb] shadow-xs cursor-pointer hover:bg-white"
+              style={{ borderColor: 'var(--eco-border)' }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {loading && (
+          <div
+            className="absolute inset-0 z-10 flex items-center justify-center backdrop-blur-[1px]"
+            style={{ backgroundColor: 'rgba(248, 250, 252, 0.76)' }}
+          >
+            <div className="rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold border shadow-xs" style={{ color: 'var(--eco-cobalt)', borderColor: 'var(--eco-border)' }}>
+              Updating atlas...
+            </div>
+          </div>
+        )}
+
+        <div className={zoom > 1 ? 'overflow-auto max-h-[340px] sm:max-h-[420px]' : 'overflow-hidden'}>
+          <svg
+            viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+            style={{ width: `${zoom * 100}%`, minWidth: zoom > 1 ? `${zoom * 100}%` : '100%' }}
+            className="h-auto block select-none transition-[width] duration-200"
+            role="img"
+            aria-label={headingTitle}
+          >
+            {[-30, 0, 30, 60].map((lat) => {
+              const [, y] = projectPoint(0, lat);
+              return (
+                <line
+                  key={lat}
+                  x1="0"
+                  y1={y}
+                  x2={VIEW_W}
+                  y2={y}
+                  stroke="#e2e8f0"
+                  strokeWidth="0.7"
+                  strokeDasharray={lat === 0 ? '4 4' : '2 5'}
+                />
+              );
+            })}
+
+            {features.map((f) => {
+              const datum = dataByNumeric.get(f.isoNumeric);
+              const hasVal = datum?.value !== null && datum?.value !== undefined && Number.isFinite(datum.value);
+              const fill = getChoroplethColor(
+                hasVal ? datum!.value : null,
+                payload?.min ?? null,
+                payload?.max ?? null,
+                useLogScale
+              );
+              const isSelected = selectedCountry?.isoNumeric === f.isoNumeric;
+              const isHovered = hovered?.isoNumeric === f.isoNumeric;
+              return (
+                <path
+                  key={f.isoNumeric}
+                  d={f.path}
+                  fill={fill}
+                  stroke={isSelected || isHovered ? '#0f172a' : '#ffffff'}
+                  strokeWidth={isSelected ? 1.5 : isHovered ? 1.15 : 0.45}
+                  className={datum?.slug ? 'cursor-pointer transition-opacity' : 'transition-opacity'}
+                  onMouseMove={(e) => {
+                    const box = containerRef.current?.getBoundingClientRect();
+                    if (!box) return;
+                    setHovered({
+                      isoNumeric: f.isoNumeric,
+                      name: datum?.name ?? f.name,
+                      datum,
+                      x: e.clientX - box.left,
+                      y: e.clientY - box.top,
+                      containerW: box.width,
+                    });
+                  }}
+                  onClick={() => {
+                    setSelectedCountry({
+                      isoNumeric: f.isoNumeric,
+                      name: datum?.name ?? f.name,
+                      datum,
+                    });
+                  }}
+                />
+              );
+            })}
+          </svg>
+        </div>
+
+        {/* Desktop Hover Tooltip */}
+        {hovered && !selectedCountry && (
+          <div
+            className="hidden md:block pointer-events-none absolute z-20 rounded-xl border px-3 py-2 shadow-md w-[220px]"
+            style={{
+              left: tooltipLeft,
+              top: Math.max(8, hovered.y - 72),
+              backgroundColor: 'rgba(255,255,255,0.97)',
+              borderColor: 'var(--eco-border-strong)',
+            }}
+          >
+            <div className="text-xs font-semibold flex items-center justify-between gap-2" style={{ color: 'var(--eco-ink)' }}>
+              <span className="flex items-center gap-1.5 truncate">
+                {hovered.datum?.flagEmoji && <span>{hovered.datum.flagEmoji}</span>}
+                <span className="truncate">{hovered.name}</span>
+              </span>
+              {hoveredRank && (
+                <span className="text-[11px] font-semibold eco-num shrink-0" style={{ color: 'var(--eco-muted)' }}>
+                  #{hoveredRank}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 flex items-baseline justify-between gap-2 eco-num">
+              <span
+                className="text-sm font-bold"
+                style={{
+                  color:
+                    hovered.datum?.value !== null && hovered.datum?.value !== undefined
+                      ? 'var(--eco-cobalt)'
+                      : 'var(--eco-muted)',
+                }}
+              >
+                {hovered.datum?.value !== null && hovered.datum?.value !== undefined
+                  ? formatEcoValue(hovered.datum.value, payload?.indicator?.unit, true, headingTitle)
+                  : 'No data'}
+              </span>
+              {hovered.datum?.period && (
+                <span className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>
+                  {hovered.datum.period}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Selected Country Floating Preview Bar (mobile tap + desktop click) */}
+        {selectedCountry && (
+          <div
+            className="absolute inset-x-2.5 bottom-2.5 z-30 rounded-xl border bg-white/98 backdrop-blur-sm px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2.5"
+            style={{ borderColor: 'var(--eco-border-strong)' }}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {selectedCountry.datum?.flagEmoji && (
+                  <span className="text-base shrink-0">{selectedCountry.datum.flagEmoji}</span>
+                )}
+                <span className="text-sm font-semibold truncate" style={{ color: 'var(--eco-ink)' }}>
+                  {selectedCountry.name}
+                </span>
+                {selectedRank && (
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold eco-num shrink-0"
+                    style={{ backgroundColor: 'var(--eco-surface-alt)', color: 'var(--eco-ink-soft)' }}
+                  >
+                    #{selectedRank}
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 flex items-center gap-2 text-xs eco-num">
+                <span className="font-bold" style={{ color: 'var(--eco-cobalt)' }}>
+                  {selectedCountry.datum?.value !== null && selectedCountry.datum?.value !== undefined
+                    ? formatEcoValue(selectedCountry.datum.value, payload?.indicator?.unit, true, headingTitle)
+                    : 'Not reported'}
+                </span>
+                {selectedCountry.datum?.period && (
+                  <span
+                    className={isSelectedStale ? 'rounded px-1.5 py-0.5 text-[10.5px] font-semibold' : 'text-[11px]'}
+                    style={
+                      isSelectedStale
+                        ? { backgroundColor: 'var(--eco-amber-soft)', color: 'var(--eco-amber)' }
+                        : { color: 'var(--eco-muted)' }
+                    }
+                  >
+                    {selectedCountry.datum.period}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {selectedCountry.datum?.slug && (
+                <Link
+                  to={`/economia/countries/${selectedCountry.datum.slug}`}
+                  className="inline-flex items-center gap-1 rounded-lg px-3 min-h-[36px] text-xs font-semibold text-white bg-[#2563eb] hover:bg-[#1d4ed8] whitespace-nowrap"
+                >
+                  <span>View profile</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedCountry(null)}
+                aria-label="Close country preview"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[#f1f5f9] cursor-pointer"
+                style={{ color: 'var(--eco-muted)' }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Compact Historical Year Slider */}
       {onPeriodChange && availablePeriodsAsc.length >= 2 && (
-        <div
-          className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border px-3.5 py-2 text-xs"
-          style={{ backgroundColor: 'var(--eco-bg)', borderColor: 'var(--eco-border)' }}
-        >
-          <span className="text-[11px] font-medium whitespace-nowrap" style={{ color: 'var(--eco-ink-soft)' }}>
-            Historical year
-          </span>
-          <span className="text-[11px] eco-num" style={{ color: 'var(--eco-muted)' }}>
+        <div className="mt-3 flex items-center gap-2.5 text-xs">
+          <span className="text-[11px] eco-num shrink-0" style={{ color: 'var(--eco-muted)' }}>
             {availablePeriodsAsc[0]}
           </span>
           <input
@@ -221,185 +521,42 @@ export function EconomiaWorldMap({
             step={1}
             value={sliderIndex >= 0 ? sliderIndex : availablePeriodsAsc.length - 1}
             onChange={(e) => {
-              const idx = Number(e.target.value);
-              const target = availablePeriodsAsc[idx];
+              const target = availablePeriodsAsc[Number(e.target.value)];
               if (target) onPeriodChange(target);
             }}
-            className="flex-1 min-w-[120px] accent-[#356AE6] cursor-pointer"
+            className="flex-1 min-w-0 accent-[#2563eb] cursor-pointer"
           />
-          <span className="text-[11px] eco-num font-semibold min-w-[44px] text-right" style={{ color: 'var(--eco-cobalt)' }}>
+          <span className="text-[11px] eco-num font-semibold shrink-0" style={{ color: 'var(--eco-cobalt)' }}>
             {selectedPeriod === 'latest'
               ? availablePeriodsAsc[availablePeriodsAsc.length - 1]
               : selectedPeriod}
           </span>
-          {selectedPeriod !== 'latest' && (
-            <button
-              type="button"
-              onClick={() => onPeriodChange('latest')}
-              className="text-[11px] font-medium hover:underline cursor-pointer"
-              style={{ color: 'var(--eco-cobalt)' }}
-            >
-              Latest
-            </button>
-          )}
         </div>
       )}
 
-      {/* SVG Map Surface */}
-      <div
-        ref={containerRef}
-        className="relative w-full overflow-hidden rounded-lg border"
-        style={{ backgroundColor: '#f2f6fb', borderColor: 'var(--eco-border)' }}
-        onMouseLeave={() => setHovered(null)}
-      >
-        {loading && (
-          <div
-            className="absolute inset-0 z-10 flex items-center justify-center backdrop-blur-[1px]"
-            style={{ backgroundColor: 'rgba(247, 249, 252, 0.72)' }}
-          >
-            <div className="text-xs font-semibold" style={{ color: 'var(--eco-cobalt)' }}>
-              Updating global atlas...
-            </div>
-          </div>
-        )}
-
-        <svg
-          viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-          className="w-full h-auto block select-none"
-          role="img"
-          aria-label={payload?.indicator?.title ?? 'Interactive world economic choropleth map'}
-        >
-          {[-30, 0, 30, 60].map((lat) => {
-            const [, y] = projectPoint(0, lat);
-            return (
-              <line
-                key={lat}
-                x1="0"
-                y1={y}
-                x2={VIEW_W}
-                y2={y}
-                stroke="#e0e8f2"
-                strokeWidth="0.7"
-                strokeDasharray={lat === 0 ? '4 4' : '2 5'}
-              />
-            );
-          })}
-
-          {features.map((f) => {
-            const datum = dataByNumeric.get(f.isoNumeric);
-            const hasVal = datum?.value !== null && datum?.value !== undefined && Number.isFinite(datum.value);
-            const fill = getChoroplethColor(
-              hasVal ? datum!.value : null,
-              payload?.min ?? null,
-              payload?.max ?? null,
-              useLogScale
-            );
-            const isActive = hovered?.isoNumeric === f.isoNumeric;
-            return (
-              <path
-                key={f.isoNumeric}
-                d={f.path}
-                fill={fill}
-                stroke={isActive ? '#14243A' : '#ffffff'}
-                strokeWidth={isActive ? 1.25 : 0.5}
-                className={datum?.slug ? 'cursor-pointer transition-opacity' : 'transition-opacity'}
-                onMouseMove={(e) => {
-                  const box = containerRef.current?.getBoundingClientRect();
-                  if (!box) return;
-                  setHovered({
-                    isoNumeric: f.isoNumeric,
-                    name: datum?.name ?? f.name,
-                    datum,
-                    x: e.clientX - box.left,
-                    y: e.clientY - box.top,
-                    containerW: box.width,
-                  });
-                }}
-                onClick={() => {
-                  if (datum?.slug) navigate(`/economia/countries/${datum.slug}`);
-                }}
-              />
-            );
-          })}
-        </svg>
-
-        {hovered && (
-          <div
-            className="pointer-events-none absolute z-20 rounded-lg border px-3 py-2 shadow-lg w-[224px]"
-            style={{
-              left: tooltipLeft,
-              top: Math.max(8, hovered.y - 68),
-              backgroundColor: 'rgba(255,255,255,0.97)',
-              borderColor: 'var(--eco-border-strong)',
-            }}
-          >
-            <div className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--eco-ink)' }}>
-              {hovered.datum?.flagEmoji && <span>{hovered.datum.flagEmoji}</span>}
-              <span className="truncate">{hovered.name}</span>
-            </div>
-            <div className="mt-1 flex items-baseline justify-between gap-2 eco-num">
-              <span
-                className="text-sm font-semibold"
-                style={{
-                  color:
-                    hovered.datum?.value !== null && hovered.datum?.value !== undefined
-                      ? 'var(--eco-cobalt)'
-                      : 'var(--eco-muted)',
-                }}
-              >
-                {hovered.datum?.value !== null && hovered.datum?.value !== undefined
-                  ? formatEcoValue(hovered.datum.value, payload?.indicator?.unit, false)
-                  : 'No published data'}
-              </span>
-              {hovered.datum?.period && (
-                <span className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>
-                  {hovered.datum.period}
-                </span>
-              )}
-            </div>
-            {hovered.datum?.slug && (
-              <div className="mt-0.5 text-[10px]" style={{ color: 'var(--eco-muted)' }}>
-                Click to open economy profile
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Legend & Coverage Note */}
-      <div className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[11.5px]">
-        <div className="flex flex-wrap items-center gap-2.5" style={{ color: 'var(--eco-ink-soft)' }}>
-          <span className="font-medium eco-num">
+      {/* Legend & Attribution */}
+      <div className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2" style={{ color: 'var(--eco-muted)' }}>
+          <span className="font-medium eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
             {payload?.min !== null && payload?.min !== undefined
-              ? formatEcoValue(payload.min, payload.indicator?.unit)
+              ? formatEcoValue(payload.min, payload.indicator?.unit, true, headingTitle)
               : 'Low'}
           </span>
           <div className="flex items-center gap-0.5" aria-hidden="true">
             {COLOR_STOPS.map((hex) => (
-              <span key={hex} className="h-2.5 w-7 rounded-[2px]" style={{ backgroundColor: hex }} />
+              <span key={hex} className="h-2 w-6 rounded-[2px]" style={{ backgroundColor: hex }} />
             ))}
           </div>
-          <span className="font-medium eco-num">
+          <span className="font-medium eco-num" style={{ color: 'var(--eco-ink-soft)' }}>
             {payload?.max !== null && payload?.max !== undefined
-              ? formatEcoValue(payload.max, payload.indicator?.unit)
+              ? formatEcoValue(payload.max, payload.indicator?.unit, true, headingTitle)
               : 'High'}
           </span>
-          <span className="inline-flex items-center gap-1.5 ml-2" style={{ color: 'var(--eco-muted)' }}>
-            <span className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: '#E4EAF1' }} />
-            <span>Missing / unreported</span>
-          </span>
-          {useLogScale && (
-            <span className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>
-              (log scale)
-            </span>
-          )}
+          {useLogScale && <span>· log scale</span>}
         </div>
-
-        {payload?.coverageNote && (
-          <div className="text-[11px] max-w-md sm:text-right" style={{ color: 'var(--eco-muted)' }}>
-            {payload.coverageNote}
-          </div>
-        )}
+        <div className="shrink-0" style={{ color: 'var(--eco-muted)' }}>
+          {payload?.indicator?.providerName ?? 'World Bank'} · {payload?.indicator?.licenseLabel ?? 'CC BY 4.0'}
+        </div>
       </div>
     </div>
   );
