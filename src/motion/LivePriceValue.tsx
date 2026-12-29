@@ -46,18 +46,63 @@ export function useValueChangeFlash(value: number | null | undefined): {
 
 /**
  * Illuminates ONLY the changed numeric value briefly (emerald up / red down)
- * on genuine data updates.
+ * on genuine data updates, with an optional smooth 550ms count-up on mount.
  */
 export function LivePriceValue({
   value,
   formatted,
   className,
+  countUp = false,
+  formatFn,
+  durationMs = 550,
 }: {
   value: number | null | undefined;
   formatted: string;
   className?: string;
+  countUp?: boolean;
+  formatFn?: (n: number) => string;
+  durationMs?: number;
 }) {
   const { direction, flashKey } = useValueChangeFlash(value);
+  const [animatedText, setAnimatedText] = useState<string | null>(null);
+  const hasCountedUpRef = useRef(false);
+
+  useEffect(() => {
+    if (!countUp || !formatFn || hasCountedUpRef.current) return;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return;
+    if (typeof window === 'undefined') return;
+
+    const prefersReduced =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
+      document.documentElement.getAttribute('data-reduced-motion') === 'true';
+    if (prefersReduced) {
+      hasCountedUpRef.current = true;
+      return;
+    }
+
+    hasCountedUpRef.current = true;
+    const startVal = value * 0.94;
+    const delta = value - startVal;
+    const startTime = performance.now();
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      if (t >= 1) {
+        setAnimatedText(null);
+      } else {
+        setAnimatedText(formatFn(startVal + delta * eased));
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [countUp, durationMs, formatFn, value]);
 
   return (
     <span
@@ -69,7 +114,7 @@ export function LivePriceValue({
         className
       )}
     >
-      {formatted}
+      {animatedText ?? formatted}
     </span>
   );
 }

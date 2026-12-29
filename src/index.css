@@ -609,8 +609,48 @@
 }
 
 .nm-ticker-container:hover .nm-ticker-track,
-.nm-ticker-container:focus-within .nm-ticker-track {
+.nm-ticker-container:focus-within .nm-ticker-track,
+.nm-ticker-container:active .nm-ticker-track,
+.nm-ticker-container.is-touch-paused .nm-ticker-track {
   animation-play-state: paused;
+}
+
+@keyframes nm-shimmer-slide {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.nm-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.nm-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(148, 163, 184, 0.14) 50%,
+    transparent 100%
+  );
+  animation: nm-shimmer-slide 1.45s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.dark .nm-shimmer::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(148, 163, 184, 0.09) 50%,
+    transparent 100%
+  );
 }
 
 /* Crisp ~1.08s NorthMan brand opening sequence (compositor-only, immediate logo visibility) */
@@ -912,11 +952,13 @@
   .nm-chart-reveal,
   .nm-price-flash-up,
   .nm-price-flash-down,
-  .nm-border-sweep::after {
+  .nm-border-sweep::after,
+  .nm-shimmer::after {
     animation: none !important;
   }
 
-  .nm-border-sweep::after {
+  .nm-border-sweep::after,
+  .nm-shimmer::after {
     display: none !important;
   }
 
@@ -951,11 +993,13 @@ html[data-reduced-motion="true"] .nm-working-dot,
 html[data-reduced-motion="true"] .nm-chart-reveal,
 html[data-reduced-motion="true"] .nm-price-flash-up,
 html[data-reduced-motion="true"] .nm-price-flash-down,
-html[data-reduced-motion="true"] .nm-border-sweep::after {
+html[data-reduced-motion="true"] .nm-border-sweep::after,
+html[data-reduced-motion="true"] .nm-shimmer::after {
   animation: none !important;
 }
 
-html[data-reduced-motion="true"] .nm-border-sweep::after {
+html[data-reduced-motion="true"] .nm-border-sweep::after,
+html[data-reduced-motion="true"] .nm-shimmer::after {
   display: none !important;
 }
 

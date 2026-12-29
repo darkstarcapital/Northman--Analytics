@@ -173,9 +173,17 @@ export function AutoScrollingNews({
         }}
       >
         {windowArticles.map((item, idx) => {
-          const cleanTags = item.tags.filter(
-            (t) => t.toLowerCase() !== item.category.toLowerCase()
-          ).slice(0, 2);
+          const catLower = item.category.toLowerCase();
+          const sourceLower = item.source.toLowerCase();
+          const cleanTags = item.tags
+            .filter((t) => {
+              const tl = t.trim().toLowerCase();
+              if (!tl) return false;
+              if (tl === catLower || tl === sourceLower) return false;
+              if (catLower.includes(tl) || sourceLower.includes(tl)) return false;
+              return true;
+            })
+            .slice(0, 2);
 
           return (
             <a
@@ -191,7 +199,7 @@ export function AutoScrollingNews({
                 compact ? 'py-3 px-0.5 active:bg-nm-bg-elevated' : 'py-4 hover:bg-nm-bg-elevated/40 px-1 -mx-1 rounded-xs'
               )}
             >
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-nm-text-muted">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-nm-text-muted dark:text-slate-400">
                 <span className="font-medium text-nm-blue">{item.category}</span>
                 <span aria-hidden="true">·</span>
                 <span>{item.source}</span>
@@ -202,7 +210,7 @@ export function AutoScrollingNews({
                 {cleanTags.length > 0 && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-nm-text-secondary truncate max-w-[140px]">
+                    <span className="text-nm-text-secondary dark:text-slate-300 truncate max-w-[140px]">
                       {cleanTags.join(' · ')}
                     </span>
                   </>

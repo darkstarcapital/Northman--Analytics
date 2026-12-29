@@ -34,46 +34,71 @@ function stripHtml(raw: unknown): string {
     .trim();
 }
 
-function classifyArticle(
+const BROKERAGE_MENTION_RE =
+  /\b(?:motilal\s+oswal|goldman\s+sachs|morgan\s+stanley|j\.?p\.?\s*morgan|jefferies|nomura|kotak\s+(?:securities|institutional)|icici\s+(?:direct|securities)|hdfc\s+securities|axis\s+(?:capital|securities)|sbi\s+(?:caps|securities)|clsa|ubs|citigroup|citi|hsbc\s+research|macquarie|bernstein|nirmal\s+bang|emkay|jm\s+financial|prabhudas\s+lilladher|antique\s+stock|elara\s+capital|nuvama)\b/gi;
+
+export function classifyArticle(
   title: string,
   summary: string,
   fallback: Exclude<NewsCategory, 'All'>
 ): { category: Exclude<NewsCategory, 'All'>; tags: string[] } {
-  const text = `${title} ${summary}`.toLowerCase();
+  const rawCombined = `${title} ${summary}`;
+  const strippedCombined = rawCombined.replace(BROKERAGE_MENTION_RE, ' ');
+  const text = strippedCombined.toLowerCase();
   const tags: string[] = [];
 
-  if (/\b(hal|bel|bdl|mazagon|cochin|defence|defense|fighter|missile|radar)\b/.test(text)) {
+  const hasDefenseAcronym = /\b(?:HAL|BEL|BDL|BEML|GRSE)\b/.test(strippedCombined);
+  const hasDefensePhrase =
+    /\b(?:hindustan aeronautics|bharat electronics|bharat dynamics|mazagon dock|cochin shipyard|defence|defense|fighter jet|missile|radar|aerospace|shipbuilding|ordnance|tejas|brahmos|artillery|armoured)\b/.test(
+      text
+    );
+  const hasDefense = hasDefenseAcronym || hasDefensePhrase;
+
+  const hasBanking =
+    /\b(?:hdfc bank|icici bank|state bank of india|sbi|kotak mahindra|axis bank|indusind bank|bank of baroda|pnb|canara bank|federal bank|idfc first|au small finance|nbfc|banking|bank stocks|private banks|psu banks|lenders|net interest|loan growth|deposit growth|npa)\b/.test(
+      text
+    );
+
+  if (hasDefense) {
     tags.push('Defense');
   }
-  if (/\b(hdfc|icici|sbi|kotak|axis|bank|nbfc|credit|deposit)\b/.test(text)) {
+  if (hasBanking) {
     tags.push('Banking');
   }
-  if (/\b(infosys|tcs|wipro|hcl|tech mahindra|it stocks|nifty it|software)\b/.test(text)) {
+  if (/\b(?:infosys|tcs|wipro|hcltech|hcl tech|tech mahindra|it stocks|nifty it|software services)\b/.test(text)) {
     tags.push('IT');
   }
-  if (/\b(rbi|sebi|fed|policy|rate|tariff|regulation|budget|ministry)\b/.test(text)) {
+  if (/\b(?:rbi|sebi|fed|policy|repo rate|tariff|regulation|budget|ministry)\b/.test(text)) {
     tags.push('Policy');
   }
-  if (/\b(nifty|sensex|bse|nse|ipo|fii|dii)\b/.test(text)) {
+  if (/\b(?:nifty|sensex|bse|nse|ipo|fii|dii)\b/.test(text)) {
     tags.push('NSE/BSE');
   }
 
   let category = fallback;
-  if (tags.includes('Defense') || tags.includes('Banking')) {
+  if (hasDefense || hasBanking) {
     category = 'Defense & Banking';
-  } else if (/\b(fed|wall street|nasdaq|s&p|us market|china|europe|global|oil|brent|gold)\b/.test(text)) {
+  } else if (/\b(?:fed|wall street|nasdaq|s&p|us market|china|europe|global|oil|brent|gold)\b/.test(text)) {
     category = 'Global Markets';
-  } else if (/\b(rbi|sebi|policy|regulation|gst|tax|monetary)\b/.test(text)) {
+  } else if (/\b(?:rbi|sebi|policy|regulation|gst|tax|monetary)\b/.test(text)) {
     category = 'Policy & Regulation';
-  } else if (/\b(gdp|inflation|cpi|wpi|fiscal|trade deficit|economy|macro)\b/.test(text)) {
+  } else if (/\b(?:gdp|inflation|cpi|wpi|fiscal|trade deficit|economy|macro)\b/.test(text)) {
     category = 'Economy';
-  } else if (tags.includes('IT') || /\b(sector|auto|pharma|metal|telecom)\b/.test(text)) {
+  } else if (tags.includes('IT') || /\b(?:sector|auto|pharma|metal|telecom)\b/.test(text)) {
     category = 'Sector News';
   }
 
+  const catLower = category.toLowerCase();
+  const dedupedTags = tags.filter((t) => {
+    const tl = t.toLowerCase();
+    if (tl === catLower) return false;
+    if (catLower.includes(tl)) return false;
+    return true;
+  });
+
   return {
     category,
-    tags: tags.length > 0 ? tags.slice(0, 3) : [category],
+    tags: dedupedTags.slice(0, 2),
   };
 }
 

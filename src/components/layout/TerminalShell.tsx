@@ -976,7 +976,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             'flex-1 w-full mx-auto',
             isAiRoute
               ? 'p-0 max-w-none lg:px-6 lg:py-4 lg:max-w-[1600px]'
-              : 'px-3 pt-2.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:px-6 lg:py-5 max-w-[1600px]'
+              : 'px-3 pt-2.5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:px-6 lg:py-5 max-w-[1600px]'
           )}
         >
           {isAiRoute ? (
@@ -1001,7 +1001,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             to="/"
             onClick={() => setDrawerOpen(false)}
             className={cn(
-              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px] active:scale-[0.97] motion-reduce:active:scale-100',
               isBottomHomeActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >
@@ -1021,7 +1021,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             to="/markets"
             onClick={() => setDrawerOpen(false)}
             className={cn(
-              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px] active:scale-[0.97] motion-reduce:active:scale-100',
               isBottomMarketsActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >
@@ -1041,7 +1041,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             to="/research"
             onClick={() => setDrawerOpen(false)}
             className={cn(
-              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px] active:scale-[0.97] motion-reduce:active:scale-100',
               isBottomResearchActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >
@@ -1061,7 +1061,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             to="/news"
             onClick={() => setDrawerOpen(false)}
             className={cn(
-              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px] active:scale-[0.97] motion-reduce:active:scale-100',
               isBottomNewsActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >
@@ -1082,7 +1082,7 @@ export function TerminalShell({ children }: { children: React.ReactNode }) {
             onClick={() => setDrawerOpen(false)}
             data-testid="mobile-nav-learning-link"
             className={cn(
-              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px]',
+              'nm-interactive-subtle relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium whitespace-nowrap min-h-[44px] active:scale-[0.97] motion-reduce:active:scale-100',
               isBottomLearningActive && !drawerOpen ? 'text-nm-green' : 'text-nm-text-secondary'
             )}
           >

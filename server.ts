@@ -271,11 +271,20 @@ async function getLiveIndicesData(): Promise<Record<IndexId, NorthManIndexData>>
   const nowIso = hasLive ? new Date().toISOString() : undefined;
 
   const updateIndex = (seed: NorthManIndexData): NorthManIndexData => {
+    let liveWeightSum = 0;
+    let liveWeightedChangeSum = 0;
+    let liveCount = 0;
+
     const updatedConstituents = seed.constituents.map((c) => {
       const live = liveMap.get(c.symbol);
       if (!live) return c;
       const changeAbs = Number((live.price - live.prevClose).toFixed(2));
       const changePercent = Number(((changeAbs / live.prevClose) * 100).toFixed(2));
+      if (Number.isFinite(changePercent) && c.weight > 0) {
+        liveWeightSum += c.weight;
+        liveWeightedChangeSum += c.weight * changePercent;
+        liveCount += 1;
+      }
       return {
         ...c,
         price: Number(live.price.toFixed(2)),
@@ -284,10 +293,28 @@ async function getLiveIndicesData(): Promise<Record<IndexId, NorthManIndexData>>
       };
     });
 
+    if (liveCount > 0 && liveWeightSum > 0) {
+      const weightedChangePct = Number((liveWeightedChangeSum / liveWeightSum).toFixed(2));
+      const recomputedValue = Number((seed.prevClose * (1 + weightedChangePct / 100)).toFixed(2));
+      const recomputedAbs = Number((recomputedValue - seed.prevClose).toFixed(2));
+
+      return {
+        ...seed,
+        value: recomputedValue,
+        changeAbs: recomputedAbs,
+        changePercent: weightedChangePct,
+        marketStatus: status,
+        lastUpdated: nowIso ?? seed.lastUpdated,
+        loadedConstituentCount: updatedConstituents.length,
+        constituents: updatedConstituents,
+      };
+    }
+
     return {
       ...seed,
       marketStatus: status,
       lastUpdated: nowIso ?? seed.lastUpdated,
+      loadedConstituentCount: updatedConstituents.length,
       constituents: updatedConstituents,
     };
   };

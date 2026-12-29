@@ -11,7 +11,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { NM_MOTION_EASE, backdropVariants, sheetVariants } from '../../motion';
+import { NM_MOTION_EASE, NM_MOTION_SPRING, backdropVariants, sheetVariants, useNmReducedMotion } from '../../motion';
 import type { NorthManIndexData } from '../../types/terminal';
 import type {
   HeatmapApiResponse,
@@ -351,14 +351,36 @@ export function SectorHeatmap({
     [filteredStocks]
   );
 
+  const reducedMotion = useNmReducedMotion();
+
+  const isCompactTopSubset = compact && !expanded && filteredStocks.length > 18;
+  const visibleHeatmapStocks = useMemo(() => {
+    if (!isCompactTopSubset) return filteredStocks;
+    return [...filteredStocks]
+      .sort((a, b) => b.marketCapWeight - a.marketCapWeight)
+      .slice(0, 18);
+  }, [filteredStocks, isCompactTopSubset]);
+
+  const formatDisplaySymbol = (symbol: string): string => {
+    const clean = symbol.trim().toUpperCase();
+    if (clean === 'HINDUNILVR') return 'HUL';
+    if (clean === 'KOTAKBANK') return 'KOTAK';
+    if (clean === 'HINDALCO') return 'HINDALCO';
+    if (clean === 'BHARTIARTL' || clean === 'BHARTIAIRTEL') return 'AIRTEL';
+    if (clean === 'ICICIBANK') return 'ICICI';
+    if (clean === 'BAJFINANCE') return 'BAJFIN';
+    if (clean === 'SUNPHARMA') return 'SUN';
+    return symbol;
+  };
+
   // Squarified treemap layouts
   const stockRects = useMemo(() => {
     if (mode !== 'stock') return [];
     return computeSquarifiedTreemap(
-      filteredStocks.map((s) => ({ item: s, weight: s.marketCapWeight })),
+      visibleHeatmapStocks.map((s) => ({ item: s, weight: s.marketCapWeight })),
       { x: 0, y: 0, width: canvasSize.width, height: canvasSize.height }
     );
-  }, [mode, filteredStocks, canvasSize.width, canvasSize.height]);
+  }, [mode, visibleHeatmapStocks, canvasSize.width, canvasSize.height]);
 
   const sectorRects = useMemo(() => {
     if (mode !== 'sector') return [];
@@ -426,6 +448,7 @@ export function SectorHeatmap({
 
   const renderStockTile = (rect: (typeof stockRects)[number]) => {
     const stock = rect.item;
+    const displaySymbol = formatDisplaySymbol(stock.symbol);
     const tier = getHeatmapTileVisibility(rect.width, rect.height);
     const colors = getHeatmapTileColors(stock.changePercent, period, isDark);
     const isMatched = matchingIds === null || matchingIds.has(stock.id);
@@ -441,7 +464,7 @@ export function SectorHeatmap({
                   className="font-mono text-xs sm:text-[13px] font-bold tracking-tight truncate"
                   style={{ color: colors.primaryText }}
                 >
-                  {stock.symbol}
+                  {displaySymbol}
                 </span>
                 <span
                   className="font-mono text-[9px] uppercase shrink-0 opacity-80"
@@ -481,7 +504,7 @@ export function SectorHeatmap({
               className="w-full truncate font-mono text-[11px] font-bold leading-tight"
               style={{ color: colors.primaryText }}
             >
-              {stock.symbol}
+              {displaySymbol}
             </span>
             <span
               className="mt-0.5 font-mono text-[10px] font-semibold tabular-nums leading-none whitespace-nowrap"
@@ -498,7 +521,7 @@ export function SectorHeatmap({
               className="w-full truncate font-mono text-[9px] font-semibold leading-none"
               style={{ color: colors.primaryText }}
             >
-              {stock.symbol}
+              {displaySymbol}
             </span>
             {rect.height >= 32 && (
               <span
@@ -539,7 +562,7 @@ export function SectorHeatmap({
           onClick={() => setHovered({ kind: 'stock', stock, rect })}
           aria-label={ariaLabel}
           style={commonStyle}
-          className="absolute overflow-hidden border text-left transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#3185FF]"
+          className="absolute overflow-hidden border text-left transition-[opacity,transform,filter] duration-150 active:brightness-115 active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#3185FF]"
         >
           {tileContent}
         </button>
@@ -554,7 +577,7 @@ export function SectorHeatmap({
         onFocus={() => setHovered({ kind: 'stock', stock, rect })}
         aria-label={ariaLabel}
         style={commonStyle}
-        className="absolute overflow-hidden border transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#3185FF]"
+        className="absolute overflow-hidden border transition-[opacity,transform,filter] duration-150 active:brightness-110 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#3185FF]"
       >
         {tileContent}
       </Link>
@@ -600,8 +623,8 @@ export function SectorHeatmap({
                 Market Heatmap
               </h2>
               <span className="text-nm-text-muted/60 text-[11px]" aria-hidden="true">·</span>
-              <span className="text-[10.5px] font-mono tabular-nums text-nm-text-muted truncate">
-                {filteredStocks.length} · {activeMcapUnit === 'INR Cr' ? 'INR' : 'USD'}
+              <span className="text-[10.5px] font-mono tabular-nums text-nm-text-muted dark:text-slate-400 truncate">
+                {isCompactTopSubset ? `Top 18 of ${filteredStocks.length}` : filteredStocks.length} · {activeMcapUnit === 'INR Cr' ? 'INR' : 'USD'}
               </span>
             </div>
 
@@ -634,21 +657,30 @@ export function SectorHeatmap({
               role="group"
               aria-label="Heatmap market universe"
             >
-              {HEATMAP_MARKETS.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleMarketChange(m.id)}
-                  className={cn(
-                    'nm-interactive-subtle rounded-xs px-2 min-[380px]:px-2.5 h-7 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0',
-                    market === m.id
-                      ? 'bg-nm-bg-card text-nm-green border border-nm-green/35'
-                      : 'text-nm-text-muted hover:text-nm-text-secondary border border-transparent'
-                  )}
-                >
-                  {m.id === 'us' ? 'US' : m.label}
-                </button>
-              ))}
+              {HEATMAP_MARKETS.map((m) => {
+                const isActive = market === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleMarketChange(m.id)}
+                    className={cn(
+                      'relative rounded-xs px-2 min-[380px]:px-2.5 h-7 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors',
+                      isActive ? 'text-nm-green' : 'text-nm-text-muted dark:text-slate-400 hover:text-nm-text-secondary'
+                    )}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="heatmap-market-pill-mobile"
+                        transition={NM_MOTION_SPRING.nav}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-xs border border-nm-green/35 bg-nm-bg-card"
+                      />
+                    )}
+                    <span className="relative z-10">{m.id === 'us' ? 'US' : m.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -740,21 +772,30 @@ export function SectorHeatmap({
                 role="group"
                 aria-label="Heatmap market universe"
               >
-                {HEATMAP_MARKETS.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleMarketChange(m.id)}
-                    className={cn(
-                      'nm-interactive-subtle rounded-xs px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0',
-                      market === m.id
-                        ? 'bg-nm-bg-card text-nm-green border border-nm-green/40'
-                        : 'text-nm-text-muted hover:text-nm-text-secondary border border-transparent'
-                    )}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                {HEATMAP_MARKETS.map((m) => {
+                  const isActive = market === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleMarketChange(m.id)}
+                      className={cn(
+                        'relative rounded-xs px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors',
+                        isActive ? 'text-nm-green' : 'text-nm-text-muted dark:text-slate-400 hover:text-nm-text-secondary'
+                      )}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="heatmap-market-pill-desktop"
+                          transition={NM_MOTION_SPRING.nav}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-xs border border-nm-green/40 bg-nm-bg-card"
+                        />
+                      )}
+                      <span className="relative z-10">{m.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Period Selector */}
@@ -790,31 +831,40 @@ export function SectorHeatmap({
                 role="tablist"
                 aria-label="Heatmap view mode"
               >
-                {HEATMAP_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === m.id}
-                    onClick={() => {
-                      setMode(m.id);
-                      setHovered(null);
-                    }}
-                    className={cn(
-                      'nm-interactive-subtle rounded-xs px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap',
-                      mode === m.id
-                        ? 'bg-nm-bg-card text-nm-text-primary border border-nm-border'
-                        : 'text-nm-text-muted hover:text-nm-text-secondary border border-transparent'
-                    )}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                {HEATMAP_MODES.map((m) => {
+                  const isActive = mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        setMode(m.id);
+                        setHovered(null);
+                      }}
+                      className={cn(
+                        'relative rounded-xs px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors',
+                        isActive ? 'text-nm-text-primary' : 'text-nm-text-muted dark:text-slate-400 hover:text-nm-text-secondary'
+                      )}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="heatmap-mode-pill-desktop"
+                          transition={NM_MOTION_SPRING.nav}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-xs border border-nm-border bg-nm-bg-card"
+                        />
+                      )}
+                      <span className="relative z-10">{m.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Market Cap Filter */}
               <div
-                className="inline-flex items-center rounded border border-nm-border-subtle bg-nm-bg-secondary p-0.5 overflow-x-auto max-w-full"
+                className="inline-flex items-center rounded border border-nm-border-subtle bg-nm-bg-secondary p-0.5 overflow-x-auto no-scrollbar max-w-full"
                 role="group"
                 aria-label="Market capitalization bucket"
               >
@@ -911,9 +961,23 @@ export function SectorHeatmap({
         )}
       >
         {loading && !data && fallbackStocks.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-nm-text-muted">
-            <RefreshCw className="h-4 w-4 animate-spin text-nm-green" />
-            <span>Computing market-cap-weighted treemap for {market.toUpperCase()} ({period})...</span>
+          <div className="relative grid h-full w-full grid-cols-4 grid-rows-3 gap-1 p-1">
+            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((cell) => (
+              <div
+                key={cell}
+                className={cn(
+                  'rounded-xs bg-nm-bg-elevated nm-shimmer',
+                  cell === 0 && 'col-span-2 row-span-2',
+                  cell === 1 && 'col-span-2'
+                )}
+              />
+            ))}
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="inline-flex items-center gap-2 rounded-md border border-nm-border bg-nm-bg-card/90 px-3 py-1.5 text-xs text-nm-text-secondary backdrop-blur-xs">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-nm-green" />
+                <span>Loading {market.toUpperCase()} ({period})...</span>
+              </div>
+            </div>
           </div>
         ) : error && !data && fallbackStocks.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center">
@@ -945,7 +1009,14 @@ export function SectorHeatmap({
           </div>
         ) : (
           <>
-            {mode === 'stock' && stockRects.map((rect) => renderStockTile(rect))}
+            <motion.div
+              key={`${market}-${mode}-${isCompactTopSubset ? 'top18' : 'all'}`}
+              initial={reducedMotion ? false : { opacity: 0.35, scale: 0.985 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.22, ease: NM_MOTION_EASE.out }}
+              className="relative h-full w-full"
+            >
+              {mode === 'stock' && stockRects.map((rect) => renderStockTile(rect))}
 
             {mode === 'sector' &&
               sectorRects.map((rect) => {
@@ -1113,6 +1184,7 @@ export function SectorHeatmap({
                 )}
               </>
             )}
+            </motion.div>
 
             {/* Loading Overlay during market/period switch while keeping previous treemap visible */}
             {loading && data && (
@@ -1333,24 +1405,41 @@ export function SectorHeatmap({
         )}
       >
         {/* Market Breadth Bar */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
           <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-mono tabular-nums whitespace-nowrap">
-            <span className="text-nm-text-muted hidden sm:inline">Breadth:</span>
+            <span className="text-nm-text-secondary dark:text-slate-400">
+              Heatmap Breadth · {filteredStocks.length} stocks
+            </span>
+            <span className="text-nm-text-muted/60" aria-hidden="true">·</span>
             <span className="text-nm-green font-medium">{breadth.advances}A</span>
             <span className="text-nm-text-muted">/</span>
             <span className="text-nm-red font-medium">{breadth.declines}D</span>
+            {breadth.flat > 0 && (
+              <>
+                <span className="text-nm-text-muted">/</span>
+                <span className="text-slate-400 font-medium">{breadth.flat}U</span>
+              </>
+            )}
           </div>
-          <div className="flex h-1.5 flex-1 sm:flex-none sm:w-40 max-w-[160px] overflow-hidden rounded-full bg-nm-bg-elevated">
-            <div
-              className="bg-nm-green transition-all"
+          <div className="flex h-1.5 flex-1 min-w-[72px] sm:flex-none sm:w-36 max-w-[160px] overflow-hidden rounded-full bg-nm-bg-elevated">
+            <motion.div
+              className="bg-nm-green h-full origin-left"
               style={{ width: `${breadth.advPct}%` }}
+              initial={reducedMotion ? false : { scaleX: 0 }}
+              whileInView={{ scaleX: 1 }}
+              viewport={{ once: true, amount: 0.4 }}
+              transition={{ duration: 0.55, ease: NM_MOTION_EASE.out }}
             />
-            <div
-              className="bg-nm-red transition-all"
+            <motion.div
+              className="bg-nm-red h-full origin-left"
               style={{ width: `${100 - breadth.advPct}%` }}
+              initial={reducedMotion ? false : { scaleX: 0 }}
+              whileInView={{ scaleX: 1 }}
+              viewport={{ once: true, amount: 0.4 }}
+              transition={{ duration: 0.55, delay: 0.08, ease: NM_MOTION_EASE.out }}
             />
           </div>
-          <span className="font-mono text-[10.5px] sm:text-[11px] tabular-nums text-nm-text-secondary">
+          <span className="font-mono text-[10.5px] sm:text-[11px] tabular-nums text-nm-text-secondary dark:text-slate-300">
             {breadth.advPct}%
           </span>
         </div>
@@ -1388,7 +1477,7 @@ export function SectorHeatmap({
       </div>
 
       {compact && (
-        <div className="text-[10px] font-mono tabular-nums text-nm-text-muted truncate">
+        <div className="text-[10px] font-mono tabular-nums text-nm-text-muted dark:text-slate-400 truncate">
           {activeFeedLabel}
           {data?.lastUpdated ? ` · ${formatTimestampIST(data.lastUpdated)}` : ''}
         </div>

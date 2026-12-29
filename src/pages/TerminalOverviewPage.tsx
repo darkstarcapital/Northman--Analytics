@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { motion } from 'motion/react';
 import { ArrowRight, ArrowUpRight, Calendar, Globe2, Layers, Newspaper, ShieldAlert } from 'lucide-react';
 import { useTerminalData } from '../hooks/useTerminalData';
 import {
@@ -11,15 +12,16 @@ import {
   formatSignedPercent,
   formatTimestampIST,
 } from '../utils/formatters';
+import { getExchangeMarketStatus } from '../utils/marketHours';
 import { computeMarketBreadth, computeTopMovers } from '../utils/marketMath';
 import { resolveBenchmarkIndexRoute } from '../utils/indexMapping';
-import { ChangeIndicator, FeedStatusLabel } from '../components/ui/StatusText';
+import { ChangeIndicator } from '../components/ui/StatusText';
 import { Sparkline } from '../components/ui/Sparkline';
 import { EmptyStatePanel, SkeletonBlock, UnavailableStatePanel } from '../components/ui/StateViews';
 import { SectorHeatmap } from '../components/ui/SectorHeatmap';
 import { AutoScrollingNews } from '../components/ui/AutoScrollingNews';
 import { QuickAccessLauncher } from '../components/ui/QuickAccessLauncher';
-import { LivePriceValue, StaggerGroup, StaggerItem } from '../motion';
+import { LivePriceValue, NM_MOTION_EASE, StaggerGroup, StaggerItem, useNmReducedMotion } from '../motion';
 
 const HOMEPAGE_EXCLUDED_TICKER_IDS = new Set(['banknifty', 'niftyit']);
 const HOMEPAGE_EXCLUDED_TICKER_SYMBOLS = new Set(['BANK NIFTY', 'NIFTY BANK', 'NIFTY IT']);
@@ -29,7 +31,6 @@ export function TerminalOverviewPage() {
     indices,
     tickers,
     allConstituents,
-    feedStatus,
     lastUpdated,
     referenceNowMs,
     news,
@@ -39,13 +40,22 @@ export function TerminalOverviewPage() {
     workspace,
   } = useTerminalData();
 
+  const reducedMotion = useNmReducedMotion();
   const numFmt = workspace.settings.numberFormat;
-  const formatNum = (v: number) =>
-    numFmt === 'indian' ? formatIndianNumber(v, 2) : formatInternationalNumber(v, 2);
+  const formatNum = useCallback(
+    (v: number) =>
+      numFmt === 'indian' ? formatIndianNumber(v, 2) : formatInternationalNumber(v, 2),
+    [numFmt]
+  );
 
   const indexList = useMemo(
     () => [indices.defense, indices.bank, indices.it],
     [indices]
+  );
+
+  const totalDeclaredMembers = useMemo(
+    () => indexList.reduce((sum, idx) => sum + idx.constituentCount, 0),
+    [indexList]
   );
 
   const breadth = useMemo(
@@ -102,7 +112,7 @@ export function TerminalOverviewPage() {
         <StaggerItem>
           <Link
             to="/economia/intro?next=/economia"
-            className="nm-interactive flex items-center justify-between gap-3 rounded-lg border border-nm-blue/30 bg-nm-blue/[0.06] px-3 py-2.5"
+            className="nm-interactive-blue nm-border-sweep nm-border-sweep-blue flex items-center justify-between gap-2.5 rounded-lg border border-nm-blue/30 bg-nm-blue/[0.06] px-3 py-2 active:scale-[0.98] motion-reduce:active:scale-100"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <Globe2 className="h-4 w-4 shrink-0 text-nm-blue" aria-hidden="true" />
@@ -110,8 +120,8 @@ export function TerminalOverviewPage() {
                 <div className="text-xs font-semibold text-nm-text-primary truncate">
                   NorthMan Economia
                 </div>
-                <div className="text-[10.5px] text-nm-text-muted truncate">
-                  Global economies, GDP, inflation &amp; 35,000+ official indicators
+                <div className="text-[10.5px] text-nm-text-secondary dark:text-slate-400 truncate">
+                  Global GDP, inflation &amp; 35k+ official indicators
                 </div>
               </div>
             </div>
@@ -122,15 +132,11 @@ export function TerminalOverviewPage() {
         {/* B. Compact Major Market Snapshot (6 indices: Nifty 50, Sensex, S&P 500, Nasdaq, FTSE 100, Nikkei 225) */}
         <StaggerItem>
         <section aria-label="Major market indices" className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 px-0.5 text-[10.5px] text-nm-text-muted">
-            <span className="font-medium text-nm-text-secondary">Markets</span>
-            <div className="flex items-center gap-1.5 min-w-0 truncate">
-              <FeedStatusLabel status={feedStatus} compact className="text-[10.5px]" />
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums truncate">
-                {formatTimestampIST(lastUpdated)}
-              </span>
-            </div>
+          <div className="flex items-center justify-between gap-2 px-0.5 text-[10.5px] text-nm-text-muted dark:text-slate-400">
+            <span className="font-semibold text-nm-text-secondary dark:text-slate-300">Markets</span>
+            <span className="font-mono tabular-nums truncate">
+              {formatTimestampIST(lastUpdated)}
+            </span>
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 min-[380px]:gap-2" data-testid="homepage-index-grid-mobile">
@@ -143,21 +149,37 @@ export function TerminalOverviewPage() {
                   ? 'text-nm-red'
                   : 'text-nm-text-secondary';
               const absLabel = formatSignedNumber(t.changeAbs, 2, numFmt);
+              const mktStatus = getExchangeMarketStatus(t.id, t.symbol, t.region, referenceNowMs);
               return (
                 <Link
                   key={t.id}
                   to={resolveBenchmarkIndexRoute(t.id, t.symbol, t.region)}
                   data-testid={`homepage-index-${t.id}`}
-                  className="nm-interactive min-w-0 min-h-[48px] rounded-lg border border-nm-border-subtle bg-nm-bg-card px-2.5 py-1.5"
+                  className="nm-interactive min-w-0 min-h-[48px] rounded-lg border border-nm-border-subtle bg-nm-bg-card px-2.5 py-1.5 active:scale-[0.98] motion-reduce:active:scale-100"
                 >
-                  <div className="flex items-center justify-between gap-1 text-[10px] leading-tight text-nm-text-muted">
-                    <span className="font-semibold text-nm-text-secondary truncate">{t.symbol}</span>
-                    <span className="shrink-0">{t.region}</span>
+                  <div className="flex items-center justify-between gap-1 text-[10px] leading-tight text-nm-text-muted dark:text-slate-400">
+                    <span className="font-semibold text-nm-text-secondary dark:text-slate-200 truncate">
+                      {t.symbol}
+                    </span>
+                    <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+                      <span>{mktStatus.country}</span>
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          mktStatus.isOpen ? 'bg-nm-green' : 'bg-slate-500/75'
+                        }`}
+                      />
+                      <span className={mktStatus.isOpen ? 'text-nm-green font-medium' : 'text-nm-text-muted dark:text-slate-400'}>
+                        {mktStatus.label}
+                      </span>
+                    </span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums leading-tight">
                     <LivePriceValue
                       value={t.value}
                       formatted={formatNum(t.value)}
+                      countUp
+                      formatFn={formatNum}
                       className="text-[12.5px] font-semibold text-nm-text-primary truncate"
                     />
                     <span className={`text-[10px] font-medium shrink-0 ${changeTone}`}>
@@ -165,7 +187,7 @@ export function TerminalOverviewPage() {
                     </span>
                   </div>
                   {Number.isFinite(t.changeAbs) && (
-                    <div className={`mt-0.5 hidden min-[400px]:block font-mono text-[9.5px] tabular-nums leading-none ${changeTone} opacity-85`}>
+                    <div className={`mt-0.5 hidden min-[400px]:block font-mono text-[9.5px] tabular-nums leading-none ${changeTone} opacity-90`}>
                       {absLabel}
                     </div>
                   )}
@@ -197,36 +219,47 @@ export function TerminalOverviewPage() {
 
           <div className="divide-y divide-nm-border-subtle overflow-hidden rounded-lg border border-nm-border-subtle bg-nm-bg-card">
             {indexList.map((idx) => {
-              const isDefense = idx.id === 'defense';
-              const sparkTone = isDefense ? 'green' : 'blue';
+              const sparkTone = idx.indexReturn1Y >= 0 ? 'green' : 'red';
               const sparkPoints = idx.historyByTimeframe['1Y'].map((p) => p.value);
+              const memberLabel =
+                idx.loadedConstituentCount < idx.constituentCount
+                  ? `${idx.loadedConstituentCount} of ${idx.constituentCount} quoted`
+                  : `${idx.constituentCount} stocks`;
               return (
                 <Link
                   key={idx.id}
                   to={`/index/${idx.id}`}
                   className="group nm-interactive-subtle block px-3 py-2.5 space-y-1.5"
                 >
-                  <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-semibold text-nm-text-primary group-hover:text-nm-green transition-colors truncate">
+                      <div className="text-[12.5px] min-[390px]:text-[13px] font-semibold leading-tight text-nm-text-primary group-hover:text-nm-green transition-colors">
                         {idx.name}
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] font-mono tabular-nums text-nm-text-muted">
-                        <span>{idx.constituentCount} stocks</span>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] font-mono tabular-nums text-nm-text-muted dark:text-slate-400">
+                        <span>{memberLabel}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="text-nm-green">
+                        <span className={idx.indexReturn1Y >= 0 ? 'text-nm-green' : 'text-nm-red'}>
                           1Y {formatSignedPercent(idx.indexReturn1Y, 1)}
                         </span>
                       </div>
                     </div>
 
-                    <div className="w-[64px] shrink-0 hidden min-[360px]:block">
-                      <Sparkline values={sparkPoints} tone={sparkTone} height={26} />
+                    <div className="w-[46px] min-[390px]:w-[64px] shrink-0 hidden min-[360px]:flex flex-col items-end gap-0.5">
+                      <span className="font-mono text-[8.5px] uppercase leading-none tracking-wide text-slate-400">
+                        1Y
+                      </span>
+                      <Sparkline values={sparkPoints} tone={sparkTone} height={24} />
                     </div>
 
                     <div className="text-right shrink-0">
                       <div className="font-mono text-[13.5px] font-semibold tabular-nums text-nm-text-primary">
-                        <LivePriceValue value={idx.value} formatted={formatNum(idx.value)} />
+                        <LivePriceValue
+                          value={idx.value}
+                          formatted={formatNum(idx.value)}
+                          countUp
+                          formatFn={formatNum}
+                        />
                       </div>
                       <div className="flex justify-end">
                         <ChangeIndicator percent={idx.changePercent} size="xs" />
@@ -234,7 +267,7 @@ export function TerminalOverviewPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[10.5px] font-mono tabular-nums text-nm-text-muted">
+                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[10.5px] font-mono tabular-nums text-nm-text-muted dark:text-slate-400">
                     <span className="truncate">
                       P/E {idx.indexPE.toFixed(1)}x · {formatCrores(idx.totalMarketCapCr, numFmt)}
                     </span>
@@ -257,18 +290,18 @@ export function TerminalOverviewPage() {
 
         {/* D. Market Intelligence & Breadth */}
         <section className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <h2 className="text-sm font-semibold text-nm-text-primary">
                 Market Intelligence &amp; Breadth
               </h2>
-              <p className="text-[11px] text-nm-text-muted">
-                {allConstituents.length} tracked NorthMan constituents
+              <p className="text-[11px] font-mono tabular-nums text-nm-text-muted dark:text-slate-400">
+                NorthMan Basket · {allConstituents.length} quoted of {totalDeclaredMembers} members
               </p>
             </div>
             <Link
               to="/analytics"
-              className="inline-flex min-h-[40px] items-center text-xs font-medium text-nm-blue whitespace-nowrap"
+              className="inline-flex min-h-[40px] shrink-0 items-center text-xs font-medium text-nm-blue whitespace-nowrap"
             >
               Analytics
             </Link>
@@ -277,43 +310,57 @@ export function TerminalOverviewPage() {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11.5px] font-mono tabular-nums">
               <span className="text-nm-green">{breadth.advances} Advancing</span>
-              <span className="text-nm-text-muted">{breadth.advanceRatio.toFixed(0)}%</span>
+              <span className="text-nm-text-muted dark:text-slate-400">{breadth.advanceRatio.toFixed(0)}%</span>
               <span className="text-nm-red">{breadth.declines} Declining</span>
             </div>
             <div className="flex h-2 w-full overflow-hidden rounded-sm bg-nm-bg-elevated">
-              <div
-                className="bg-nm-green"
+              <motion.div
+                className="bg-nm-green h-full origin-left"
                 style={{ width: `${breadth.advanceRatio}%` }}
+                initial={reducedMotion ? false : { scaleX: 0 }}
+                whileInView={{ scaleX: 1 }}
+                viewport={{ once: true, amount: 0.4 }}
+                transition={{ duration: 0.55, ease: NM_MOTION_EASE.out }}
               />
-              <div
-                className="bg-nm-red"
+              <motion.div
+                className="bg-nm-red h-full origin-left"
                 style={{ width: `${100 - breadth.advanceRatio}%` }}
+                initial={reducedMotion ? false : { scaleX: 0 }}
+                whileInView={{ scaleX: 1 }}
+                viewport={{ once: true, amount: 0.4 }}
+                transition={{ duration: 0.55, delay: 0.08, ease: NM_MOTION_EASE.out }}
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2 border-t border-nm-border-subtle pt-2.5">
-            {indexList.map((idx) => (
-              <Link
-                key={idx.id}
-                to={`/index/${idx.id}`}
-                className="nm-interactive rounded border border-nm-border-subtle bg-nm-bg-secondary p-2 min-[360px]:p-2.5"
-              >
-                <div className="text-[10.5px] font-medium text-nm-text-secondary truncate">
-                  {idx.shortName.replace(' Index', '')}
-                </div>
-                <div
-                  className={`mt-1 font-mono text-[11.5px] font-semibold tabular-nums ${
-                    idx.changePercent >= 0 ? 'text-nm-green' : 'text-nm-red'
-                  }`}
+          <div className="space-y-1.5 border-t border-nm-border-subtle pt-2.5">
+            <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2">
+              {indexList.map((idx) => (
+                <Link
+                  key={idx.id}
+                  to={`/index/${idx.id}`}
+                  title={`1Y excess return vs ${idx.benchmarkName}`}
+                  className="nm-interactive min-w-0 rounded border border-nm-border-subtle bg-nm-bg-secondary px-1.5 py-2 min-[360px]:px-2 min-[390px]:p-2.5 active:scale-[0.97] motion-reduce:active:scale-100"
                 >
-                  {formatSignedPercent(idx.changePercent)}
-                </div>
-                <div className="mt-0.5 font-mono text-[10px] text-nm-blue">
-                  {formatSignedPercent(idx.benchmarkAlpha1Y, 1)} α
-                </div>
-              </Link>
-            ))}
+                  <div className="text-[10.5px] font-medium text-nm-text-secondary dark:text-slate-300 truncate">
+                    {idx.shortName.replace(' Index', '')}
+                  </div>
+                  <div
+                    className={`mt-1 font-mono text-[11px] min-[390px]:text-[11.5px] font-semibold tabular-nums whitespace-nowrap ${
+                      idx.changePercent >= 0 ? 'text-nm-green' : 'text-nm-red'
+                    }`}
+                  >
+                    {formatSignedPercent(idx.changePercent)}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[9.5px] min-[390px]:text-[10px] tabular-nums text-nm-blue whitespace-nowrap">
+                    {formatSignedPercent(idx.benchmarkAlpha1Y, 1)} 1Y α
+                  </div>
+                </Link>
+              ))}
+            </div>
+            <p className="text-[10px] text-nm-text-muted dark:text-slate-400">
+              α = 1Y excess return vs NIFTY 50
+            </p>
           </div>
         </section>
 
@@ -324,7 +371,7 @@ export function TerminalOverviewPage() {
               <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-nm-green">
                 Top Gainers
               </h2>
-              <span className="text-[11px] text-nm-text-muted">1D Session</span>
+              <span className="text-[11px] text-nm-text-muted dark:text-slate-400">NorthMan Basket · 1D</span>
             </div>
             <div className="divide-y divide-nm-border-subtle">
               {gainers.slice(0, 3).map((g) => (
@@ -337,7 +384,7 @@ export function TerminalOverviewPage() {
                     <div className="font-mono text-[13px] font-semibold text-nm-text-primary">
                       {g.symbol}
                     </div>
-                    <div className="truncate text-xs text-nm-text-muted">{g.name}</div>
+                    <div className="truncate text-xs text-nm-text-muted dark:text-slate-400">{g.name}</div>
                   </div>
                   <div className="text-right font-mono tabular-nums shrink-0">
                     <div className="text-[13px] text-nm-text-primary">
@@ -357,7 +404,7 @@ export function TerminalOverviewPage() {
               <h2 className="text-xs font-semibold uppercase tracking-[0.06em] text-nm-red">
                 Top Losers
               </h2>
-              <span className="text-[11px] text-nm-text-muted">1D Session</span>
+              <span className="text-[11px] text-nm-text-muted dark:text-slate-400">NorthMan Basket · 1D</span>
             </div>
             <div className="divide-y divide-nm-border-subtle">
               {losers.slice(0, 3).map((l) => (
@@ -370,7 +417,7 @@ export function TerminalOverviewPage() {
                     <div className="font-mono text-[13px] font-semibold text-nm-text-primary">
                       {l.symbol}
                     </div>
-                    <div className="truncate text-xs text-nm-text-muted">{l.name}</div>
+                    <div className="truncate text-xs text-nm-text-muted dark:text-slate-400">{l.name}</div>
                   </div>
                   <div className="text-right font-mono tabular-nums shrink-0">
                     <div className="text-[13px] text-nm-text-primary">
@@ -405,8 +452,8 @@ export function TerminalOverviewPage() {
             <div className="space-y-2.5">
               {[0, 1, 2].map((i) => (
                 <div key={i} className="rounded-lg border border-nm-border-subtle bg-nm-bg-card p-3.5 space-y-2">
-                  <SkeletonBlock className="h-3 w-28" />
-                  <SkeletonBlock className="h-4 w-full" />
+                  <SkeletonBlock className="h-3 w-28 nm-shimmer" />
+                  <SkeletonBlock className="h-4 w-full nm-shimmer" />
                 </div>
               ))}
             </div>
@@ -442,21 +489,21 @@ export function TerminalOverviewPage() {
             </div>
             <span className="font-mono text-[11px] text-nm-amber">In Development</span>
           </div>
-          <div className="space-y-1.5 text-xs text-nm-text-secondary">
+          <div className="space-y-1.5 text-xs text-nm-text-secondary dark:text-slate-300">
             <div className="flex items-center justify-between">
               <span>Defense &amp; Bank Rebalance</span>
-              <span className="font-mono text-nm-text-muted">Mar / Sep</span>
+              <span className="font-mono text-nm-text-muted dark:text-slate-400">Mar / Sep</span>
             </div>
             <div className="flex items-center justify-between">
               <span>IT Index Capping</span>
-              <span className="font-mono text-nm-text-muted">Quarterly (62% Top 3)</span>
+              <span className="font-mono text-nm-text-muted dark:text-slate-400">Quarterly (62% Top 3)</span>
             </div>
           </div>
           <Link
             to="/riskray"
             className="inline-flex min-h-[44px] items-center gap-1 text-xs font-medium text-nm-green"
           >
-            <span>Inspect RiskRay Architecture</span>
+            <span>View Methodology</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </section>
@@ -473,7 +520,7 @@ export function TerminalOverviewPage() {
         <StaggerItem>
           <Link
             to="/economia/intro?next=/economia"
-            className="group nm-interactive flex items-center justify-between gap-4 rounded-md border border-nm-blue/25 bg-nm-blue/[0.05] px-4 py-2.5"
+            className="group nm-interactive-blue nm-border-sweep nm-border-sweep-blue flex items-center justify-between gap-4 rounded-md border border-nm-blue/25 bg-nm-blue/[0.05] px-4 py-2.5"
           >
             <div className="flex items-center gap-3 min-w-0">
               <Globe2 className="h-4 w-4 shrink-0 text-nm-blue" aria-hidden="true" />
@@ -481,7 +528,7 @@ export function TerminalOverviewPage() {
                 <span className="text-xs font-semibold text-nm-text-primary">
                   NorthMan Economia
                 </span>
-                <span className="text-xs text-nm-text-muted truncate">
+                <span className="text-xs text-nm-text-secondary dark:text-slate-400 truncate">
                   Understand the World Through Economics — interactive world atlas, 193 countries &amp; 35,000+ official indicators.
                 </span>
               </div>
@@ -493,17 +540,15 @@ export function TerminalOverviewPage() {
           </Link>
         </StaggerItem>
 
-        {/* B. Compact Major Market Snapshot (6 major indices + subtle IST status metadata) */}
+        {/* B. Compact Major Market Snapshot (6 major indices + per-exchange Open/Closed status) */}
         <StaggerItem>
         <section aria-label="Major market indices" className="space-y-2">
-          <div className="flex items-center justify-between gap-3 text-xs text-nm-text-muted">
-            <h1 className="text-xs font-semibold uppercase tracking-[0.08em] text-nm-text-secondary">
+          <div className="flex items-center justify-between gap-3 text-xs text-nm-text-muted dark:text-slate-400">
+            <h1 className="text-xs font-semibold uppercase tracking-[0.08em] text-nm-text-secondary dark:text-slate-300">
               Market Snapshot
             </h1>
             <div className="flex items-center gap-2 whitespace-nowrap">
               <span>{todayDisplay}</span>
-              <span aria-hidden="true">·</span>
-              <FeedStatusLabel status={feedStatus} />
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
                 Updated {formatTimestampIST(lastUpdated)}
@@ -520,25 +565,36 @@ export function TerminalOverviewPage() {
                 : isNeg
                   ? 'text-nm-red'
                   : 'text-nm-text-secondary';
+              const mktStatus = getExchangeMarketStatus(t.id, t.symbol, t.region, referenceNowMs);
               return (
                 <Link
                   key={t.id}
                   to={resolveBenchmarkIndexRoute(t.id, t.symbol, t.region)}
                   className="group nm-interactive block rounded-md border border-nm-border-subtle bg-nm-bg-card px-3 py-2"
                 >
-                  <div className="flex items-center justify-between gap-1 text-[10.5px] text-nm-text-muted">
-                    <span className="font-medium text-nm-text-secondary group-hover:text-nm-text-primary transition-colors truncate">
+                  <div className="flex items-center justify-between gap-1 text-[10.5px] text-nm-text-muted dark:text-slate-400">
+                    <span className="font-medium text-nm-text-secondary dark:text-slate-200 group-hover:text-nm-text-primary transition-colors truncate">
                       {t.symbol}
                     </span>
-                    <span className="flex items-center gap-0.5 shrink-0">
-                      <span>{t.region}</span>
-                      <ArrowUpRight className="h-3 w-3 opacity-0 group-hover:opacity-100 text-nm-green transition-opacity" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+                      <span>{mktStatus.country}</span>
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          mktStatus.isOpen ? 'bg-nm-green' : 'bg-slate-500/75'
+                        }`}
+                      />
+                      <span className={mktStatus.isOpen ? 'text-nm-green font-medium' : ''}>
+                        {mktStatus.label}
+                      </span>
                     </span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-1.5 font-mono tabular-nums">
                     <LivePriceValue
                       value={t.value}
                       formatted={formatNum(t.value)}
+                      countUp
+                      formatFn={formatNum}
                       className="text-[13.5px] font-semibold text-nm-text-primary truncate"
                     />
                     <span className={`text-[11px] font-medium shrink-0 ${changeTone}`}>
@@ -546,7 +602,7 @@ export function TerminalOverviewPage() {
                     </span>
                   </div>
                   {Number.isFinite(t.changeAbs) && (
-                    <div className={`mt-0.5 font-mono text-[10px] tabular-nums ${changeTone} opacity-80`}>
+                    <div className={`mt-0.5 font-mono text-[10px] tabular-nums ${changeTone} opacity-90`}>
                       {formatSignedNumber(t.changeAbs, 2, numFmt)}
                     </div>
                   )}
@@ -580,9 +636,12 @@ export function TerminalOverviewPage() {
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             {indexList.map((idx) => {
-              const isDefense = idx.id === 'defense';
-              const sparkTone = isDefense ? 'green' : 'blue';
+              const sparkTone = idx.indexReturn1Y >= 0 ? 'green' : 'red';
               const sparkPoints = idx.historyByTimeframe['1Y'].map((p) => p.value);
+              const memberLabel =
+                idx.loadedConstituentCount < idx.constituentCount
+                  ? `${idx.loadedConstituentCount} of ${idx.constituentCount} quoted`
+                  : `${idx.constituentCount} constituents`;
               return (
                 <Link
                   key={idx.id}
@@ -592,15 +651,15 @@ export function TerminalOverviewPage() {
                   <div>
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-nm-text-muted">
-                          Proprietary Benchmark · {idx.constituentCount} Constituents
+                        <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-nm-text-muted dark:text-slate-400">
+                          Proprietary Benchmark · {memberLabel}
                         </div>
                         <h3 className="mt-1 text-base font-semibold text-nm-text-primary group-hover:text-nm-green transition-colors">
                           {idx.name}
                         </h3>
                       </div>
                       <ArrowUpRight
-                        className="h-4 w-4 shrink-0 text-nm-text-muted group-hover:text-nm-text-primary transition-colors"
+                        className="h-4 w-4 shrink-0 text-nm-text-muted dark:text-slate-400 group-hover:text-nm-text-primary transition-colors"
                         aria-hidden="true"
                       />
                     </div>
@@ -609,6 +668,8 @@ export function TerminalOverviewPage() {
                       <LivePriceValue
                         value={idx.value}
                         formatted={formatNum(idx.value)}
+                        countUp
+                        formatFn={formatNum}
                         className="font-mono text-2xl font-semibold tabular-nums text-nm-text-primary"
                       />
                       <ChangeIndicator
@@ -618,15 +679,20 @@ export function TerminalOverviewPage() {
                     </div>
                   </div>
 
-                  <div className="mt-4">
+                  <div className="mt-4 space-y-1">
+                    <div className="flex items-center justify-end">
+                      <span className="font-mono text-[10px] uppercase tracking-wide text-slate-400">
+                        1Y History
+                      </span>
+                    </div>
                     <Sparkline values={sparkPoints} tone={sparkTone} height={44} />
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between border-t border-nm-border-subtle pt-3 text-xs text-nm-text-muted">
+                  <div className="mt-4 flex items-center justify-between border-t border-nm-border-subtle pt-3 text-xs text-nm-text-muted dark:text-slate-400">
                     <span>Mkt Cap {formatCrores(idx.totalMarketCapCr, numFmt)}</span>
-                    <span className="font-mono tabular-nums text-nm-text-secondary">
+                    <span className="font-mono tabular-nums text-nm-text-secondary dark:text-slate-300">
                       P/E {idx.indexPE.toFixed(1)}x · 1Y{' '}
-                      <span className="text-nm-green">
+                      <span className={idx.indexReturn1Y >= 0 ? 'text-nm-green' : 'text-nm-red'}>
                         {formatSignedPercent(idx.indexReturn1Y, 1)}
                       </span>
                     </span>
@@ -652,8 +718,8 @@ export function TerminalOverviewPage() {
                 <h2 className="text-sm font-semibold text-nm-text-primary">
                   Market Intelligence &amp; Breadth
                 </h2>
-                <p className="text-xs text-nm-text-muted">
-                  Aggregated across {allConstituents.length} tracked NorthMan index constituents
+                <p className="text-xs font-mono tabular-nums text-nm-text-muted dark:text-slate-400">
+                  NorthMan Basket · {allConstituents.length} quoted of {totalDeclaredMembers} members
                 </p>
               </div>
               <Link
@@ -667,7 +733,7 @@ export function TerminalOverviewPage() {
             {/* Market Breadth Bar */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-nm-text-secondary">Constituent Advance / Decline Ratio</span>
+                <span className="text-nm-text-secondary dark:text-slate-300">Constituent Advance / Decline Ratio</span>
                 <span className="font-mono tabular-nums text-nm-text-primary">
                   <span className="text-nm-green">{breadth.advances} Advancing</span>
                   <span className="text-nm-text-muted mx-1.5">·</span>
@@ -675,13 +741,21 @@ export function TerminalOverviewPage() {
                 </span>
               </div>
               <div className="flex h-2 w-full overflow-hidden rounded-sm bg-nm-bg-elevated">
-                <div
-                  className="bg-nm-green transition-all"
+                <motion.div
+                  className="bg-nm-green h-full origin-left"
                   style={{ width: `${breadth.advanceRatio}%` }}
+                  initial={reducedMotion ? false : { scaleX: 0 }}
+                  whileInView={{ scaleX: 1 }}
+                  viewport={{ once: true, amount: 0.4 }}
+                  transition={{ duration: 0.55, ease: NM_MOTION_EASE.out }}
                 />
-                <div
-                  className="bg-nm-red transition-all"
+                <motion.div
+                  className="bg-nm-red h-full origin-left"
                   style={{ width: `${100 - breadth.advanceRatio}%` }}
+                  initial={reducedMotion ? false : { scaleX: 0 }}
+                  whileInView={{ scaleX: 1 }}
+                  viewport={{ once: true, amount: 0.4 }}
+                  transition={{ duration: 0.55, delay: 0.08, ease: NM_MOTION_EASE.out }}
                 />
               </div>
             </div>
@@ -724,7 +798,10 @@ export function TerminalOverviewPage() {
             {/* Top Gainers & Top Losers */}
             <div className="grid grid-cols-1 gap-4 border-t border-nm-border-subtle pt-3.5 sm:grid-cols-2">
               <div>
-                <div className="mb-2 text-xs font-medium text-nm-green">Top Gainers</div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-medium text-nm-green">Top Gainers</span>
+                  <span className="text-[10.5px] font-mono text-nm-text-muted dark:text-slate-400">NorthMan Basket · 1D</span>
+                </div>
                 <div className="divide-y divide-nm-border-subtle">
                   {gainers.map((g) => (
                     <Link
@@ -734,7 +811,7 @@ export function TerminalOverviewPage() {
                     >
                       <div className="min-w-0">
                         <div className="font-semibold text-nm-text-primary">{g.symbol}</div>
-                        <div className="truncate text-[11px] text-nm-text-muted">{g.name}</div>
+                        <div className="truncate text-[11px] text-nm-text-muted dark:text-slate-400">{g.name}</div>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0 ml-2">
                         <div className="text-nm-text-primary">{formatINR(g.price, 2, numFmt)}</div>
@@ -746,7 +823,10 @@ export function TerminalOverviewPage() {
               </div>
 
               <div>
-                <div className="mb-2 text-xs font-medium text-nm-red">Top Losers</div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-medium text-nm-red">Top Losers</span>
+                  <span className="text-[10.5px] font-mono text-nm-text-muted dark:text-slate-400">NorthMan Basket · 1D</span>
+                </div>
                 <div className="divide-y divide-nm-border-subtle">
                   {losers.map((l) => (
                     <Link
@@ -756,7 +836,7 @@ export function TerminalOverviewPage() {
                     >
                       <div className="min-w-0">
                         <div className="font-semibold text-nm-text-primary">{l.symbol}</div>
-                        <div className="truncate text-[11px] text-nm-text-muted">{l.name}</div>
+                        <div className="truncate text-[11px] text-nm-text-muted dark:text-slate-400">{l.name}</div>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0 ml-2">
                         <div className="text-nm-text-primary">{formatINR(l.price, 2, numFmt)}</div>
@@ -790,8 +870,8 @@ export function TerminalOverviewPage() {
                 <div className="space-y-3 pt-1">
                   {[0, 1, 2, 3].map((i) => (
                     <div key={i} className="space-y-1.5 border-b border-nm-border-subtle pb-3.5">
-                      <SkeletonBlock className="h-3 w-28" />
-                      <SkeletonBlock className="h-4 w-full" />
+                      <SkeletonBlock className="h-3 w-28 nm-shimmer" />
+                      <SkeletonBlock className="h-4 w-full nm-shimmer" />
                     </div>
                   ))}
                 </div>
@@ -813,7 +893,7 @@ export function TerminalOverviewPage() {
                     visibleCount={3}
                     referenceNowMs={referenceNowMs}
                   />
-                  <div className="mt-2 flex items-center justify-between pt-2 text-[11px] text-nm-text-muted">
+                  <div className="mt-2 flex items-center justify-between pt-2 text-[11px] text-nm-text-muted dark:text-slate-400">
                     <span>
                       {news.length} verified wire {news.length === 1 ? 'headline' : 'headlines'}
                     </span>
@@ -836,7 +916,7 @@ export function TerminalOverviewPage() {
             <div className="flex items-center justify-between border-b border-nm-border-subtle pb-3">
               <div>
                 <h2 className="text-sm font-semibold text-nm-text-primary">Market Pulse</h2>
-                <p className="text-xs text-nm-text-muted">
+                <p className="text-xs text-nm-text-muted dark:text-slate-400">
                   Highest absolute daily movers across NorthMan benchmarks
                 </p>
               </div>
@@ -912,7 +992,7 @@ export function TerminalOverviewPage() {
                 to="/riskray"
                 className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-nm-green hover:underline"
               >
-                <span>Inspect RiskRay Architecture</span>
+                <span>View Methodology</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
@@ -922,19 +1002,19 @@ export function TerminalOverviewPage() {
                 <Calendar className="h-3.5 w-3.5 text-nm-blue" aria-hidden="true" />
                 <span>Index Governance Cadence</span>
               </div>
-              <div className="space-y-1.5 text-xs text-nm-text-secondary">
+              <div className="space-y-1.5 text-xs text-nm-text-secondary dark:text-slate-300">
                 <div className="flex items-center justify-between">
                   <span>Defense &amp; Bank Rebalance</span>
-                  <span className="font-mono text-nm-text-muted">Semi-Annual (Mar / Sep)</span>
+                  <span className="font-mono text-nm-text-muted dark:text-slate-400">Semi-Annual (Mar / Sep)</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span>IT Index Capping Review</span>
-                  <span className="font-mono text-nm-text-muted">Quarterly (62% Top 3)</span>
+                  <span className="font-mono text-nm-text-muted dark:text-slate-400">Quarterly (62% Top 3)</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span>Index Series Coverage</span>
                   <span className="inline-flex items-center gap-1 font-mono text-nm-text-primary">
-                    <Layers className="h-3 w-3 text-nm-green" /> 67 Constituents
+                    <Layers className="h-3 w-3 text-nm-green" /> {totalDeclaredMembers} members ({allConstituents.length} quoted)
                   </span>
                 </div>
               </div>
