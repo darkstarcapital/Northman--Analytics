@@ -1,16 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Plus, X } from 'lucide-react';
-import type { EconomiaComparisonPayload, EconomiaCountrySummary } from '../../types/economia';
-import { compareEconomiaCountries, getEconomiaCountries } from '../api';
+import { AlertTriangle, Download, Plus, X } from 'lucide-react';
+import type {
+  EconomiaComparisonPayload,
+  EconomiaCountrySummary,
+  EconomiaEntityType,
+} from '../../types/economia';
+import {
+  compareEconomiaCountries,
+  compareEconomiaMultipleIndicators,
+  getEconomiaCountries,
+} from '../api';
 import { EconomiaShell } from '../components/EconomiaShell';
 import {
   EcoAttributionBar,
+  EcoDataInfoButton,
   EcoErrorPanel,
   EcoLoadingPanel,
   formatEcoValue,
 } from '../components/EconomiaCommon';
-import { ECO_SERIES_COLORS, EconomiaChart } from '../components/EconomiaChart';
+import {
+  ECO_SERIES_COLORS,
+  EconomiaChart,
+  EconomiaHorizontalBarChart,
+} from '../components/EconomiaChart';
 
 const COMPARE_INDICATORS = [
   { id: 'world_bank:NY.GDP.MKTP.KD.ZG', label: 'Real GDP Growth (Annual %)' },
@@ -24,20 +37,452 @@ const COMPARE_INDICATORS = [
   { id: 'world_bank:NE.EXP.GNFS.ZS', label: 'Exports of Goods & Services (% GDP)' },
   { id: 'world_bank:SP.DYN.LE00.IN', label: 'Life Expectancy at Birth (Years)' },
   { id: 'world_bank:EG.FEC.RNEW.ZS', label: 'Renewable Energy Share (%)' },
+  { id: 'world_bank:SP.POP.TOTL', label: 'Total Population' },
   { id: 'imf:NGDP_RPCH', label: 'IMF Real GDP Growth (incl. Projections)' },
   { id: 'imf:PCPIPCH', label: 'IMF Inflation (incl. Projections)' },
   { id: 'imf:GGXWDG_NGDP', label: 'IMF General Gov Gross Debt (% GDP)' },
 ];
 
+type CompareViewMode = 'line' | 'bar' | 'index100' | 'table';
+
+const MAX_ECONOMIES = 10;
+const MAX_INDICATORS = 4;
+
+function formatEntityTypeLabel(type: EconomiaEntityType): string {
+  switch (type) {
+    case 'country':
+      return 'Country';
+    case 'territory':
+      return 'Territory';
+    case 'world_aggregate':
+      return 'World Aggregate';
+    case 'regional_aggregate':
+      return 'Regional Aggregate';
+    case 'economic_group':
+      return 'Economic Group';
+    default:
+      return 'Other Area';
+  }
+}
+
+function csvSafeCell(val: string | number | null | undefined): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
+function computeNormalizedSeries(comparison: EconomiaComparisonPayload): {
+  basePeriod: string | null;
+  eligible: boolean;
+  reason?: string;
+  series: Array<{
+    id: string;
+    label: string;
+    color: string;
+    points: Array<{ period: string; value: number | null; statusFlag?: string }>;
+  }>;
+} {
+  const available = comparison.series.filter((s) => s.available && s.observations.length > 0);
+  if (available.length < 2) {
+    return {
+      basePeriod: null,
+      eligible: false,
+      reason: 'Select at least two economies with published observations to compute an indexed comparison.',
+      series: [],
+    };
+  }
+  const unitLower = (comparison.indicator.unit ?? '').toLowerCase();
+  const isRateOrPct = unitLower.includes('%') || unitLower.includes('percent');
+  if (isRateOrPct) {
+    return {
+      basePeriod: null,
+      eligible: false,
+      reason: 'Index=100 normalization is disabled for percentage/rate indicators because dividing by near-zero or negative rates distorts interpretation.',
+      series: [],
+    };
+  }
+
+  // Find earliest common period where every available series has a strictly positive observation
+  const maps = available.map((s) => {
+    const m = new Map<string, number>();
+    for (const o of s.observations) {
+      if (o.valueNum !== null && Number.isFinite(o.valueNum) && o.valueNum > 0) {
+        m.set(o.period, o.valueNum);
+      }
+    }
+    return m;
+  });
+
+  const commonPeriods = [...maps[0].keys()]
+    .filter((p) => maps.every((m) => m.has(p)))
+    .sort();
+
+  if (commonPeriods.length < 2) {
+    return {
+      basePeriod: null,
+      eligible: false,
+      reason: 'No common positive baseline period spans at least two periods across the selected economies.',
+      series: [],
+    };
+  }
+
+  const basePeriod = commonPeriods[0];
+  const baseIdx = comparison.periods.indexOf(basePeriod);
+  const series = available.map((s, idx) => {
+    const baseVal = maps[idx].get(basePeriod)!;
+    const pts = s.observations
+      .filter((o) => (baseIdx >= 0 ? o.period >= basePeriod : true))
+      .map((o) => ({
+        period: o.period,
+        value:
+          o.valueNum !== null && Number.isFinite(o.valueNum)
+            ? Number(((o.valueNum / baseVal) * 100).toFixed(2))
+            : null,
+        statusFlag: o.statusFlag,
+      }));
+    return {
+      id: s.series.id,
+      label: `${s.entity.name}`,
+      color: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length],
+      points: pts,
+    };
+  });
+
+  return { basePeriod, eligible: true, series };
+}
+
+function downloadComparisonCsv(comparisons: EconomiaComparisonPayload[]) {
+  const rows: string[] = [
+    [
+      'indicator_id',
+      'indicator_title',
+      'provider',
+      'entity_name',
+      'entity_type',
+      'iso3',
+      'period',
+      'value',
+      'unit',
+      'status_flag',
+      'attribution',
+    ]
+      .map(csvSafeCell)
+      .join(','),
+  ];
+
+  for (const comp of comparisons) {
+    if (!comp.indicator.canExport) continue;
+    for (const s of comp.series) {
+      if (!s.available || !s.series.canExport) continue;
+      for (const o of s.observations) {
+        rows.push(
+          [
+            comp.indicator.id,
+            comp.indicator.title,
+            comp.indicator.providerName ?? comp.indicator.providerId,
+            s.entity.name,
+            s.entity.entityType,
+            s.entity.iso3 ?? '',
+            o.period,
+            o.valueNum ?? '',
+            o.unit ?? comp.indicator.unit ?? '',
+            o.statusFlag,
+            comp.indicator.attributionText,
+          ]
+            .map(csvSafeCell)
+            .join(',')
+        );
+      }
+    }
+  }
+
+  const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `northman-economia-comparison-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function ComparisonPanel({
+  comparison,
+  viewMode,
+}: {
+  comparison: EconomiaComparisonPayload;
+  viewMode: CompareViewMode;
+}) {
+  const norm = useMemo(() => computeNormalizedSeries(comparison), [comparison]);
+  const barItems = useMemo(
+    () =>
+      comparison.series
+        .filter((s) => s.available && s.series.latestValue !== null)
+        .map((s) => ({
+          id: s.series.id,
+          label: s.entity.name,
+          flagEmoji: s.entity.flagEmoji,
+          value: s.series.latestValue!,
+          period: s.series.latestPeriod,
+        }))
+        .sort((a, b) => b.value - a.value),
+    [comparison]
+  );
+
+  return (
+    <section className="eco-card p-5 sm:p-6 space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold" style={{ color: 'var(--eco-ink)' }}>
+            {comparison.indicator.title}
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--eco-muted)' }}>
+            {comparison.indicator.providerName ?? comparison.indicator.providerId} · Unit:{' '}
+            {comparison.indicator.unit ?? 'see source'} · {comparison.indicator.frequency}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <EcoDataInfoButton
+            title={comparison.indicator.title}
+            providerName={comparison.indicator.providerName ?? comparison.indicator.providerId}
+            unit={comparison.indicator.unit}
+            frequency={comparison.indicator.frequency}
+            lastUpdated={comparison.indicator.lastRetrievedAt}
+            licenseLabel={comparison.indicator.licenseLabel}
+            attributionText={comparison.indicator.attributionText}
+            notes={comparison.indicator.limitations}
+            sourceUrl={comparison.indicator.sourceUrl}
+          />
+          <Link
+            to={`/economia/indicators/${encodeURIComponent(comparison.indicator.id)}`}
+            className="text-xs font-semibold hover:underline hidden sm:inline"
+            style={{ color: 'var(--eco-cobalt)' }}
+          >
+            Indicator details
+          </Link>
+        </div>
+      </div>
+
+      {/* Mode Views */}
+      {viewMode === 'line' && (
+        <EconomiaChart
+          title={comparison.indicator.title}
+          allowFullscreen
+          series={comparison.series
+            .filter((s) => s.available)
+            .map((s, idx) => ({
+              id: s.series.id,
+              label: s.entity.name,
+              color: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length],
+              points: s.observations.map((o) => ({
+                period: o.period,
+                value: o.valueNum,
+                statusFlag: o.statusFlag,
+              })),
+            }))}
+          unit={comparison.indicator.unit}
+          height={320}
+        />
+      )}
+
+      {viewMode === 'bar' && (
+        barItems.length > 0 ? (
+          <div className="space-y-2">
+            <div className="text-[11.5px]" style={{ color: 'var(--eco-muted)' }}>
+              Latest published observation per selected economy (reference period shown on each bar).
+            </div>
+            <EconomiaHorizontalBarChart
+              items={barItems}
+              unit={comparison.indicator.unit}
+              limit={MAX_ECONOMIES}
+            />
+          </div>
+        ) : (
+          <div className="text-xs py-6 text-center" style={{ color: 'var(--eco-muted)' }}>
+            No published observations available for this indicator.
+          </div>
+        )
+      )}
+
+      {viewMode === 'index100' && (
+        norm.eligible ? (
+          <div className="space-y-2">
+            <div className="text-[11.5px]" style={{ color: 'var(--eco-muted)' }}>
+              Indexed to <strong>100</strong> at earliest common valid period (<strong>{norm.basePeriod}</strong>). Values reflect cumulative relative change from that base year.
+            </div>
+            <EconomiaChart
+              title={`${comparison.indicator.title} (Index, ${norm.basePeriod} = 100)`}
+              allowFullscreen
+              series={norm.series}
+              unit="Index"
+              height={320}
+            />
+          </div>
+        ) : (
+          <div
+            className="rounded-lg border px-4 py-3 text-xs"
+            style={{
+              backgroundColor: 'var(--eco-surface-alt)',
+              borderColor: 'var(--eco-border)',
+              color: 'var(--eco-ink-soft)',
+            }}
+          >
+            {norm.reason}
+          </div>
+        )
+      )}
+
+      {viewMode === 'table' && (
+        <div className="overflow-x-auto">
+          <table className="eco-table w-full text-left border-collapse text-xs">
+            <thead>
+              <tr>
+                <th className="px-3 py-2.5">Economy</th>
+                <th className="px-3 py-2.5 hidden sm:table-cell">Entity Type</th>
+                <th className="px-3 py-2.5 text-right">Latest Value</th>
+                <th className="px-3 py-2.5 text-right">Period</th>
+                <th className="px-3 py-2.5 text-right hidden md:table-cell">Historical Range</th>
+                <th className="px-3 py-2.5">Availability</th>
+              </tr>
+            </thead>
+            <tbody>
+              {comparison.series.map((s, idx) => (
+                <tr key={s.entity.id}>
+                  <td className="px-3 py-2.5">
+                    <Link
+                      to={`/economia/countries/${s.entity.slug}`}
+                      className="inline-flex items-center gap-2 font-semibold hover:underline"
+                      style={{ color: 'var(--eco-ink)' }}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length] }}
+                      />
+                      {s.entity.flagEmoji && <span>{s.entity.flagEmoji}</span>}
+                      <span>{s.entity.name}</span>
+                    </Link>
+                  </td>
+                  <td className="px-3 py-2.5 hidden sm:table-cell" style={{ color: 'var(--eco-muted)' }}>
+                    {formatEntityTypeLabel(s.entity.entityType)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                    {s.available
+                      ? formatEcoValue(s.series.latestValue, s.series.unit ?? comparison.indicator.unit, false)
+                      : '—'}
+                  </td>
+                  <td className="px-3 py-2.5 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
+                    {s.available ? s.series.latestPeriod ?? '—' : '—'}
+                  </td>
+                  <td className="px-3 py-2.5 text-right eco-num hidden md:table-cell" style={{ color: 'var(--eco-muted)' }}>
+                    {s.available ? `${s.series.earliestPeriod ?? '—'}–${s.series.latestPeriod ?? '—'}` : '—'}
+                  </td>
+                  <td className="px-3 py-2.5" style={{ color: s.available ? 'var(--eco-teal)' : 'var(--eco-muted)' }}>
+                    {s.available ? 'Available' : s.note ?? 'Not published'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Always show summary table underneath chart modes for instant precision */}
+      {viewMode !== 'table' && (
+        <div className="overflow-x-auto pt-2 border-t" style={{ borderColor: 'var(--eco-border)' }}>
+          <table className="eco-table w-full text-left border-collapse text-xs">
+            <thead>
+              <tr>
+                <th className="px-3 py-2">Economy</th>
+                <th className="px-3 py-2 hidden sm:table-cell">Type</th>
+                <th className="px-3 py-2 text-right">Latest Value</th>
+                <th className="px-3 py-2 text-right">Period</th>
+                <th className="px-3 py-2 text-right hidden md:table-cell">Range</th>
+              </tr>
+            </thead>
+            <tbody>
+              {comparison.series.map((s, idx) => (
+                <tr key={s.entity.id}>
+                  <td className="px-3 py-2">
+                    <Link
+                      to={`/economia/countries/${s.entity.slug}`}
+                      className="inline-flex items-center gap-2 font-semibold hover:underline"
+                      style={{ color: 'var(--eco-ink)' }}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length] }}
+                      />
+                      {s.entity.flagEmoji && <span>{s.entity.flagEmoji}</span>}
+                      <span>{s.entity.name}</span>
+                    </Link>
+                  </td>
+                  <td className="px-3 py-2 hidden sm:table-cell" style={{ color: 'var(--eco-muted)' }}>
+                    {formatEntityTypeLabel(s.entity.entityType)}
+                  </td>
+                  <td className="px-3 py-2 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                    {s.available
+                      ? formatEcoValue(s.series.latestValue, s.series.unit ?? comparison.indicator.unit, false)
+                      : '—'}
+                  </td>
+                  <td className="px-3 py-2 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
+                    {s.available ? s.series.latestPeriod ?? '—' : '—'}
+                  </td>
+                  <td className="px-3 py-2 text-right eco-num hidden md:table-cell" style={{ color: 'var(--eco-muted)' }}>
+                    {s.available ? `${s.series.earliestPeriod ?? '—'}–${s.series.latestPeriod ?? '—'}` : 'No data'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <EcoAttributionBar
+        providerName={comparison.indicator.providerName ?? comparison.indicator.providerId}
+        licenseLabel={comparison.indicator.licenseLabel}
+        attributionText={comparison.indicator.attributionText}
+        sourceUrl={comparison.indicator.sourceUrl}
+      />
+    </section>
+  );
+}
+
 export function EconomiaComparePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const indicatorId = searchParams.get('indicator') ?? 'world_bank:NY.GDP.MKTP.KD.ZG';
+  const indicatorsRaw =
+    searchParams.get('indicators') ?? searchParams.get('indicator') ?? 'world_bank:NY.GDP.MKTP.KD.ZG';
   const entitiesRaw = searchParams.get('entities') ?? 'india,south-africa,australia';
-  const selectedSlugs = entitiesRaw.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 6);
 
+  const selectedIndicators = useMemo(
+    () =>
+      indicatorsRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .filter((v, i, arr) => arr.indexOf(v) === i)
+        .slice(0, MAX_INDICATORS),
+    [indicatorsRaw]
+  );
+
+  const selectedSlugs = useMemo(
+    () =>
+      entitiesRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .filter((v, i, arr) => arr.indexOf(v) === i)
+        .slice(0, MAX_ECONOMIES),
+    [entitiesRaw]
+  );
+
+  const [viewMode, setViewMode] = useState<CompareViewMode>('line');
   const [countries, setCountries] = useState<EconomiaCountrySummary[]>([]);
   const [addSlug, setAddSlug] = useState('');
-  const [payload, setPayload] = useState<EconomiaComparisonPayload | null>(null);
+  const [addIndicatorId, setAddIndicatorId] = useState('');
+
+  const [comparisons, setComparisons] = useState<EconomiaComparisonPayload[]>([]);
+  const [topWarnings, setTopWarnings] = useState<EconomiaComparisonPayload['warnings']>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,12 +493,27 @@ export function EconomiaComparePage() {
   }, []);
 
   const loadComparison = async () => {
-    if (selectedSlugs.length === 0) return;
+    if (selectedSlugs.length === 0 || selectedIndicators.length === 0) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await compareEconomiaCountries(indicatorId, selectedSlugs);
-      setPayload(res);
+      if (selectedIndicators.length === 1) {
+        const res = await compareEconomiaCountries(selectedIndicators[0], selectedSlugs);
+        setComparisons([res]);
+        setTopWarnings(res.warnings);
+      } else {
+        const res = await compareEconomiaMultipleIndicators(selectedIndicators, selectedSlugs);
+        setComparisons(res.comparisons);
+        const merged = [...res.warnings];
+        for (const comp of res.comparisons) {
+          for (const w of comp.warnings) {
+            if (!merged.some((m) => m.code === w.code && m.message === w.message)) {
+              merged.push(w);
+            }
+          }
+        }
+        setTopWarnings(merged);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -64,148 +524,273 @@ export function EconomiaComparePage() {
   useEffect(() => {
     void loadComparison();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [indicatorId, entitiesRaw]);
+  }, [indicatorsRaw, entitiesRaw]);
 
-  const updateParams = (nextInd: string, nextSlugs: string[]) => {
+  const updateParams = (nextInds: string[], nextSlugs: string[]) => {
     const next = new URLSearchParams();
-    next.set('indicator', nextInd);
+    if (nextInds.length === 1) next.set('indicator', nextInds[0]);
+    else next.set('indicators', nextInds.join(','));
     next.set('entities', nextSlugs.join(','));
     setSearchParams(next);
   };
 
   const addCountry = () => {
-    if (!addSlug || selectedSlugs.includes(addSlug) || selectedSlugs.length >= 6) return;
-    updateParams(indicatorId, [...selectedSlugs, addSlug]);
+    if (!addSlug || selectedSlugs.includes(addSlug) || selectedSlugs.length >= MAX_ECONOMIES) return;
+    updateParams(selectedIndicators, [...selectedSlugs, addSlug]);
     setAddSlug('');
   };
 
   const removeCountry = (slug: string) => {
     if (selectedSlugs.length <= 1) return;
-    updateParams(indicatorId, selectedSlugs.filter((s) => s !== slug));
+    updateParams(selectedIndicators, selectedSlugs.filter((s) => s !== slug));
   };
+
+  const addIndicator = () => {
+    if (!addIndicatorId || selectedIndicators.includes(addIndicatorId) || selectedIndicators.length >= MAX_INDICATORS) return;
+    updateParams([...selectedIndicators, addIndicatorId], selectedSlugs);
+    setAddIndicatorId('');
+  };
+
+  const removeIndicator = (indId: string) => {
+    if (selectedIndicators.length <= 1) return;
+    updateParams(selectedIndicators.filter((i) => i !== indId), selectedSlugs);
+  };
+
+  const canExportAny = comparisons.some(
+    (c) => c.indicator.canExport && c.series.some((s) => s.available && s.series.canExport)
+  );
+
+  const entityMetaMap = useMemo(() => {
+    const map = new Map<string, { name: string; type: EconomiaEntityType }>();
+    for (const c of countries) {
+      map.set(c.slug, { name: c.name, type: c.entityType });
+    }
+    for (const comp of comparisons) {
+      for (const s of comp.series) {
+        map.set(s.entity.slug, { name: s.entity.name, type: s.entity.entityType });
+      }
+    }
+    return map;
+  }, [countries, comparisons]);
 
   return (
     <EconomiaShell>
       <div className="space-y-6">
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--eco-cobalt)' }}>
-            Side-by-Side Analysis
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--eco-cobalt)' }}>
+              Side-by-Side Research
+            </div>
+            <h1 className="mt-1 text-2xl sm:text-3xl font-semibold tracking-[-0.025em]" style={{ color: 'var(--eco-ink)' }}>
+              Compare Economies
+            </h1>
+            <p className="mt-1 text-sm max-w-2xl" style={{ color: 'var(--eco-muted)' }}>
+              Compare up to 10 economies across up to 4 indicators. Incompatible units are displayed on separate charts with automatic comparability disclosures.
+            </p>
           </div>
-          <h1 className="mt-1 text-2xl sm:text-3xl font-semibold tracking-[-0.025em]" style={{ color: 'var(--eco-ink)' }}>
-            Compare Economies
-          </h1>
-          <p className="mt-1 text-sm" style={{ color: 'var(--eco-muted)' }}>
-            Compare up to six countries or aggregates across identical official series with automatic comparability disclosures.
-          </p>
+          {canExportAny && !loading && (
+            <button
+              type="button"
+              onClick={() => downloadComparisonCsv(comparisons)}
+              className="eco-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold cursor-pointer self-start sm:self-auto"
+              style={{ color: 'var(--eco-teal)' }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </button>
+          )}
         </div>
 
         {/* Selector Controls */}
-        <div className="eco-card p-4 space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-[0.05em] mb-1" style={{ color: 'var(--eco-muted)' }}>
-                Indicator
-              </label>
-              <select
-                value={indicatorId}
-                onChange={(e) => updateParams(e.target.value, selectedSlugs)}
-                className="eco-input w-full h-10 px-3 text-xs font-medium"
-              >
-                {COMPARE_INDICATORS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>{opt.label}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-[0.05em] mb-1" style={{ color: 'var(--eco-muted)' }}>
-                Add Economy (max 6)
+        <div className="eco-card p-4 space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Indicators Picker */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--eco-muted)' }}>
+                Indicators ({selectedIndicators.length} / {MAX_INDICATORS})
               </label>
               <div className="flex gap-2">
                 <select
-                  value={addSlug}
-                  onChange={(e) => setAddSlug(e.target.value)}
-                  className="eco-input flex-1 h-10 px-3 text-xs"
+                  aria-label="Add indicator to compare"
+                  value={addIndicatorId}
+                  onChange={(e) => setAddIndicatorId(e.target.value)}
+                  className="eco-input flex-1 h-10 px-3 text-xs font-medium"
                 >
-                  <option value="">Choose country or aggregate...</option>
-                  {countries.map((c) => (
-                    <option key={c.slug} value={c.slug}>
-                      {c.name} ({c.iso3 ?? c.entityType})
-                    </option>
+                  <option value="">Add indicator...</option>
+                  {COMPARE_INDICATORS.filter((opt) => !selectedIndicators.includes(opt.id)).map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.label}</option>
                   ))}
                 </select>
                 <button
                   type="button"
+                  onClick={addIndicator}
+                  disabled={!addIndicatorId || selectedIndicators.length >= MAX_INDICATORS}
+                  className="eco-btn-secondary px-3.5 h-10 inline-flex items-center gap-1 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedIndicators.map((indId) => {
+                  const found = COMPARE_INDICATORS.find((i) => i.id === indId);
+                  const live = comparisons.find((c) => c.indicator.id === indId);
+                  return (
+                    <span
+                      key={indId}
+                      className="inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium"
+                      style={{
+                        borderColor: '#bdd2f5',
+                        backgroundColor: 'var(--eco-cobalt-soft)',
+                        color: 'var(--eco-cobalt)',
+                      }}
+                    >
+                      <span className="max-w-[240px] truncate">
+                        {found?.label ?? live?.indicator.title ?? indId}
+                      </span>
+                      {selectedIndicators.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeIndicator(indId)}
+                          aria-label={`Remove ${found?.label ?? indId}`}
+                          className="hover:opacity-70 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Economies Picker */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--eco-muted)' }}>
+                Economies ({selectedSlugs.length} / {MAX_ECONOMIES})
+              </label>
+              <div className="flex gap-2">
+                <select
+                  aria-label="Add economy to compare"
+                  value={addSlug}
+                  onChange={(e) => setAddSlug(e.target.value)}
+                  className="eco-input flex-1 h-10 px-3 text-xs"
+                >
+                  <option value="">Add country, territory, or aggregate...</option>
+                  {countries
+                    .filter((c) => !selectedSlugs.includes(c.slug))
+                    .map((c) => (
+                      <option key={c.slug} value={c.slug}>
+                        {c.name} ({formatEntityTypeLabel(c.entityType)})
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
                   onClick={addCountry}
-                  disabled={!addSlug || selectedSlugs.length >= 6}
+                  disabled={!addSlug || selectedSlugs.length >= MAX_ECONOMIES}
                   className="eco-btn-primary px-3.5 h-10 inline-flex items-center gap-1 text-xs font-semibold disabled:opacity-40 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Add</span>
                 </button>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedSlugs.map((slug, idx) => {
+                  const meta = entityMetaMap.get(slug);
+                  return (
+                    <span
+                      key={slug}
+                      className="inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium"
+                      style={{
+                        borderColor: 'var(--eco-border-strong)',
+                        backgroundColor: 'var(--eco-bg)',
+                        color: 'var(--eco-ink)',
+                      }}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length] }}
+                      />
+                      <span>{meta?.name ?? slug}</span>
+                      {meta && meta.type !== 'country' && (
+                        <span className="text-[10px]" style={{ color: 'var(--eco-muted)' }}>
+                          ({formatEntityTypeLabel(meta.type)})
+                        </span>
+                      )}
+                      {selectedSlugs.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeCountry(slug)}
+                          aria-label={`Remove ${meta?.name ?? slug}`}
+                          className="ml-0.5 hover:opacity-70 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* Active Economy Chips */}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {selectedSlugs.map((slug, idx) => {
-              const found = payload?.series.find((s) => s.entity.slug === slug);
-              return (
-                <span
-                  key={slug}
-                  className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium"
-                  style={{ borderColor: 'var(--eco-border-strong)', backgroundColor: 'var(--eco-bg)', color: 'var(--eco-ink)' }}
+          {/* View Mode Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--eco-border)' }}>
+            <div className="flex flex-wrap rounded-md border overflow-hidden text-xs" style={{ borderColor: 'var(--eco-border-strong)' }}>
+              {([
+                { id: 'line', label: 'Historical Line' },
+                { id: 'bar', label: 'Latest Bar' },
+                { id: 'index100', label: 'Index (Base = 100)' },
+                { id: 'table', label: 'Comparison Table' },
+              ] as const).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setViewMode(m.id)}
+                  className="px-3 py-1.5 font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: viewMode === m.id ? 'var(--eco-cobalt)' : 'var(--eco-surface)',
+                    color: viewMode === m.id ? '#FFFFFF' : 'var(--eco-ink-soft)',
+                  }}
                 >
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length] }} />
-                  <span>{found?.entity.name ?? slug}</span>
-                  {selectedSlugs.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeCountry(slug)}
-                      aria-label={`Remove ${slug}`}
-                      className="ml-0.5 hover:opacity-70 cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
-                </span>
-              );
-            })}
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <span style={{ color: 'var(--eco-muted)' }}>Presets:</span>
+              {[
+                { label: 'India vs South Africa', inds: ['world_bank:NY.GDP.MKTP.KD.ZG'], ent: ['india', 'south-africa'] },
+                { label: 'G7 Growth & Inflation', inds: ['world_bank:NY.GDP.MKTP.KD.ZG', 'world_bank:FP.CPI.TOTL.ZG'], ent: ['united-states', 'germany', 'japan', 'united-kingdom', 'france', 'italy', 'canada'] },
+                { label: 'US vs China vs India (GDP)', inds: ['world_bank:NY.GDP.MKTP.CD'], ent: ['united-states', 'china', 'india'] },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => updateParams(p.inds, p.ent)}
+                  className="font-medium hover:underline cursor-pointer"
+                  style={{ color: 'var(--eco-cobalt)' }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Presets */}
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <span style={{ color: 'var(--eco-muted)' }}>Quick comparisons:</span>
-          {[
-            { label: 'India vs South Africa (Growth)', ind: 'world_bank:NY.GDP.MKTP.KD.ZG', ent: 'india,south-africa' },
-            { label: 'Germany vs Japan (GDP US$)', ind: 'world_bank:NY.GDP.MKTP.CD', ent: 'germany,japan' },
-            { label: 'US vs Australia vs UK (Inflation)', ind: 'world_bank:FP.CPI.TOTL.ZG', ent: 'united-states,australia,united-kingdom' },
-          ].map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              onClick={() => updateParams(p.ind, p.ent.split(','))}
-              className="font-medium hover:underline cursor-pointer"
-              style={{ color: 'var(--eco-cobalt)' }}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        {loading && <EcoLoadingPanel label="Loading multi-country comparison..." />}
+        {loading && <EcoLoadingPanel label="Loading multi-economy comparison..." />}
         {error && !loading && <EcoErrorPanel message={error} onRetry={() => void loadComparison()} />}
 
-        {payload && !loading && (
-          <>
-            {/* Comparability Warnings */}
-            {payload.warnings.length > 0 && (
+        {!loading && !error && comparisons.length > 0 && (
+          <div className="space-y-5">
+            {/* Automatic Comparability Warnings */}
+            {topWarnings.length > 0 && (
               <div className="space-y-2">
-                {payload.warnings.map((w) => (
+                {topWarnings.map((w, idx) => (
                   <div
-                    key={w.code}
+                    key={`${w.code}-${idx}`}
                     className="rounded-lg border px-4 py-2.5 flex items-start gap-2.5 text-xs"
                     style={{
                       backgroundColor: w.severity === 'warning' ? 'var(--eco-ochre-soft)' : 'var(--eco-cobalt-soft)',
@@ -223,86 +808,10 @@ export function EconomiaComparePage() {
               </div>
             )}
 
-            {/* Multi-line Chart */}
-            <section className="eco-card p-5 sm:p-6">
-              <div className="mb-4">
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                  {payload.indicator.title}
-                </h2>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--eco-muted)' }}>
-                  {payload.indicator.providerName ?? payload.indicator.providerId} · Unit: {payload.indicator.unit ?? 'see source'} · Solid lines = published outcomes, dashed lines = official projections.
-                </p>
-              </div>
-
-              <EconomiaChart
-                series={payload.series
-                  .filter((s) => s.available)
-                  .map((s, idx) => ({
-                    id: s.series.id,
-                    label: s.entity.name,
-                    color: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length],
-                    points: s.observations.map((o) => ({
-                      period: o.period,
-                      value: o.valueNum,
-                      statusFlag: o.statusFlag,
-                    })),
-                  }))}
-                unit={payload.indicator.unit}
-                height={320}
-              />
-
-              <EcoAttributionBar
-                providerName={payload.indicator.providerName ?? payload.indicator.providerId}
-                licenseLabel={payload.indicator.licenseLabel}
-                attributionText={payload.indicator.attributionText}
-                sourceUrl={payload.indicator.sourceUrl}
-              />
-            </section>
-
-            {/* Latest Summary Table */}
-            <section className="eco-card overflow-x-auto">
-              <table className="eco-table w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr>
-                    <th className="px-4 py-3">Economy</th>
-                    <th className="px-4 py-3 text-right">Latest Value</th>
-                    <th className="px-4 py-3 text-right">Latest Period</th>
-                    <th className="px-4 py-3 text-right">Range</th>
-                    <th className="px-4 py-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {payload.series.map((s, idx) => (
-                    <tr key={s.entity.id}>
-                      <td className="px-4 py-3">
-                        <Link
-                          to={`/economia/countries/${s.entity.slug}`}
-                          className="inline-flex items-center gap-2 font-semibold hover:underline"
-                          style={{ color: 'var(--eco-ink)' }}
-                        >
-                          <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: ECO_SERIES_COLORS[idx % ECO_SERIES_COLORS.length] }} />
-                          {s.entity.flagEmoji && <span>{s.entity.flagEmoji}</span>}
-                          <span>{s.entity.name}</span>
-                        </Link>
-                      </td>
-                      <td className="px-4 py-3 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                        {s.available ? formatEcoValue(s.series.latestValue, s.series.unit ?? payload.indicator.unit, false) : '—'}
-                      </td>
-                      <td className="px-4 py-3 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
-                        {s.available ? s.series.latestPeriod ?? '—' : '—'}
-                      </td>
-                      <td className="px-4 py-3 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
-                        {s.available ? `${s.series.earliestPeriod ?? '—'}–${s.series.latestPeriod ?? '—'}` : 'No data'}
-                      </td>
-                      <td className="px-4 py-3" style={{ color: s.available ? 'var(--eco-teal)' : 'var(--eco-muted)' }}>
-                        {s.available ? `${s.series.observationsCount} obs` : s.note ?? 'Not published'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-          </>
+            {comparisons.map((comp) => (
+              <ComparisonPanel key={comp.indicator.id} comparison={comp} viewMode={viewMode} />
+            ))}
+          </div>
         )}
       </div>
     </EconomiaShell>

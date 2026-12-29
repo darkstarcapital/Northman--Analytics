@@ -4,7 +4,6 @@ import {
   ArrowLeftRight,
   BarChart3,
   BookOpen,
-  Database,
   Globe2,
   LayoutGrid,
   Menu,
@@ -23,7 +22,6 @@ const ECO_NAV = [
   { label: 'Compare', to: '/economia/compare', end: false, icon: ArrowLeftRight },
   { label: 'Rankings', to: '/economia/rankings', end: false, icon: BarChart3 },
   { label: 'Developments', to: '/economia/developments', end: false, icon: Sparkles },
-  { label: 'Sources', to: '/economia/sources', end: false, icon: Database },
 ];
 
 export function EconomiaShell({ children }: { children: React.ReactNode }) {
@@ -169,7 +167,8 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
                 type="search"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search 35,000+ economic indicators..."
+                placeholder="Search countries, indicators, concepts..."
+                aria-label="Search Economia indicators"
                 className="eco-input w-full h-10 pl-9 pr-3 text-sm"
               />
             </form>
@@ -203,32 +202,40 @@ export function EconomiaShell({ children }: { children: React.ReactNode }) {
         {children}
       </main>
 
-      {/* Editorial Footer */}
+      {/* Understated Editorial Footer */}
       <footer
-        className="border-t mt-12 py-6"
+        className="border-t mt-14 py-8"
         style={{ backgroundColor: 'var(--eco-surface)', borderColor: 'var(--eco-border)' }}
       >
-        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs" style={{ color: 'var(--eco-muted)' }}>
-          <div>
-            <span className="font-semibold" style={{ color: 'var(--eco-ink)' }}>
+        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 flex flex-col lg:flex-row lg:items-start justify-between gap-6 text-xs" style={{ color: 'var(--eco-muted)' }}>
+          <div className="max-w-md space-y-1.5">
+            <div className="font-semibold text-[13px]" style={{ color: 'var(--eco-ink)' }}>
               NorthMan Economia
-            </span>{' '}
-            — Understand the World Through Economics. Part of NorthMan Analytics.
+            </div>
+            <p className="leading-relaxed">
+              An institutional global economic research platform built on official, attributed statistical series for countries, territories, and international aggregates.
+            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-4">
+          <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-5 gap-y-2.5 lg:justify-end">
+            <Link to="/about" className="hover:underline">
+              About Economia
+            </Link>
             <Link to="/economia/sources" className="hover:underline">
-              Sources &amp; Licenses
+              Data Sources &amp; Attribution
             </Link>
-            <Link to="/economia/indicators" className="hover:underline">
-              Indicator Explorer
+            <Link to="/contact" className="hover:underline">
+              Contact
             </Link>
-            <Link to="/economia/intro?mode=to-economia&next=/economia" className="hover:underline">
-              Replay Intro
+            <Link to="/privacy" className="hover:underline">
+              Privacy Policy
             </Link>
-            <Link to="/economia/intro?mode=to-terminal&next=/" className="font-medium hover:underline" style={{ color: 'var(--eco-cobalt)' }}>
-              NorthMan Terminal
+            <Link to="/terms" className="hover:underline">
+              Terms of Use
             </Link>
-          </div>
+            <Link to="/" className="font-semibold hover:underline" style={{ color: 'var(--eco-cobalt)' }}>
+              NorthMan Analytics
+            </Link>
+          </nav>
         </div>
       </footer>
     </div>

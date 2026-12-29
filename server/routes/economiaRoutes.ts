@@ -4,8 +4,10 @@ import {
   checkAllProvidersHealth,
   checkSingleProviderHealth,
   compareCountries,
+  compareMultipleIndicators,
   ensureEconomiaInitialized,
   exportSeriesCsv,
+  getAdminSourcesDiagnosticsPayload,
   getCountriesDirectory,
   getCountryDetail,
   getCountrySeries,
@@ -103,7 +105,8 @@ router.get('/overview', (_req, res) => {
 router.get('/world-map', (req, res) => {
   try {
     const indicatorId = sanitizeParam(req.query.indicator, 140) || undefined;
-    res.json(getWorldMapPayload(indicatorId));
+    const period = sanitizeParam(req.query.period, 30) || undefined;
+    res.json(getWorldMapPayload(indicatorId, period));
   } catch {
     res.status(500).json({ error: 'Unable to load world map data.' });
   }
@@ -122,8 +125,9 @@ router.get('/countries', (req, res) => {
     const rawSort = sanitizeParam(req.query.sortBy, 20);
     const sortBy =
       rawSort === 'gdp' || rawSort === 'population' || rawSort === 'series' ? rawSort : 'name';
+    const hasDataOnly = req.query.hasDataOnly === 'true' || req.query.hasDataOnly === '1';
 
-    res.json(getCountriesDirectory({ q, region, incomeLevel, entityType, sortBy }));
+    res.json(getCountriesDirectory({ q, region, incomeLevel, entityType, sortBy, hasDataOnly }));
   } catch {
     res.status(500).json({ error: 'Unable to load countries directory.' });
   }
@@ -248,7 +252,7 @@ router.get('/compare', async (req, res) => {
   try {
     const indicatorId =
       sanitizeParam(req.query.indicator, 140) || 'world_bank:NY.GDP.MKTP.KD.ZG';
-    const rawEntities = sanitizeParam(req.query.entities, 300) || 'india,south-africa';
+    const rawEntities = sanitizeParam(req.query.entities, 400) || 'india,south-africa';
     const slugs = rawEntities.split(',').map((s) => s.trim()).filter(Boolean);
     const result = await compareCountries(indicatorId, slugs);
     if (!result) {
@@ -261,6 +265,19 @@ router.get('/compare', async (req, res) => {
   }
 });
 
+router.get('/compare/multi', async (req, res) => {
+  try {
+    const rawIndicators = sanitizeParam(req.query.indicators, 500) || 'world_bank:NY.GDP.MKTP.KD.ZG';
+    const rawEntities = sanitizeParam(req.query.entities, 400) || 'india,south-africa';
+    const indicatorIds = rawIndicators.split(',').map((s) => s.trim()).filter(Boolean);
+    const slugs = rawEntities.split(',').map((s) => s.trim()).filter(Boolean);
+    const result = await compareMultipleIndicators(indicatorIds, slugs);
+    res.json(result);
+  } catch {
+    res.status(500).json({ error: 'Unable to compare multiple indicators.' });
+  }
+});
+
 router.get('/rankings', (req, res) => {
   try {
     const indicatorId =
@@ -268,7 +285,7 @@ router.get('/rankings', (req, res) => {
     const direction = req.query.direction === 'asc' ? 'asc' : 'desc';
     const region = sanitizeParam(req.query.region, 80) || 'all';
     const period = sanitizeParam(req.query.period, 30) || null;
-    const limit = Math.min(Math.max(1, Number(req.query.limit) || 100), 250);
+    const limit = Math.min(Math.max(1, Number(req.query.limit) || 150), 250);
     res.json(getRankingsPayload(indicatorId, { direction, region, period, limit }));
   } catch {
     res.status(500).json({ error: 'Unable to load rankings.' });
@@ -278,7 +295,21 @@ router.get('/rankings', (req, res) => {
 router.get('/developments', (req, res) => {
   try {
     const limit = Math.min(Math.max(1, Number(req.query.limit) || 40), 100);
-    res.json({ items: listDevelopments(limit) });
+    const kind = sanitizeParam(req.query.kind, 40) || undefined;
+    const categoryId = sanitizeParam(req.query.category, 50) || undefined;
+    const countrySlug = sanitizeParam(req.query.country, 80) || undefined;
+    const fromDate = sanitizeParam(req.query.from, 30) || undefined;
+    const toDate = sanitizeParam(req.query.to, 30) || undefined;
+    res.json({
+      items: listDevelopments(limit, {
+        kind,
+        categoryId,
+        countrySlug,
+        fromDate,
+        toDate,
+        excludeInternalSync: true,
+      }),
+    });
   } catch {
     res.status(500).json({ error: 'Unable to load statistical developments.' });
   }
@@ -292,9 +323,17 @@ router.get('/sources', (_req, res) => {
   }
 });
 
-router.get('/sources/health', (_req, res) => {
+router.get('/admin/sources', requireEconomiaAdmin, (_req, res) => {
   try {
-    const { providers } = getSourcesPayload();
+    res.json(getAdminSourcesDiagnosticsPayload());
+  } catch {
+    res.status(500).json({ error: 'Unable to load admin sources diagnostics.' });
+  }
+});
+
+router.get('/sources/health', requireEconomiaAdmin, (_req, res) => {
+  try {
+    const { providers } = getAdminSourcesDiagnosticsPayload();
     res.json({
       providers: providers.map((p) => ({
         id: p.id,

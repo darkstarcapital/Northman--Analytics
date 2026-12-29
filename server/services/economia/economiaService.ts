@@ -4,9 +4,11 @@ import type {
   EconomiaComparisonWarning,
   EconomiaCountryDetailPayload,
   EconomiaLeaderGroup,
+  EconomiaMultiComparePayload,
   EconomiaObservationRecord,
   EconomiaOverviewPayload,
   EconomiaProviderQuotaSnapshot,
+  EconomiaPublicProviderItem,
   EconomiaRankingPayload,
   EconomiaSeriesRecord,
   EconomiaSnapshotMetric,
@@ -23,6 +25,7 @@ import {
   getDistinctIncomeLevels,
   getDistinctRegions,
   getEconomiaStorageStats,
+  getEconomicInsightsFromStore,
   getEntityBySlugOrId,
   getEntitySeriesForIndicator,
   getGlobalTotals,
@@ -30,6 +33,7 @@ import {
   getIndicatorSeriesList,
   getLatestResumableJob,
   getRankingRows,
+  getRelatedIndicators,
   getSeriesById,
   getSeriesObservations,
   getWorldMapSeriesData,
@@ -963,13 +967,16 @@ export async function lazyFetchIndicatorIfMissing(
 
 export function getOverviewPayload(): EconomiaOverviewPayload {
   ensureEconomiaInitialized();
-  const cached = getCache<EconomiaOverviewPayload>('overview_v1');
+  const cached = getCache<EconomiaOverviewPayload>('overview_v2');
   if (cached) return cached;
 
   const totals = getGlobalTotals();
   const worldEntity = getEntityBySlugOrId('wld');
   const globalSnapshot = worldEntity
-    ? getCountryHeadlineMetrics(worldEntity.id, GLOBAL_SNAPSHOT_INDICATORS)
+    ? getCountryHeadlineMetrics(worldEntity.id, GLOBAL_SNAPSHOT_INDICATORS, {
+        includeHistory: true,
+        historyLimit: 12,
+      })
     : [];
 
   const leaderDefs: Array<{ indicatorId: string; title: string; direction: 'desc' | 'asc' }> = [
@@ -1006,24 +1013,45 @@ export function getOverviewPayload(): EconomiaOverviewPayload {
     };
   });
 
+  const featuredSlugs = new Set([
+    'united-states',
+    'china',
+    'india',
+    'germany',
+    'japan',
+    'united-kingdom',
+    'brazil',
+    'australia',
+  ]);
+  const featuredEconomies = listCountries({ entityType: 'countries', sortBy: 'gdp' })
+    .filter((c) => featuredSlugs.has(c.slug))
+    .slice(0, 8);
+
+  const insights = getEconomicInsightsFromStore();
+
+  // Only surface genuine economic releases/revisions — exclude internal ingestion/catalogue sync logs
+  const recentDevelopments = listDevelopments(8, { excludeInternalSync: true });
+
   const payload: EconomiaOverviewPayload = {
     totals,
     globalSnapshot,
     leaderGroups,
     mapIndicators,
-    recentDevelopments: listDevelopments(8),
+    recentDevelopments,
+    insights,
+    featuredEconomies,
     coverageNote:
-      'Economia separates sovereign countries, territories, and regional/world aggregates. Indicator metadata counts reflect official API catalogues discovered; only a priority subset currently has persisted time-series observations (others remain metadata-only until fetched).',
+      'Economia separates sovereign countries, territories, and regional/world aggregates. Missing values indicate unreported observations and are never replaced with zero.',
   };
 
-  setCache('overview_v1', payload, 60_000);
+  setCache('overview_v2', payload, 60_000);
   return payload;
 }
 
-export function getWorldMapPayload(indicatorId?: string): EconomiaWorldMapPayload {
+export function getWorldMapPayload(indicatorId?: string, period?: string | null): EconomiaWorldMapPayload {
   ensureEconomiaInitialized();
   const targetId = indicatorId?.trim() || 'world_bank:NY.GDP.MKTP.CD';
-  const raw = getWorldMapSeriesData(targetId);
+  const raw = getWorldMapSeriesData(targetId, period);
   return {
     indicator: raw.indicator
       ? {
@@ -1038,6 +1066,10 @@ export function getWorldMapPayload(indicatorId?: string): EconomiaWorldMapPayloa
         }
       : null,
     referencePeriod: raw.referencePeriod,
+    requestedPeriod: raw.requestedPeriod,
+    availablePeriods: raw.availablePeriods,
+    mixedPeriods: raw.mixedPeriods,
+    coverageNote: raw.coverageNote,
     min: raw.min,
     max: raw.max,
     countriesWithData: raw.countriesWithData,
@@ -1052,6 +1084,7 @@ export function getCountriesDirectory(params: {
   incomeLevel?: string;
   entityType?: 'countries' | 'territories' | 'aggregates' | 'all';
   sortBy?: 'name' | 'gdp' | 'population' | 'series';
+  hasDataOnly?: boolean;
 }) {
   ensureEconomiaInitialized();
   return {
@@ -1069,9 +1102,10 @@ export function getCountryDetail(slug: string): EconomiaCountryDetailPayload | n
   const coverage = getCountryCoverage(entity.id);
   const headlineMetrics: EconomiaSnapshotMetric[] = getCountryHeadlineMetrics(
     entity.id,
-    COUNTRY_HEADLINE_INDICATORS
+    COUNTRY_HEADLINE_INDICATORS,
+    { includeHistory: true, historyLimit: 12 }
   );
-  const seriesInfo = getCountrySeries(entity.id, { page: 1, pageSize: 40 });
+  const seriesInfo = getCountrySeries(entity.id, { page: 1, pageSize: 60 });
   return {
     entity,
     coverage,
@@ -1140,11 +1174,14 @@ export async function getIndicatorDetailWithLazyFetch(
     observations = getSeriesObservations(preferred.id, 200);
   }
 
+  const relatedIndicators = getRelatedIndicators(indicator.id, 6);
+
   return {
     indicator,
     seriesList,
     selectedSeries,
     observations,
+    relatedIndicators,
     lazyFetched,
   };
 }
@@ -1155,6 +1192,16 @@ export function buildComparisonWarnings(seriesList: EconomiaComparisonSeries[]):
 } {
   const warnings: EconomiaComparisonWarning[] = [];
   const available = seriesList.filter((s) => s.available);
+  const missing = seriesList.filter((s) => !s.available);
+
+  if (missing.length > 0 && available.length > 0) {
+    warnings.push({
+      severity: 'info',
+      code: 'MISSING_DATA',
+      message: `Observations are not currently available for ${missing.map((m) => m.entity.name).join(', ')}. Missing values are left blank rather than treated as zero.`,
+    });
+  }
+
   if (available.length < 2) {
     return { warnings, comparable: true };
   }
@@ -1168,12 +1215,38 @@ export function buildComparisonWarnings(seriesList: EconomiaComparisonSeries[]):
     });
   }
 
+  const currencies = new Set(
+    available.map((s) => s.series.currency?.trim().toUpperCase()).filter((c): c is string => Boolean(c))
+  );
+  if (currencies.size > 1) {
+    warnings.push({
+      severity: 'warning',
+      code: 'MIXED_CURRENCIES',
+      message: `Selected series are reported in different currencies (${[...currencies].join(' vs ')}).`,
+    });
+  }
+
   const freqs = new Set(available.map((s) => s.series.frequency.toLowerCase()));
   if (freqs.size > 1) {
     warnings.push({
       severity: 'warning',
       code: 'MIXED_FREQUENCY',
       message: `Selected series use different reporting frequencies (${[...freqs].join(' vs ')}).`,
+    });
+  }
+
+  const entityCategories = new Set(
+    available.map((s) =>
+      s.entity.entityType === 'country' || s.entity.entityType === 'territory' || s.entity.entityType === 'other_area'
+        ? 'sovereign_or_territory'
+        : 'aggregate'
+    )
+  );
+  if (entityCategories.size > 1) {
+    warnings.push({
+      severity: 'warning',
+      code: 'MIXED_GEOGRAPHY_TYPES',
+      message: 'This comparison mixes sovereign economies/territories with regional, economic-group, or world aggregates.',
     });
   }
 
@@ -1184,18 +1257,18 @@ export function buildComparisonWarnings(seriesList: EconomiaComparisonSeries[]):
     warnings.push({
       severity: 'info',
       code: 'MIXED_LATEST_PERIODS',
-      message: `Latest available observations differ by country (${[...latestPeriods].sort().join(', ')}).`,
+      message: `Latest available observations differ by economy (${[...latestPeriods].sort().join(', ')}).`,
     });
   }
 
   const hasProjections = available.some((s) =>
-    s.observations.some((o) => o.statusFlag === 'projection')
+    s.observations.some((o) => o.statusFlag === 'projection' || o.statusFlag === 'forecast')
   );
   if (hasProjections) {
     warnings.push({
       severity: 'info',
       code: 'CONTAINS_PROJECTIONS',
-      message: 'One or more series include official provider projections for recent/future periods.',
+      message: 'One or more series include official provider projections or forecasts for recent/future periods.',
     });
   }
 
@@ -1204,13 +1277,13 @@ export function buildComparisonWarnings(seriesList: EconomiaComparisonSeries[]):
     warnings.push({
       severity: 'info',
       code: 'MODELLED_ESTIMATE',
-      message: 'This indicator includes modelled estimates (e.g. ILO harmonised labour series).',
+      message: 'This indicator includes modelled estimates (e.g. harmonised international estimates).',
     });
   }
 
   return {
     warnings,
-    comparable: units.size <= 1 && freqs.size <= 1,
+    comparable: units.size <= 1 && freqs.size <= 1 && currencies.size <= 1,
   };
 }
 
@@ -1222,7 +1295,7 @@ export async function compareCountries(
   const indicator = getIndicatorById(indicatorId);
   if (!indicator) return null;
 
-  const cleanSlugs = [...new Set(entitySlugs.map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, 6);
+  const cleanSlugs = [...new Set(entitySlugs.map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
   const seriesResults: EconomiaComparisonSeries[] = [];
   const periodSet = new Set<string>();
 
@@ -1295,6 +1368,39 @@ export async function compareCountries(
   };
 }
 
+export async function compareMultipleIndicators(
+  indicatorIds: string[],
+  entitySlugs: string[]
+): Promise<EconomiaMultiComparePayload> {
+  ensureEconomiaInitialized();
+  const cleanInds = [...new Set(indicatorIds.map((id) => id.trim()).filter(Boolean))].slice(0, 4);
+  const cleanSlugs = [...new Set(entitySlugs.map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
+
+  const comparisons: EconomiaComparisonPayload[] = [];
+  for (const indId of cleanInds) {
+    const res = await compareCountries(indId, cleanSlugs);
+    if (res) comparisons.push(res);
+  }
+
+  const warnings: EconomiaComparisonWarning[] = [];
+  const unitSet = new Set(
+    comparisons.map((c) => (c.indicator.unit ?? 'unspecified').toLowerCase())
+  );
+  if (comparisons.length > 1 && unitSet.size > 1) {
+    warnings.push({
+      severity: 'info',
+      code: 'SEPARATE_AXES_REQUIRED',
+      message: 'Selected indicators use incompatible units and are plotted on separate charts to avoid misleading shared numerical axes.',
+    });
+  }
+
+  return {
+    entities: cleanSlugs,
+    comparisons,
+    warnings,
+  };
+}
+
 export function getRankingsPayload(
   indicatorId: string,
   opts: { direction?: 'desc' | 'asc'; region?: string; period?: string | null; limit?: number } = {}
@@ -1302,18 +1408,21 @@ export function getRankingsPayload(
   ensureEconomiaInitialized();
   const dir = opts.direction === 'asc' ? 'asc' : 'desc';
   const region = opts.region ?? 'all';
+  const requested = opts.period && opts.period !== 'latest' ? opts.period : null;
   const raw = getRankingRows(indicatorId, {
     direction: dir,
     region,
-    period: opts.period ?? null,
-    limit: opts.limit ?? 100,
+    period: requested,
+    limit: opts.limit ?? 150,
   });
   return {
     indicator: raw.indicator,
     direction: dir,
     region,
-    requestedPeriod: opts.period ?? null,
+    mode: requested ? 'common' : 'latest',
+    requestedPeriod: requested,
     resolvedPeriod: raw.resolvedPeriod,
+    previousPeriod: raw.previousPeriod,
     mixedPeriods: raw.mixedPeriods,
     periodBreakdown: raw.periodBreakdown,
     availablePeriods: raw.availablePeriods,
@@ -1379,7 +1488,35 @@ export function exportSeriesCsv(seriesId: string): {
   };
 }
 
-export function getSourcesPayload() {
+export function getSourcesPayload(): { providers: EconomiaPublicProviderItem[] } {
+  ensureEconomiaInitialized();
+  const providers: EconomiaPublicProviderItem[] = listProviders().map((p) => {
+    const availabilityLabel: EconomiaPublicProviderItem['availabilityLabel'] =
+      p.operationalState === 'observations_ingested'
+        ? 'Observations available'
+        : p.operationalState === 'temporarily_unavailable'
+          ? 'Temporarily unavailable'
+          : p.operationalState === 'metadata_only'
+            ? 'Metadata only'
+            : 'Not yet ingested';
+    return {
+      id: p.id,
+      name: p.name,
+      shortName: p.shortName,
+      description: p.description,
+      officialUrl: p.officialUrl,
+      termsUrl: p.termsUrl,
+      licenseLabel: p.licenseLabel,
+      attributionText: p.attributionText,
+      canPublicDisplay: p.canPublicDisplay,
+      canExport: p.canExport,
+      availabilityLabel,
+    };
+  });
+  return { providers };
+}
+
+export function getAdminSourcesDiagnosticsPayload() {
   ensureEconomiaInitialized();
   return {
     totals: getGlobalTotals(),

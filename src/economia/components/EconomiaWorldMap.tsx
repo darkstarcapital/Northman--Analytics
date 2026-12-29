@@ -1,17 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { FeatureCollection, Geometry, Position } from 'geojson';
 import worldAtlas from 'world-atlas/countries-110m.json';
 import type { EconomiaWorldMapDatum, EconomiaWorldMapPayload } from '../../types/economia';
-import { formatEcoValue } from './EconomiaCommon';
+import { EcoDataInfoButton, formatEcoValue } from './EconomiaCommon';
 
 interface EconomiaWorldMapProps {
   payload: EconomiaWorldMapPayload | null;
   loading?: boolean;
   selectedIndicatorId: string;
   onIndicatorChange: (id: string) => void;
+  selectedPeriod?: string;
+  onPeriodChange?: (period: string) => void;
   indicatorOptions: Array<{ indicatorId: string; label: string }>;
 }
 
@@ -33,7 +35,6 @@ function ringToPath(ring: Position[]): string {
   for (let i = 0; i < ring.length; i += 1) {
     const [lon, lat] = ring[i];
     const [x, y] = projectPoint(lon, lat);
-    // Avoid anti-meridian horizontal streaks
     if (i === 0 || Math.abs(lon - prevLon) > 170) {
       d += `M${x.toFixed(1)},${y.toFixed(1)}`;
     } else {
@@ -78,22 +79,26 @@ export function EconomiaWorldMap({
   loading = false,
   selectedIndicatorId,
   onIndicatorChange,
+  selectedPeriod = 'latest',
+  onPeriodChange,
   indicatorOptions,
 }: EconomiaWorldMapProps) {
   const navigate = useNavigate();
+  const containerRef = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState<{
     isoNumeric: string;
     name: string;
     datum?: EconomiaWorldMapDatum;
     x: number;
     y: number;
+    containerW: number;
   } | null>(null);
 
   const features = useMemo(() => {
     const topo = worldAtlas as unknown as Topology<{ countries: GeometryCollection<{ name?: string }> }>;
     const fc = feature(topo, topo.objects.countries) as FeatureCollection<Geometry, { name?: string }>;
     return fc.features
-      .filter((f) => String(f.id ?? '') !== '010') // Hide Antarctica for cleaner global reading
+      .filter((f) => String(f.id ?? '') !== '010')
       .map((f) => ({
         isoNumeric: String(f.id ?? '').padStart(3, '0'),
         name: f.properties?.name ?? 'Territory',
@@ -116,32 +121,60 @@ export function EconomiaWorldMap({
     return payload.min > 0 && payload.max / payload.min > 100;
   }, [payload]);
 
+  const availablePeriodsAsc = useMemo(() => {
+    if (!payload?.availablePeriods?.length) return [];
+    return [...payload.availablePeriods].reverse();
+  }, [payload?.availablePeriods]);
+
+  const sliderIndex = useMemo(() => {
+    if (!availablePeriodsAsc.length) return -1;
+    if (selectedPeriod === 'latest') return availablePeriodsAsc.length - 1;
+    return availablePeriodsAsc.indexOf(selectedPeriod);
+  }, [availablePeriodsAsc, selectedPeriod]);
+
+  const tooltipLeft = hovered
+    ? Math.max(8, Math.min(hovered.x + 14, Math.max(8, hovered.containerW - 238)))
+    : 0;
+
   return (
     <div className="eco-card p-4 sm:p-6">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-4">
-        <div>
-          <div
-            className="text-[11px] font-semibold uppercase tracking-[0.08em]"
-            style={{ color: 'var(--eco-cobalt)' }}
-          >
-            Interactive World Atlas
+      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span
+              className="text-[11px] font-semibold uppercase tracking-[0.08em]"
+              style={{ color: 'var(--eco-cobalt)' }}
+            >
+              Interactive World Atlas
+            </span>
+            {payload?.indicator && (
+              <EcoDataInfoButton
+                title={payload.indicator.title}
+                providerName={payload.indicator.providerName}
+                unit={payload.indicator.unit}
+                period={payload.referencePeriod}
+                frequency={payload.indicator.frequency}
+                licenseLabel={payload.indicator.licenseLabel}
+                attributionText={payload.indicator.attributionText}
+              />
+            )}
           </div>
           <h2 className="mt-0.5 text-lg font-semibold tracking-[-0.015em]" style={{ color: 'var(--eco-ink)' }}>
             {payload?.indicator?.title ?? 'Global Macroeconomic Choropleth'}
           </h2>
           <p className="mt-0.5 text-xs" style={{ color: 'var(--eco-muted)' }}>
             {payload
-              ? `${payload.countriesWithData} of ${payload.countriesTotal} economies reporting · Reference period mostly ${payload.referencePeriod ?? 'varies'} · Click any country for its full profile.`
+              ? `${payload.countriesWithData} of ${payload.countriesTotal} economies reporting${payload.referencePeriod ? ` · ${selectedPeriod === 'latest' ? 'Mostly ' : 'Period '}${payload.referencePeriod}` : ''} · Select any country to open its profile.`
               : 'Select an indicator to inspect global distribution.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <select
             aria-label="Select world map indicator"
             value={selectedIndicatorId}
             onChange={(e) => onIndicatorChange(e.target.value)}
-            className="eco-input h-9 px-3 text-xs font-medium min-w-[220px] cursor-pointer"
+            className="eco-input h-9 px-3 text-xs font-medium min-w-[200px] cursor-pointer"
           >
             {indicatorOptions.map((opt) => (
               <option key={opt.indicatorId} value={opt.indicatorId}>
@@ -149,11 +182,72 @@ export function EconomiaWorldMap({
               </option>
             ))}
           </select>
+
+          {onPeriodChange && payload?.availablePeriods && payload.availablePeriods.length > 0 && (
+            <select
+              aria-label="Select world map reference period"
+              value={selectedPeriod}
+              onChange={(e) => onPeriodChange(e.target.value)}
+              className="eco-input h-9 px-3 text-xs font-medium eco-num cursor-pointer"
+            >
+              <option value="latest">Latest reported</option>
+              {payload.availablePeriods.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
+      {/* Optional Historical Year Slider (real persisted periods only) */}
+      {onPeriodChange && availablePeriodsAsc.length >= 2 && (
+        <div
+          className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border px-3.5 py-2 text-xs"
+          style={{ backgroundColor: 'var(--eco-bg)', borderColor: 'var(--eco-border)' }}
+        >
+          <span className="text-[11px] font-medium whitespace-nowrap" style={{ color: 'var(--eco-ink-soft)' }}>
+            Historical year
+          </span>
+          <span className="text-[11px] eco-num" style={{ color: 'var(--eco-muted)' }}>
+            {availablePeriodsAsc[0]}
+          </span>
+          <input
+            type="range"
+            aria-label="Scrub historical reference year"
+            min={0}
+            max={availablePeriodsAsc.length - 1}
+            step={1}
+            value={sliderIndex >= 0 ? sliderIndex : availablePeriodsAsc.length - 1}
+            onChange={(e) => {
+              const idx = Number(e.target.value);
+              const target = availablePeriodsAsc[idx];
+              if (target) onPeriodChange(target);
+            }}
+            className="flex-1 min-w-[120px] accent-[#356AE6] cursor-pointer"
+          />
+          <span className="text-[11px] eco-num font-semibold min-w-[44px] text-right" style={{ color: 'var(--eco-cobalt)' }}>
+            {selectedPeriod === 'latest'
+              ? availablePeriodsAsc[availablePeriodsAsc.length - 1]
+              : selectedPeriod}
+          </span>
+          {selectedPeriod !== 'latest' && (
+            <button
+              type="button"
+              onClick={() => onPeriodChange('latest')}
+              className="text-[11px] font-medium hover:underline cursor-pointer"
+              style={{ color: 'var(--eco-cobalt)' }}
+            >
+              Latest
+            </button>
+          )}
+        </div>
+      )}
+
       {/* SVG Map Surface */}
       <div
+        ref={containerRef}
         className="relative w-full overflow-hidden rounded-lg border"
         style={{ backgroundColor: '#f2f6fb', borderColor: 'var(--eco-border)' }}
         onMouseLeave={() => setHovered(null)}
@@ -175,7 +269,6 @@ export function EconomiaWorldMap({
           role="img"
           aria-label={payload?.indicator?.title ?? 'Interactive world economic choropleth map'}
         >
-          {/* Subtle latitude guide lines */}
           {[-30, 0, 30, 60].map((lat) => {
             const [, y] = projectPoint(0, lat);
             return (
@@ -194,8 +287,9 @@ export function EconomiaWorldMap({
 
           {features.map((f) => {
             const datum = dataByNumeric.get(f.isoNumeric);
+            const hasVal = datum?.value !== null && datum?.value !== undefined && Number.isFinite(datum.value);
             const fill = getChoroplethColor(
-              datum?.value ?? null,
+              hasVal ? datum!.value : null,
               payload?.min ?? null,
               payload?.max ?? null,
               useLogScale
@@ -210,14 +304,15 @@ export function EconomiaWorldMap({
                 strokeWidth={isActive ? 1.25 : 0.5}
                 className={datum?.slug ? 'cursor-pointer transition-opacity' : 'transition-opacity'}
                 onMouseMove={(e) => {
-                  const rect = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
-                  if (!rect) return;
+                  const box = containerRef.current?.getBoundingClientRect();
+                  if (!box) return;
                   setHovered({
                     isoNumeric: f.isoNumeric,
                     name: datum?.name ?? f.name,
                     datum,
-                    x: e.clientX - rect.left,
-                    y: e.clientY - rect.top,
+                    x: e.clientX - box.left,
+                    y: e.clientY - box.top,
+                    containerW: box.width,
                   });
                 }}
                 onClick={() => {
@@ -228,13 +323,12 @@ export function EconomiaWorldMap({
           })}
         </svg>
 
-        {/* Interactive Hover Tooltip */}
         {hovered && (
           <div
-            className="pointer-events-none absolute z-20 rounded-lg border px-3 py-2 shadow-lg max-w-[230px]"
+            className="pointer-events-none absolute z-20 rounded-lg border px-3 py-2 shadow-lg w-[224px]"
             style={{
-              left: Math.min(hovered.x + 14, 680),
-              top: Math.max(8, hovered.y - 62),
+              left: tooltipLeft,
+              top: Math.max(8, hovered.y - 68),
               backgroundColor: 'rgba(255,255,255,0.97)',
               borderColor: 'var(--eco-border-strong)',
             }}
@@ -243,11 +337,19 @@ export function EconomiaWorldMap({
               {hovered.datum?.flagEmoji && <span>{hovered.datum.flagEmoji}</span>}
               <span className="truncate">{hovered.name}</span>
             </div>
-            <div className="mt-1 flex items-baseline justify-between gap-3 eco-num">
-              <span className="text-sm font-semibold" style={{ color: 'var(--eco-cobalt)' }}>
+            <div className="mt-1 flex items-baseline justify-between gap-2 eco-num">
+              <span
+                className="text-sm font-semibold"
+                style={{
+                  color:
+                    hovered.datum?.value !== null && hovered.datum?.value !== undefined
+                      ? 'var(--eco-cobalt)'
+                      : 'var(--eco-muted)',
+                }}
+              >
                 {hovered.datum?.value !== null && hovered.datum?.value !== undefined
-                  ? formatEcoValue(hovered.datum.value, payload?.indicator?.unit)
-                  : 'No data'}
+                  ? formatEcoValue(hovered.datum.value, payload?.indicator?.unit, false)
+                  : 'No published data'}
               </span>
               {hovered.datum?.period && (
                 <span className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>
@@ -264,8 +366,8 @@ export function EconomiaWorldMap({
         )}
       </div>
 
-      {/* Legend & Source */}
-      <div className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[11.5px]">
+      {/* Legend & Coverage Note */}
+      <div className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[11.5px]">
         <div className="flex flex-wrap items-center gap-2.5" style={{ color: 'var(--eco-ink-soft)' }}>
           <span className="font-medium eco-num">
             {payload?.min !== null && payload?.min !== undefined
@@ -284,7 +386,7 @@ export function EconomiaWorldMap({
           </span>
           <span className="inline-flex items-center gap-1.5 ml-2" style={{ color: 'var(--eco-muted)' }}>
             <span className="h-2.5 w-2.5 rounded-[2px]" style={{ backgroundColor: '#E4EAF1' }} />
-            <span>No published data</span>
+            <span>Missing / unreported</span>
           </span>
           {useLogScale && (
             <span className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>
@@ -293,9 +395,9 @@ export function EconomiaWorldMap({
           )}
         </div>
 
-        {payload?.indicator && (
-          <div className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>
-            {payload.indicator.providerName} · {payload.indicator.licenseLabel}
+        {payload?.coverageNote && (
+          <div className="text-[11px] max-w-md sm:text-right" style={{ color: 'var(--eco-muted)' }}>
+            {payload.coverageNote}
           </div>
         )}
       </div>

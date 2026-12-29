@@ -1831,6 +1831,7 @@ export function listCountries(options: {
   incomeLevel?: string;
   entityType?: 'countries' | 'territories' | 'aggregates' | 'all';
   sortBy?: 'name' | 'gdp' | 'population' | 'series';
+  hasDataOnly?: boolean;
 } = {}): EconomiaCountrySummary[] {
   const db = getEconomiaDb();
   const where: string[] = [];
@@ -1852,6 +1853,9 @@ export function listCountries(options: {
   if (options.incomeLevel && options.incomeLevel !== 'all') {
     where.push('e.income_level = ?');
     params.push(options.incomeLevel);
+  }
+  if (options.hasDataOnly) {
+    where.push('COALESCE(sc.obs_cnt, 0) > 0');
   }
   if (options.q?.trim()) {
     const like = `%${options.q.trim().toLowerCase()}%`;
@@ -2434,9 +2438,16 @@ export function searchIndicators(params: {
   };
 }
 
-export function getWorldMapSeriesData(indicatorId: string): {
+export function getWorldMapSeriesData(
+  indicatorId: string,
+  requestedPeriod?: string | null
+): {
   indicator: EconomiaIndicatorRecord | null;
   referencePeriod: string | null;
+  requestedPeriod: string | null;
+  availablePeriods: string[];
+  mixedPeriods: boolean;
+  coverageNote: string | null;
   min: number | null;
   max: number | null;
   countriesWithData: number;
@@ -2475,6 +2486,10 @@ export function getWorldMapSeriesData(indicatorId: string): {
     return {
       indicator: null,
       referencePeriod: null,
+      requestedPeriod: requestedPeriod ?? null,
+      availablePeriods: [],
+      mixedPeriods: false,
+      coverageNote: 'Indicator not available in the catalogue.',
       min: null,
       max: null,
       countriesWithData: 0,
@@ -2494,21 +2509,66 @@ export function getWorldMapSeriesData(indicatorId: string): {
     };
   }
 
-  const seriesRows = db
+  const periodRows = db
     .prepare(`
-      SELECT s.entity_id, s.latest_value, s.latest_period,
-             (SELECT o.status_flag FROM economia_observations o WHERE o.series_id = s.id AND o.period = s.latest_period LIMIT 1) AS status_flag
-      FROM economia_series s
-      WHERE s.indicator_id = ?
+      SELECT o.period, o.period_sort, COUNT(DISTINCT o.entity_id) AS cnt
+      FROM economia_observations o
+      JOIN economia_entities e ON e.id = o.entity_id
+      WHERE o.indicator_id = ?
+        AND o.value_num IS NOT NULL
+        AND e.entity_type IN ('country','territory')
+      GROUP BY o.period, o.period_sort
+      ORDER BY o.period_sort DESC
+      LIMIT 40
     `)
-    .all(indicator.id) as Array<{
-      entity_id: string;
-      latest_value: number | null;
-      latest_period: string | null;
-      status_flag: string | null;
-    }>;
+    .all(indicator.id) as Array<{ period: string; period_sort: number; cnt: number }>;
 
-  const seriesMap = new Map(seriesRows.map((s) => [s.entity_id, s]));
+  const availablePeriods = periodRows.map((r) => r.period);
+  const cleanRequested =
+    requestedPeriod && requestedPeriod.trim() && requestedPeriod.trim() !== 'latest'
+      ? requestedPeriod.trim()
+      : null;
+
+  const seriesMap = new Map<
+    string,
+    { entity_id: string; val: number | null; per: string | null; status_flag: string | null }
+  >();
+
+  if (cleanRequested) {
+    const obsRows = db
+      .prepare(`
+        SELECT o.entity_id, o.value_num AS val, o.period AS per, o.status_flag
+        FROM economia_observations o
+        WHERE o.indicator_id = ? AND o.period = ?
+      `)
+      .all(indicator.id, cleanRequested) as Array<{
+        entity_id: string;
+        val: number | null;
+        per: string | null;
+        status_flag: string | null;
+      }>;
+    for (const r of obsRows) {
+      seriesMap.set(r.entity_id, r);
+    }
+  } else {
+    const seriesRows = db
+      .prepare(`
+        SELECT s.entity_id, s.latest_value AS val, s.latest_period AS per,
+               (SELECT o.status_flag FROM economia_observations o WHERE o.series_id = s.id AND o.period = s.latest_period LIMIT 1) AS status_flag
+        FROM economia_series s
+        WHERE s.indicator_id = ?
+      `)
+      .all(indicator.id) as Array<{
+        entity_id: string;
+        val: number | null;
+        per: string | null;
+        status_flag: string | null;
+      }>;
+    for (const r of seriesRows) {
+      seriesMap.set(r.entity_id, r);
+    }
+  }
+
   const periodCounts = new Map<string, number>();
   let min: number | null = null;
   let max: number | null = null;
@@ -2516,8 +2576,8 @@ export function getWorldMapSeriesData(indicatorId: string): {
 
   const data = entities.map((e) => {
     const s = seriesMap.get(e.id);
-    const val = s && s.latest_value !== null ? Number(s.latest_value) : null;
-    const per = s?.latest_period ?? null;
+    const val = s && s.val !== null && s.val !== undefined ? Number(s.val) : null;
+    const per = s?.per ?? null;
     if (val !== null && Number.isFinite(val)) {
       countriesWithData += 1;
       if (min === null || val < min) min = val;
@@ -2539,11 +2599,25 @@ export function getWorldMapSeriesData(indicatorId: string): {
   });
 
   const referencePeriod =
-    [...periodCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    cleanRequested ??
+    ([...periodCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null);
+  const mixedPeriods = !cleanRequested && periodCounts.size > 1;
+  const coverageNote =
+    countriesWithData === 0
+      ? cleanRequested
+        ? `No recorded country observations for ${cleanRequested}. No values are interpolated or carried forward.`
+        : 'No country observations are currently available for this indicator.'
+      : mixedPeriods
+        ? `Showing each economy's latest reported period (most commonly ${referencePeriod}). Select a specific year for exact same-period comparability.`
+        : `Exact observations for ${referencePeriod}. Missing countries reflect unreported values (never treated as zero).`;
 
   return {
     indicator,
     referencePeriod,
+    requestedPeriod: cleanRequested,
+    availablePeriods,
+    mixedPeriods,
+    coverageNote,
     min,
     max,
     countriesWithData,
@@ -2563,6 +2637,7 @@ export function getRankingRows(
 ): {
   indicator: EconomiaIndicatorRecord | null;
   resolvedPeriod: string | null;
+  previousPeriod: string | null;
   mixedPeriods: boolean;
   periodBreakdown: Array<{ period: string; count: number }>;
   availablePeriods: string[];
@@ -2578,6 +2653,7 @@ export function getRankingRows(
     return {
       indicator: null,
       resolvedPeriod: null,
+      previousPeriod: null,
       mixedPeriods: false,
       periodBreakdown: [],
       availablePeriods: [],
@@ -2671,23 +2747,68 @@ export function getRankingRows(
   const mixedPeriods = periodBreakdown.length > 1;
   const resolvedPeriod = requestedPeriod ?? periodBreakdown[0]?.period ?? null;
 
-  const entries: EconomiaLeaderEntry[] = rawEntries.slice(0, limit).map((r, idx) => ({
-    rank: idx + 1,
-    entityId: String(r.entity_id),
-    entitySlug: String(r.entity_slug),
-    entityName: String(r.entity_name),
-    iso3: (r.iso3 as string | null) ?? null,
-    flagEmoji: (r.flag_emoji as string | null) ?? null,
-    region: (r.region as string | null) ?? null,
-    value: Number(r.value),
-    period: String(r.period),
-    unit: (r.unit as string | null) ?? indicator.unit,
-    statusFlag: String(r.status_flag ?? 'official'),
-  }));
+  // Determine prior period for genuine rank movement when viewing an exact reference period
+  let previousPeriod: string | null = null;
+  const prevRankMap = new Map<string, { rank: number; value: number; period: string }>();
+  if (resolvedPeriod && availablePeriods.length >= 2) {
+    const idx = availablePeriods.indexOf(resolvedPeriod);
+    if (idx >= 0 && idx + 1 < availablePeriods.length) {
+      previousPeriod = availablePeriods[idx + 1];
+      if (!mixedPeriods || requestedPeriod) {
+        const whereRegion = regionFilter ? 'AND e.region = ?' : '';
+        const prevArgs: Array<string | number> = [indicator.id, previousPeriod];
+        if (regionFilter) prevArgs.push(regionFilter);
+        const prevRows = db
+          .prepare(`
+            SELECT o.entity_id, o.value_num AS value, o.period
+            FROM economia_observations o
+            JOIN economia_entities e ON e.id = o.entity_id
+            WHERE o.indicator_id = ?
+              AND o.period = ?
+              AND o.value_num IS NOT NULL
+              AND e.entity_type IN ('country','territory')
+              ${whereRegion}
+            ORDER BY o.value_num ${dir}, e.name ASC
+          `)
+          .all(...prevArgs) as Array<{ entity_id: string; value: number; period: string }>;
+        prevRows.forEach((pr, pidx) => {
+          prevRankMap.set(pr.entity_id, {
+            rank: pidx + 1,
+            value: Number(pr.value),
+            period: pr.period,
+          });
+        });
+      }
+    }
+  }
+
+  const entries: EconomiaLeaderEntry[] = rawEntries.slice(0, limit).map((r, idx) => {
+    const entityId = String(r.entity_id);
+    const rank = idx + 1;
+    const prev = prevRankMap.get(entityId);
+    return {
+      rank,
+      entityId,
+      entitySlug: String(r.entity_slug),
+      entityName: String(r.entity_name),
+      iso3: (r.iso3 as string | null) ?? null,
+      flagEmoji: (r.flag_emoji as string | null) ?? null,
+      region: (r.region as string | null) ?? null,
+      value: Number(r.value),
+      period: String(r.period),
+      unit: (r.unit as string | null) ?? indicator.unit,
+      statusFlag: String(r.status_flag ?? 'official'),
+      previousRank: prev ? prev.rank : null,
+      rankChange: prev ? prev.rank - rank : null,
+      previousValue: prev ? prev.value : null,
+      previousPeriod: prev ? prev.period : null,
+    };
+  });
 
   return {
     indicator,
     resolvedPeriod,
+    previousPeriod,
     mixedPeriods,
     periodBreakdown,
     availablePeriods,
@@ -2698,18 +2819,98 @@ export function getRankingRows(
   };
 }
 
-export function listDevelopments(limit = 40): EconomiaDevelopmentItem[] {
+export function getRelatedIndicators(indicatorId: string, limit = 6): EconomiaIndicatorRecord[] {
   const db = getEconomiaDb();
-  const safeLimit = Math.min(Math.max(1, limit), 100);
+  const base = db
+    .prepare('SELECT id, category_id, provider_id FROM economia_indicators WHERE id = ? OR source_indicator_id = ? LIMIT 1')
+    .get(indicatorId, indicatorId) as { id: string; category_id: string; provider_id: string } | undefined;
+  if (!base) return [];
+
   const rows = db
     .prepare(`
-      SELECT d.*, p.short_name AS provider_name
-      FROM economia_developments d
-      LEFT JOIN economia_providers p ON p.id = d.provider_id
-      ORDER BY d.event_date DESC
+      SELECT
+        i.*,
+        p.short_name AS provider_name,
+        COUNT(DISTINCT s.id) AS series_count,
+        COUNT(DISTINCT CASE WHEN s.observations_count > 0 THEN s.id END) AS series_with_obs_count,
+        COALESCE(SUM(s.observations_count), 0) AS observations_count,
+        COUNT(DISTINCT CASE WHEN e.entity_type IN ('country','territory','other_area') AND s.observations_count > 0 THEN s.entity_id END) AS countries_count,
+        MIN(s.earliest_period) AS earliest_period,
+        MAX(s.latest_period) AS latest_period
+      FROM economia_indicators i
+      JOIN economia_providers p ON p.id = i.provider_id
+      LEFT JOIN economia_series s ON s.indicator_id = i.id
+      LEFT JOIN economia_entities e ON e.id = s.entity_id
+      WHERE i.category_id = ?
+        AND i.id != ?
+        AND i.can_public_display = 1
+      GROUP BY i.id
+      ORDER BY
+        CASE WHEN COALESCE(SUM(s.observations_count), 0) > 0 THEN 0 ELSE 1 END,
+        COUNT(DISTINCT s.id) DESC,
+        CASE WHEN i.provider_id = ? THEN 0 ELSE 1 END,
+        i.title ASC
       LIMIT ?
     `)
-    .all(safeLimit) as Array<Record<string, unknown>>;
+    .all(base.category_id, base.id, base.provider_id, Math.min(Math.max(1, limit), 12)) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => mapIndicatorRow(r));
+}
+
+export function listDevelopments(
+  limit = 40,
+  filters?: {
+    kind?: string;
+    categoryId?: string;
+    countrySlug?: string;
+    fromDate?: string;
+    toDate?: string;
+    excludeInternalSync?: boolean;
+  }
+): EconomiaDevelopmentItem[] {
+  const db = getEconomiaDb();
+  const safeLimit = Math.min(Math.max(1, limit), 100);
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (filters?.kind && filters.kind !== 'all') {
+    where.push('d.kind = ?');
+    params.push(filters.kind);
+  }
+  if (filters?.categoryId && filters.categoryId !== 'all') {
+    where.push('d.category_id = ?');
+    params.push(filters.categoryId);
+  }
+  if (filters?.countrySlug && filters.countrySlug !== 'all') {
+    where.push('LOWER(COALESCE(d.entity_slug, \'\')) = LOWER(?)');
+    params.push(filters.countrySlug);
+  }
+  if (filters?.fromDate) {
+    where.push('d.event_date >= ?');
+    params.push(filters.fromDate);
+  }
+  if (filters?.toDate) {
+    where.push('d.event_date <= ?');
+    params.push(filters.toDate);
+  }
+  if (filters?.excludeInternalSync) {
+    where.push("d.id NOT LIKE 'dev:discovery:%'");
+    where.push("d.id NOT LIKE 'dev:ingest:%'");
+    where.push("LOWER(d.title) NOT LIKE '%catalogue synchronized%'");
+    where.push("LOWER(d.title) NOT LIKE '%macro series updated%'");
+  }
+
+  const sql = `
+    SELECT d.*, p.short_name AS provider_name
+    FROM economia_developments d
+    LEFT JOIN economia_providers p ON p.id = d.provider_id
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY d.event_date DESC
+    LIMIT ?
+  `;
+  params.push(safeLimit);
+
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
 
   return rows.map((r) => ({
     id: String(r.id),
@@ -2749,7 +2950,11 @@ export function getEntitySeriesForIndicator(
   return { series, observations };
 }
 
-export function getCountryHeadlineMetrics(entityId: string, indicatorIds: string[]) {
+export function getCountryHeadlineMetrics(
+  entityId: string,
+  indicatorIds: string[],
+  options: { includeHistory?: boolean; historyLimit?: number } = {}
+) {
   const db = getEconomiaDb();
   if (!indicatorIds.length) return [];
   const placeholders = indicatorIds.map(() => '?').join(',');
@@ -2766,6 +2971,7 @@ export function getCountryHeadlineMetrics(entityId: string, indicatorIds: string
         i.source_url,
         i.attribution_text,
         i.can_export,
+        s.id AS series_id,
         s.latest_value,
         s.latest_period,
         s.last_retrieved_at,
@@ -2780,27 +2986,222 @@ export function getCountryHeadlineMetrics(entityId: string, indicatorIds: string
   const orderMap = new Map(indicatorIds.map((id, idx) => [id, idx]));
   rows.sort((a, b) => (orderMap.get(String(a.indicator_id)) ?? 99) - (orderMap.get(String(b.indicator_id)) ?? 99));
 
-  return rows.map((r) => ({
-    indicatorId: String(r.indicator_id),
-    sourceIndicatorId: String(r.source_indicator_id),
-    providerId: String(r.provider_id),
-    providerName: String(r.provider_name),
-    label: String(r.title),
-    value: r.latest_value === null || r.latest_value === undefined ? null : Number(r.latest_value),
-    unit: (r.unit as string | null) ?? null,
-    period: (r.latest_period as string | null) ?? null,
-    frequency: String(r.frequency ?? 'Annual'),
-    statusFlag: String(r.status_flag ?? 'missing') as
-      | 'official'
-      | 'estimate'
-      | 'projection'
-      | 'provisional'
-      | 'missing',
-    retrievedAt: (r.last_retrieved_at as string | null) ?? null,
-    sourceUrl: (r.source_url as string | null) ?? null,
-    attributionText: String(r.attribution_text),
-    canExport: Number(r.can_export) === 1,
-  }));
+  const historyLimit = Math.min(Math.max(2, options.historyLimit ?? 12), 25);
+  const historyStmt = options.includeHistory
+    ? db.prepare(`
+        SELECT period, value_num
+        FROM (
+          SELECT period, period_sort, value_num
+          FROM economia_observations
+          WHERE series_id = ? AND value_num IS NOT NULL
+          ORDER BY period_sort DESC
+          LIMIT ?
+        )
+        ORDER BY period_sort ASC
+      `)
+    : null;
+
+  return rows.map((r) => {
+    const val = r.latest_value === null || r.latest_value === undefined ? null : Number(r.latest_value);
+    let history: Array<{ period: string; value: number }> | undefined;
+    let previousValue: number | null = null;
+    let previousPeriod: string | null = null;
+    let changeAbs: number | null = null;
+    let changePct: number | null = null;
+
+    if (historyStmt && r.series_id) {
+      const hRows = historyStmt.all(String(r.series_id), historyLimit) as Array<{
+        period: string;
+        value_num: number;
+      }>;
+      if (hRows.length > 0) {
+        history = hRows.map((h) => ({ period: String(h.period), value: Number(h.value_num) }));
+        if (hRows.length >= 2) {
+          const prev = hRows[hRows.length - 2];
+          const curr = hRows[hRows.length - 1];
+          previousValue = Number(prev.value_num);
+          previousPeriod = String(prev.period);
+          changeAbs = Number(curr.value_num) - previousValue;
+          if (Math.abs(previousValue) > 1e-9) {
+            changePct = ((Number(curr.value_num) - previousValue) / Math.abs(previousValue)) * 100;
+          }
+        }
+      }
+    }
+
+    return {
+      indicatorId: String(r.indicator_id),
+      sourceIndicatorId: String(r.source_indicator_id),
+      providerId: String(r.provider_id),
+      providerName: String(r.provider_name),
+      label: String(r.title),
+      value: val,
+      unit: (r.unit as string | null) ?? null,
+      period: (r.latest_period as string | null) ?? null,
+      frequency: String(r.frequency ?? 'Annual'),
+      statusFlag: String(r.status_flag ?? 'missing') as
+        | 'official'
+        | 'estimate'
+        | 'projection'
+        | 'provisional'
+        | 'missing',
+      retrievedAt: (r.last_retrieved_at as string | null) ?? null,
+      sourceUrl: (r.source_url as string | null) ?? null,
+      attributionText: String(r.attribution_text),
+      canExport: Number(r.can_export) === 1,
+      ...(options.includeHistory
+        ? { history, previousValue, previousPeriod, changeAbs, changePct }
+        : {}),
+    };
+  });
+}
+
+export function getEconomicInsightsFromStore() {
+  const db = getEconomiaDb();
+  const insights: Array<{
+    id: string;
+    title: string;
+    summary: string;
+    metricLabel: string;
+    indicatorId: string;
+    entitySlug: string | null;
+    entityName: string;
+    flagEmoji: string | null;
+    value: number;
+    unit: string | null;
+    period: string;
+    comparisonPeriod?: string | null;
+    comparisonValue?: number | null;
+    changeLabel?: string | null;
+    providerName: string;
+    category: 'growth' | 'scale' | 'inflation' | 'labor' | 'shift';
+  }> = [];
+
+  const getExtreme = (
+    indicatorId: string,
+    order: 'DESC' | 'ASC',
+    id: string,
+    title: string,
+    metricLabel: string,
+    category: 'growth' | 'scale' | 'inflation' | 'labor'
+  ) => {
+    const row = db
+      .prepare(`
+        SELECT e.slug, e.name, e.flag_emoji, s.latest_value AS val, s.latest_period AS per,
+               COALESCE(s.unit, i.unit) AS unit, p.short_name AS provider_name
+        FROM economia_series s
+        JOIN economia_entities e ON e.id = s.entity_id
+        JOIN economia_indicators i ON i.id = s.indicator_id
+        JOIN economia_providers p ON p.id = s.provider_id
+        WHERE s.indicator_id = ?
+          AND s.latest_value IS NOT NULL
+          AND e.entity_type IN ('country','territory')
+        ORDER BY s.latest_value ${order}
+        LIMIT 1
+      `)
+      .get(indicatorId) as Record<string, unknown> | undefined;
+    if (!row) return;
+    insights.push({
+      id,
+      title,
+      summary: `${String(row.name)} recorded ${metricLabel.toLowerCase()} in ${String(row.per)} among economies with persisted observations.`,
+      metricLabel,
+      indicatorId,
+      entitySlug: String(row.slug),
+      entityName: String(row.name),
+      flagEmoji: (row.flag_emoji as string | null) ?? null,
+      value: Number(row.val),
+      unit: (row.unit as string | null) ?? null,
+      period: String(row.per),
+      providerName: String(row.provider_name),
+      category,
+    });
+  };
+
+  getExtreme(
+    'world_bank:NY.GDP.MKTP.KD.ZG',
+    'DESC',
+    'fastest-gdp-growth',
+    'Fastest Real GDP Expansion',
+    'Annual GDP growth',
+    'growth'
+  );
+  getExtreme(
+    'world_bank:NY.GDP.MKTP.CD',
+    'DESC',
+    'largest-gdp-economy',
+    'Largest Economy by Nominal GDP',
+    'GDP (current US$)',
+    'scale'
+  );
+  getExtreme(
+    'world_bank:FP.CPI.TOTL.ZG',
+    'ASC',
+    'lowest-cpi-inflation',
+    'Lowest Reported CPI Inflation',
+    'Annual CPI inflation',
+    'inflation'
+  );
+  getExtreme(
+    'world_bank:SL.UEM.TOTL.ZS',
+    'ASC',
+    'lowest-unemployment',
+    'Lowest Reported Unemployment',
+    'Unemployment rate',
+    'labor'
+  );
+
+  // Biggest observed inflation deceleration/shift across consecutive years (strictly factual delta)
+  const shiftRows = db
+    .prepare(`
+      SELECT e.slug, e.name, e.flag_emoji, p.short_name AS provider_name,
+             COALESCE(s.unit, i.unit) AS unit,
+             o1.period AS curr_per, o1.value_num AS curr_val,
+             o2.period AS prev_per, o2.value_num AS prev_val,
+             (o1.value_num - o2.value_num) AS delta
+      FROM economia_series s
+      JOIN economia_entities e ON e.id = s.entity_id
+      JOIN economia_indicators i ON i.id = s.indicator_id
+      JOIN economia_providers p ON p.id = s.provider_id
+      JOIN economia_observations o1 ON o1.series_id = s.id AND o1.period = s.latest_period AND o1.value_num IS NOT NULL
+      JOIN economia_observations o2 ON o2.series_id = s.id AND o2.value_num IS NOT NULL
+        AND o2.period_sort = (
+          SELECT MAX(ox.period_sort)
+          FROM economia_observations ox
+          WHERE ox.series_id = s.id AND ox.value_num IS NOT NULL AND ox.period_sort < o1.period_sort
+        )
+      WHERE s.indicator_id = 'world_bank:FP.CPI.TOTL.ZG'
+        AND e.entity_type IN ('country','territory')
+      ORDER BY delta ASC
+      LIMIT 1
+    `)
+    .all() as Array<Record<string, unknown>>;
+  if (shiftRows[0]) {
+    const r = shiftRows[0];
+    const delta = Number(r.delta);
+    if (Number.isFinite(delta) && delta < 0) {
+      insights.push({
+        id: 'largest-inflation-shift',
+        title: 'Largest Inflation Moderation',
+        summary: `Reported CPI inflation shifted from ${Number(r.prev_val).toFixed(1)}% (${String(r.prev_per)}) to ${Number(r.curr_val).toFixed(1)}% (${String(r.curr_per)}).`,
+        metricLabel: 'CPI change (YoY pp)',
+        indicatorId: 'world_bank:FP.CPI.TOTL.ZG',
+        entitySlug: String(r.slug),
+        entityName: String(r.name),
+        flagEmoji: (r.flag_emoji as string | null) ?? null,
+        value: Number(r.curr_val),
+        unit: (r.unit as string | null) ?? '%',
+        period: String(r.curr_per),
+        comparisonPeriod: String(r.prev_per),
+        comparisonValue: Number(r.prev_val),
+        changeLabel: `${delta.toFixed(1)} pp vs ${String(r.prev_per)}`,
+        providerName: String(r.provider_name),
+        category: 'shift',
+      });
+    }
+  }
+
+  return insights;
 }
 
 export function getEntitiesByTypeCount(typeCheck: EconomiaEntityType): boolean {

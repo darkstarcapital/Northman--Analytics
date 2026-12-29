@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowLeftRight, ChevronRight, Search } from 'lucide-react';
 import type {
@@ -15,12 +15,20 @@ import {
 import { EconomiaShell } from '../components/EconomiaShell';
 import {
   EcoAttributionBar,
+  EcoDataInfoButton,
   EcoErrorPanel,
   EcoLoadingPanel,
-  formatEcoDate,
+  EcoSparkline,
   formatEcoValue,
 } from '../components/EconomiaCommon';
 import { ECO_SERIES_COLORS, EconomiaChart } from '../components/EconomiaChart';
+
+const STRUCTURE_INDICATOR_IDS = [
+  { id: 'world_bank:NV.AGR.TOTL.ZS', label: 'Agriculture, Forestry & Fishing', color: '#16A394' },
+  { id: 'world_bank:NV.IND.TOTL.ZS', label: 'Industry (incl. Construction)', color: '#356AE6' },
+  { id: 'world_bank:NV.IND.MANF.ZS', label: 'Manufacturing', color: '#5B5BD6' },
+  { id: 'world_bank:NV.SRV.TOTL.ZS', label: 'Services', color: '#B9821F' },
+];
 
 export function EconomiaCountryProfilePage() {
   const { countrySlug = '' } = useParams();
@@ -30,6 +38,7 @@ export function EconomiaCountryProfilePage() {
 
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [providerFilter, setProviderFilter] = useState<string>('all');
+  const [frequencyFilter, setFrequencyFilter] = useState<string>('all');
   const [seriesQuery, setSeriesQuery] = useState('');
   const [seriesItems, setSeriesItems] = useState<
     Array<EconomiaSeriesRecord & { indicatorTitle: string; categoryId: EconomiaCategoryId }>
@@ -51,6 +60,7 @@ export function EconomiaCountryProfilePage() {
       if (d.seriesSample.length > 0) {
         const preferred =
           d.seriesSample.find((s) => s.indicatorId === 'world_bank:NY.GDP.MKTP.CD') ??
+          d.seriesSample.find((s) => s.indicatorId === 'world_bank:NY.GDP.MKTP.KD.ZG') ??
           d.seriesSample[0];
         void selectSeries(preferred);
       }
@@ -77,6 +87,7 @@ export function EconomiaCountryProfilePage() {
   useEffect(() => {
     setCategoryFilter('all');
     setProviderFilter('all');
+    setFrequencyFilter('all');
     setSeriesQuery('');
     setSelectedSeries(null);
     setSelectedObs([]);
@@ -92,6 +103,7 @@ export function EconomiaCountryProfilePage() {
           q: seriesQuery || undefined,
           category: categoryFilter,
           provider: providerFilter,
+          frequency: frequencyFilter,
           pageSize: 60,
         });
         setSeriesItems(res.items);
@@ -102,12 +114,44 @@ export function EconomiaCountryProfilePage() {
     }, 180);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categoryFilter, providerFilter, seriesQuery]);
+  }, [categoryFilter, providerFilter, frequencyFilter, seriesQuery]);
+
+  // Only show genuine persisted economic structure series (% of GDP) — never fabricated
+  const structureShares = useMemo(() => {
+    if (!detail) return [];
+    const results: Array<{
+      id: string;
+      label: string;
+      value: number;
+      period: string | null;
+      color: string;
+      indicatorId: string;
+    }> = [];
+    for (const def of STRUCTURE_INDICATOR_IDS) {
+      const match =
+        detail.seriesSample.find((s) => s.indicatorId === def.id && s.latestValue !== null) ??
+        seriesItems.find((s) => s.indicatorId === def.id && s.latestValue !== null);
+      if (match && match.latestValue !== null && Number.isFinite(match.latestValue)) {
+        results.push({
+          id: match.id,
+          label: def.label,
+          value: match.latestValue,
+          period: match.latestPeriod,
+          color: def.color,
+          indicatorId: def.id,
+        });
+      }
+    }
+    return results;
+  }, [detail, seriesItems]);
+
+  const comparePeer =
+    detail?.entity.slug === 'united-states' ? 'china' : 'united-states';
 
   return (
     <EconomiaShell>
       <div className="space-y-6">
-        <div className="flex items-center justify-between gap-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
           <Link
             to="/economia/countries"
             className="inline-flex items-center gap-1.5 font-medium hover:underline"
@@ -118,7 +162,7 @@ export function EconomiaCountryProfilePage() {
           </Link>
           {detail && (
             <Link
-              to={`/economia/compare?entities=${detail.entity.slug},india&indicator=world_bank:NY.GDP.MKTP.KD.ZG`}
+              to={`/economia/compare?entities=${encodeURIComponent(`${detail.entity.slug},${comparePeer}`)}&indicator=world_bank:NY.GDP.MKTP.KD.ZG`}
               className="eco-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
@@ -132,7 +176,7 @@ export function EconomiaCountryProfilePage() {
 
         {detail && !loading && (
           <>
-            {/* Economy Header Card */}
+            {/* Economy Identity Header */}
             <section className="eco-card p-6">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="flex items-start gap-4">
@@ -141,7 +185,7 @@ export function EconomiaCountryProfilePage() {
                   )}
                   <div>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em]" style={{ color: 'var(--eco-cobalt)' }}>
-                      <span>{detail.entity.entityType.replace('_', ' ')}</span>
+                      <span>{detail.entity.entityType.replace(/_/g, ' ')}</span>
                       {detail.entity.iso3 && (
                         <>
                           <span>·</span>
@@ -158,99 +202,214 @@ export function EconomiaCountryProfilePage() {
                     <h1 className="mt-1 text-2xl sm:text-3xl font-semibold tracking-[-0.025em]" style={{ color: 'var(--eco-ink)' }}>
                       {detail.entity.name}
                     </h1>
-                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs" style={{ color: 'var(--eco-muted)' }}>
-                      {detail.entity.capital && <span>Capital: <strong style={{ color: 'var(--eco-ink-soft)' }}>{detail.entity.capital}</strong></span>}
-                      {detail.entity.currencyCode && <span>Currency: <strong style={{ color: 'var(--eco-ink-soft)' }}>{detail.entity.currencyCode}</strong></span>}
-                      {detail.entity.incomeLevel && <span>Income Group: <strong style={{ color: 'var(--eco-ink-soft)' }}>{detail.entity.incomeLevel}</strong></span>}
+                    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs" style={{ color: 'var(--eco-muted)' }}>
+                      {detail.entity.capital && (
+                        <span>Capital: <strong style={{ color: 'var(--eco-ink-soft)' }}>{detail.entity.capital}</strong></span>
+                      )}
+                      {detail.entity.currencyCode && (
+                        <span>
+                          Currency: <strong style={{ color: 'var(--eco-ink-soft)' }}>
+                            {detail.entity.currencyName ? `${detail.entity.currencyName} (${detail.entity.currencyCode})` : detail.entity.currencyCode}
+                          </strong>
+                        </span>
+                      )}
+                      {detail.entity.incomeLevel && (
+                        <span>Income Group: <strong style={{ color: 'var(--eco-ink-soft)' }}>{detail.entity.incomeLevel}</strong></span>
+                      )}
+                      {detail.entity.subregion && (
+                        <span>Subregion: <strong style={{ color: 'var(--eco-ink-soft)' }}>{detail.entity.subregion}</strong></span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* Coverage Summary Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 lg:text-right border-t lg:border-t-0 pt-4 lg:pt-0" style={{ borderColor: 'var(--eco-border)' }}>
-                  <div>
-                    <div className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>Indicators</div>
-                    <div className="text-lg font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>
-                      {detail.coverage.indicatorsCount}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>Series</div>
-                    <div className="text-lg font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>
-                      {detail.coverage.seriesCount}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>Observations</div>
-                    <div className="text-lg font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>
-                      {detail.coverage.observationsCount.toLocaleString()}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>Providers</div>
-                    <div className="text-lg font-semibold eco-num" style={{ color: 'var(--eco-ink)' }}>
-                      {detail.coverage.providersCount}
-                    </div>
-                  </div>
+                <div className="flex flex-wrap items-center gap-2 self-start lg:self-center">
+                  <Link
+                    to={`/economia/rankings?indicator=world_bank:NY.GDP.MKTP.CD`}
+                    className="eco-btn-secondary px-3 py-1.5 text-xs font-semibold"
+                  >
+                    Global Rankings
+                  </Link>
+                  <Link
+                    to={`/economia/compare?entities=${encodeURIComponent(`${detail.entity.slug},${comparePeer}`)}&indicator=world_bank:NY.GDP.MKTP.KD.ZG`}
+                    className="eco-btn-primary px-3 py-1.5 text-xs font-semibold"
+                  >
+                    Open in Compare
+                  </Link>
                 </div>
               </div>
             </section>
 
             {/* Headline Macroeconomic Metrics */}
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold tracking-[-0.015em]" style={{ color: 'var(--eco-ink)' }}>
-                Macroeconomic Snapshot
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                {detail.headlineMetrics.map((m) => (
-                  <Link
-                    key={m.indicatorId}
-                    to={`/economia/indicators/${encodeURIComponent(m.indicatorId)}?entity=${detail.entity.slug}`}
-                    className="eco-card eco-card-hover p-4 block"
-                  >
-                    <div className="flex items-center justify-between gap-1 text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>
-                      <span className="truncate font-medium">{m.providerName}</span>
-                      <span className="eco-num shrink-0">{m.period ?? 'N/A'}</span>
-                    </div>
-                    <div className="mt-1.5 text-xl font-semibold eco-num tracking-[-0.02em]" style={{ color: 'var(--eco-ink)' }}>
-                      {formatEcoValue(m.value, m.unit)}
-                    </div>
-                    <div className="mt-1 text-[11.5px] leading-snug line-clamp-2" style={{ color: 'var(--eco-ink-soft)' }}>
-                      {m.label}
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
+            {detail.headlineMetrics.some((m) => m.value !== null) && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold tracking-[-0.015em]" style={{ color: 'var(--eco-ink)' }}>
+                    Key Economic Indicators
+                  </h2>
+                  <span className="text-xs" style={{ color: 'var(--eco-muted)' }}>
+                    Latest published values only — missing metrics omitted
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {detail.headlineMetrics
+                    .filter((m) => m.value !== null && Number.isFinite(m.value))
+                    .map((m) => {
+                      const hasDelta = m.changeAbs !== null && m.changeAbs !== undefined && m.previousPeriod;
+                      const isPositive = (m.changeAbs ?? 0) > 0;
+                      const isNegative = (m.changeAbs ?? 0) < 0;
+                      return (
+                        <div key={m.indicatorId} className="eco-card eco-card-hover p-4 flex flex-col justify-between gap-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <Link
+                                to={`/economia/indicators/${encodeURIComponent(m.indicatorId)}?entity=${encodeURIComponent(detail.entity.slug)}`}
+                                className="text-xs font-semibold leading-snug hover:underline block"
+                                style={{ color: 'var(--eco-ink-soft)' }}
+                              >
+                                {m.label}
+                              </Link>
+                              <div className="text-[10.5px] mt-0.5 eco-num" style={{ color: 'var(--eco-muted)' }}>
+                                {m.providerName} · {m.period ?? '—'}
+                              </div>
+                            </div>
+                            <EcoDataInfoButton
+                              title={m.label}
+                              providerName={m.providerName}
+                              unit={m.unit}
+                              period={m.period}
+                              frequency={m.frequency}
+                              lastUpdated={m.retrievedAt}
+                              statusFlag={m.statusFlag}
+                              attributionText={m.attributionText}
+                              sourceUrl={m.sourceUrl}
+                            />
+                          </div>
+
+                          <div className="flex items-end justify-between gap-2">
+                            <div>
+                              <div className="text-xl font-semibold eco-num tracking-[-0.02em]" style={{ color: 'var(--eco-ink)' }}>
+                                {formatEcoValue(m.value, m.unit)}
+                              </div>
+                              {hasDelta && (
+                                <div
+                                  className="text-[11px] eco-num mt-0.5 font-medium"
+                                  style={{
+                                    color: isPositive
+                                      ? 'var(--eco-teal)'
+                                      : isNegative
+                                        ? 'var(--eco-rose)'
+                                        : 'var(--eco-muted)',
+                                  }}
+                                >
+                                  {isPositive ? '+' : ''}
+                                  {formatEcoValue(m.changeAbs, m.unit)} vs {m.previousPeriod}
+                                </div>
+                              )}
+                            </div>
+                            <EcoSparkline points={m.history} width={76} height={28} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </section>
+            )}
+
+            {/* Economic Structure Breakdown (rendered strictly when real % GDP series exist) */}
+            {structureShares.length > 0 && (
+              <section className="eco-card p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                      Economic Structure (% of GDP)
+                    </h2>
+                    <p className="text-xs" style={{ color: 'var(--eco-muted)' }}>
+                      Published sector shares of gross domestic product. Manufacturing is a subset of Industry.
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-2.5">
+                  {structureShares.map((item) => (
+                    <Link
+                      key={item.id}
+                      to={`/economia/indicators/${encodeURIComponent(item.indicatorId)}?entity=${encodeURIComponent(detail.entity.slug)}`}
+                      className="grid grid-cols-[minmax(140px,220px)_1fr_auto] items-center gap-3 text-xs hover:opacity-85 transition-opacity"
+                    >
+                      <span className="truncate font-medium" style={{ color: 'var(--eco-ink)' }}>
+                        {item.label}
+                      </span>
+                      <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--eco-surface-alt)' }}>
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${Math.max(2, Math.min(100, item.value))}%`,
+                            backgroundColor: item.color,
+                          }}
+                        />
+                      </div>
+                      <span className="eco-num font-semibold whitespace-nowrap" style={{ color: 'var(--eco-ink)' }}>
+                        {item.value.toFixed(1)}%
+                        {item.period && (
+                          <span className="ml-1.5 text-[10.5px] font-normal" style={{ color: 'var(--eco-muted)' }}>
+                            {item.period}
+                          </span>
+                        )}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* Interactive Chart Panel for Selected Series */}
             {selectedSeries && (
               <section className="eco-card p-5 sm:p-6">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-[11px] font-semibold uppercase tracking-[0.08em]" style={{ color: 'var(--eco-teal)' }}>
-                      Historical &amp; Projected Series
+                      {selectedSeries.frequency} Time Series
                     </div>
                     <h2 className="mt-0.5 text-lg font-semibold" style={{ color: 'var(--eco-ink)' }}>
                       {selectedSeries.title}
                     </h2>
                     <p className="text-xs mt-0.5 eco-num" style={{ color: 'var(--eco-muted)' }}>
-                      {selectedSeries.frequency} · Unit: {selectedSeries.unit ?? 'see source'} · Range: {selectedSeries.earliestPeriod ?? '—'} to {selectedSeries.latestPeriod ?? '—'} · {selectedSeries.observationsCount} observations
+                      Unit: {selectedSeries.unit ?? 'see source'} · {selectedSeries.earliestPeriod ?? '—'} to {selectedSeries.latestPeriod ?? '—'}
                     </p>
                   </div>
-                  <Link
-                    to={`/economia/indicators/${encodeURIComponent(selectedSeries.indicatorId)}?entity=${detail.entity.slug}`}
-                    className="eco-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold shrink-0"
-                  >
-                    <span>Indicator detail</span>
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </Link>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <EcoDataInfoButton
+                      title={selectedSeries.title}
+                      providerName={selectedSeries.providerName ?? selectedSeries.providerId}
+                      unit={selectedSeries.unit}
+                      period={
+                        selectedSeries.earliestPeriod && selectedSeries.latestPeriod
+                          ? `${selectedSeries.earliestPeriod}–${selectedSeries.latestPeriod}`
+                          : selectedSeries.latestPeriod
+                      }
+                      frequency={selectedSeries.frequency}
+                      lastUpdated={selectedSeries.lastRetrievedAt}
+                      attributionText={selectedSeries.attributionText}
+                      notes={selectedSeries.methodology}
+                      seriesId={selectedSeries.id}
+                      canExport={selectedSeries.canExport}
+                    />
+                    <Link
+                      to={`/economia/indicators/${encodeURIComponent(selectedSeries.indicatorId)}?entity=${encodeURIComponent(detail.entity.slug)}`}
+                      className="eco-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold"
+                    >
+                      <span>Indicator detail</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
                 </div>
 
                 {obsLoading ? (
                   <EcoLoadingPanel label="Loading observations..." />
                 ) : (
                   <EconomiaChart
+                    title={`${detail.entity.name} — ${selectedSeries.title}`}
+                    allowFullscreen
                     series={[
                       {
                         id: selectedSeries.id,
@@ -264,7 +423,7 @@ export function EconomiaCountryProfilePage() {
                       },
                     ]}
                     unit={selectedSeries.unit}
-                    height={270}
+                    height={275}
                   />
                 )}
 
@@ -277,31 +436,37 @@ export function EconomiaCountryProfilePage() {
               </section>
             )}
 
-            {/* Category Coverage Matrix */}
+            {/* Economic Domain Coverage */}
             <section className="eco-card p-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                 <div>
                   <h2 className="text-base font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                    Economic Domain Coverage ({detail.coverage.categoriesWithData} available · {detail.coverage.categoriesPartial} partial · {detail.coverage.categoriesUnavailable} awaiting ingestion)
+                    Economic Domains
                   </h2>
                   <p className="text-xs" style={{ color: 'var(--eco-muted)' }}>
-                    Click any domain with data to filter the series explorer below. Last refreshed: {formatEcoDate(detail.coverage.lastRefreshedAt)}.
+                    Select a topic below to filter available time series for {detail.entity.name}.
                   </p>
                 </div>
                 {categoryFilter !== 'all' && (
                   <button
                     type="button"
                     onClick={() => setCategoryFilter('all')}
-                    className="text-xs font-semibold hover:underline cursor-pointer"
+                    className="text-xs font-semibold hover:underline cursor-pointer self-start sm:self-auto"
                     style={{ color: 'var(--eco-cobalt)' }}
                   >
-                    Clear domain filter
+                    Show all domains
                   </button>
                 )}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
                 {detail.coverage.categories.map((cat) => {
                   const active = categoryFilter === cat.categoryId;
+                  const statusLabel =
+                    cat.status === 'available'
+                      ? 'Available'
+                      : cat.status === 'partial'
+                        ? 'Partial'
+                        : 'Not yet available';
                   const statusColor =
                     cat.status === 'available'
                       ? 'var(--eco-teal)'
@@ -319,14 +484,11 @@ export function EconomiaCountryProfilePage() {
                         borderColor: active ? 'var(--eco-cobalt)' : 'var(--eco-border)',
                       }}
                     >
-                      <div className="flex items-center justify-between gap-1 text-[10.5px] font-semibold">
-                        <span style={{ color: 'var(--eco-muted)' }}>{cat.code}</span>
-                        <span style={{ color: statusColor }}>
-                          {cat.indicatorsCount > 0 ? `${cat.indicatorsCount} ind` : 'None yet'}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-xs font-medium leading-tight truncate" style={{ color: 'var(--eco-ink)' }}>
+                      <div className="text-xs font-medium leading-tight truncate" style={{ color: 'var(--eco-ink)' }}>
                         {cat.shortLabel}
+                      </div>
+                      <div className="mt-1 text-[10.5px] font-medium" style={{ color: statusColor }}>
+                        {statusLabel}
                       </div>
                     </button>
                   );
@@ -334,91 +496,123 @@ export function EconomiaCountryProfilePage() {
               </div>
             </section>
 
-            {/* Full Series Table */}
+            {/* Time Series Explorer (Separated by Frequency) */}
             <section className="eco-card overflow-hidden">
-              <div className="p-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3" style={{ borderColor: 'var(--eco-border)' }}>
-                <div className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                  Available Time Series ({seriesTotal})
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative">
-                    <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--eco-muted)' }} />
-                    <input
-                      type="search"
-                      value={seriesQuery}
-                      onChange={(e) => setSeriesQuery(e.target.value)}
-                      placeholder="Filter series..."
-                      className="eco-input h-8 pl-8 pr-2.5 text-xs w-44"
-                    />
+              <div className="p-4 border-b space-y-3" style={{ borderColor: 'var(--eco-border)' }}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-sm font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                    Published Time Series ({seriesTotal})
                   </div>
-                  <select
-                    aria-label="Filter by provider"
-                    value={providerFilter}
-                    onChange={(e) => setProviderFilter(e.target.value)}
-                    className="eco-input h-8 px-2.5 text-xs"
-                  >
-                    <option value="all">All providers</option>
-                    {detail.availableProviders.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name} ({p.seriesCount})</option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--eco-muted)' }} />
+                      <input
+                        type="search"
+                        value={seriesQuery}
+                        onChange={(e) => setSeriesQuery(e.target.value)}
+                        placeholder="Filter series..."
+                        className="eco-input h-9 pl-8 pr-2.5 text-xs w-44"
+                      />
+                    </div>
+                    <select
+                      aria-label="Filter by provider"
+                      value={providerFilter}
+                      onChange={(e) => setProviderFilter(e.target.value)}
+                      className="eco-input h-9 px-2.5 text-xs"
+                    >
+                      <option value="all">All sources</option>
+                      {detail.availableProviders.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
+
+                {detail.availableFrequencies.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-[11px] mr-1" style={{ color: 'var(--eco-muted)' }}>Frequency:</span>
+                    {['all', ...detail.availableFrequencies].map((freq) => {
+                      const active = frequencyFilter === freq;
+                      return (
+                        <button
+                          key={freq}
+                          type="button"
+                          onClick={() => setFrequencyFilter(freq)}
+                          className="px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--eco-cobalt)' : 'var(--eco-surface)',
+                            color: active ? '#FFFFFF' : 'var(--eco-ink-soft)',
+                            borderColor: active ? 'var(--eco-cobalt)' : 'var(--eco-border)',
+                          }}
+                        >
+                          {freq === 'all' ? 'All frequencies' : freq}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="eco-table w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr>
-                      <th className="px-4 py-2.5">Indicator</th>
-                      <th className="px-4 py-2.5">Provider</th>
-                      <th className="px-4 py-2.5 text-right">Latest Value</th>
-                      <th className="px-4 py-2.5 text-right">Period</th>
-                      <th className="px-4 py-2.5 text-right">Obs</th>
-                      <th className="px-4 py-2.5 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {seriesItems.map((s) => (
-                      <tr key={s.id}>
-                        <td className="px-4 py-2.5">
-                          <button
-                            type="button"
-                            onClick={() => void selectSeries(s)}
-                            className="text-left font-medium hover:underline cursor-pointer"
-                            style={{ color: selectedSeries?.id === s.id ? 'var(--eco-cobalt)' : 'var(--eco-ink)' }}
-                          >
-                            {s.indicatorTitle}
-                          </button>
-                          <div className="text-[10.5px]" style={{ color: 'var(--eco-muted)' }}>
-                            {s.sourceSeriesId} · {s.frequency}
-                          </div>
-                        </td>
-                        <td className="px-4 py-2.5" style={{ color: 'var(--eco-ink-soft)' }}>
-                          {s.providerName ?? s.providerId}
-                        </td>
-                        <td className="px-4 py-2.5 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
-                          {formatEcoValue(s.latestValue, s.unit)}
-                        </td>
-                        <td className="px-4 py-2.5 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
-                          {s.latestPeriod ?? '—'}
-                        </td>
-                        <td className="px-4 py-2.5 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
-                          {s.observationsCount}
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <Link
-                            to={`/economia/indicators/${encodeURIComponent(s.indicatorId)}?entity=${detail.entity.slug}`}
-                            className="font-semibold hover:underline"
-                            style={{ color: 'var(--eco-cobalt)' }}
-                          >
-                            Details
-                          </Link>
-                        </td>
+              {seriesItems.length === 0 ? (
+                <div className="p-8 text-center text-xs" style={{ color: 'var(--eco-muted)' }}>
+                  No published time series match the selected domain, source, or frequency filters.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="eco-table w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr>
+                        <th className="px-4 py-2.5">Indicator</th>
+                        <th className="px-4 py-2.5 hidden sm:table-cell">Source</th>
+                        <th className="px-4 py-2.5 hidden md:table-cell">Frequency</th>
+                        <th className="px-4 py-2.5 text-right">Latest Value</th>
+                        <th className="px-4 py-2.5 text-right">Period</th>
+                        <th className="px-4 py-2.5 text-right">Action</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {seriesItems.map((s) => (
+                        <tr key={s.id}>
+                          <td className="px-4 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => void selectSeries(s)}
+                              className="text-left font-medium hover:underline cursor-pointer"
+                              style={{ color: selectedSeries?.id === s.id ? 'var(--eco-cobalt)' : 'var(--eco-ink)' }}
+                            >
+                              {s.indicatorTitle}
+                            </button>
+                            <div className="text-[10.5px] sm:hidden" style={{ color: 'var(--eco-muted)' }}>
+                              {s.providerName ?? s.providerId} · {s.frequency}
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 hidden sm:table-cell" style={{ color: 'var(--eco-ink-soft)' }}>
+                            {s.providerName ?? s.providerId}
+                          </td>
+                          <td className="px-4 py-2.5 hidden md:table-cell" style={{ color: 'var(--eco-muted)' }}>
+                            {s.frequency}
+                          </td>
+                          <td className="px-4 py-2.5 text-right eco-num font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                            {formatEcoValue(s.latestValue, s.unit)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right eco-num" style={{ color: 'var(--eco-muted)' }}>
+                            {s.latestPeriod ?? '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            <Link
+                              to={`/economia/indicators/${encodeURIComponent(s.indicatorId)}?entity=${encodeURIComponent(detail.entity.slug)}`}
+                              className="font-semibold hover:underline"
+                              style={{ color: 'var(--eco-cobalt)' }}
+                            >
+                              Open
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
           </>
         )}

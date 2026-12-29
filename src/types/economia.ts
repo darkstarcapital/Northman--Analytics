@@ -298,6 +298,30 @@ export interface EconomiaSnapshotMetric {
   sourceUrl: string | null;
   attributionText: string;
   canExport: boolean;
+  history?: Array<{ period: string; value: number }>;
+  previousValue?: number | null;
+  previousPeriod?: string | null;
+  changeAbs?: number | null;
+  changePct?: number | null;
+}
+
+export interface EconomiaInsightItem {
+  id: string;
+  title: string;
+  summary: string;
+  metricLabel: string;
+  indicatorId: string;
+  entitySlug: string | null;
+  entityName: string;
+  flagEmoji: string | null;
+  value: number;
+  unit: string | null;
+  period: string;
+  comparisonPeriod?: string | null;
+  comparisonValue?: number | null;
+  changeLabel?: string | null;
+  providerName: string;
+  category: 'growth' | 'scale' | 'inflation' | 'labor' | 'shift';
 }
 
 export interface EconomiaLeaderEntry {
@@ -312,6 +336,10 @@ export interface EconomiaLeaderEntry {
   period: string;
   unit: string | null;
   statusFlag: string;
+  previousRank?: number | null;
+  rankChange?: number | null;
+  previousValue?: number | null;
+  previousPeriod?: string | null;
 }
 
 export interface EconomiaLeaderGroup {
@@ -336,6 +364,8 @@ export interface EconomiaOverviewPayload {
     description: string | null;
   }>;
   recentDevelopments: EconomiaDevelopmentItem[];
+  insights?: EconomiaInsightItem[];
+  featuredEconomies?: EconomiaCountrySummary[];
   coverageNote: string;
 }
 
@@ -364,6 +394,10 @@ export interface EconomiaWorldMapPayload {
     licenseLabel: string;
   } | null;
   referencePeriod: string | null;
+  requestedPeriod?: string | null;
+  availablePeriods?: string[];
+  mixedPeriods?: boolean;
+  coverageNote?: string | null;
   min: number | null;
   max: number | null;
   countriesWithData: number;
@@ -464,12 +498,20 @@ export interface EconomiaComparisonPayload {
   periods: string[];
 }
 
+export interface EconomiaMultiComparePayload {
+  entities: string[];
+  comparisons: EconomiaComparisonPayload[];
+  warnings: EconomiaComparisonWarning[];
+}
+
 export interface EconomiaRankingPayload {
   indicator: EconomiaIndicatorRecord | null;
   direction: 'desc' | 'asc';
   region: string;
+  mode?: 'latest' | 'common';
   requestedPeriod: string | null;
   resolvedPeriod: string | null;
+  previousPeriod?: string | null;
   mixedPeriods: boolean;
   periodBreakdown: Array<{ period: string; count: number }>;
   availablePeriods: string[];
@@ -477,6 +519,20 @@ export interface EconomiaRankingPayload {
   entries: EconomiaLeaderEntry[];
   totalRanked: number;
   excludedAggregates: number;
+}
+
+export interface EconomiaPublicProviderItem {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  officialUrl: string;
+  termsUrl: string;
+  licenseLabel: string;
+  attributionText: string;
+  canPublicDisplay: boolean;
+  canExport: boolean;
+  availabilityLabel: 'Observations available' | 'Metadata only' | 'Temporarily unavailable' | 'Not yet ingested';
 }
 
 export type EconomiaCampaignProfile = 'core' | 'extended' | 'universal' | 'on_demand';

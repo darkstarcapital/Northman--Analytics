@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Maximize2, X } from 'lucide-react';
 import { formatEcoValue } from './EconomiaCommon';
 
 export interface EcoChartPoint {
@@ -21,6 +22,10 @@ export const ECO_SERIES_COLORS = [
   '#C94A5A', // Rose
   '#5B5BD6', // Indigo
   '#2D7A4D', // Forest
+  '#D96B27', // Amber
+  '#0E7490', // Cyan
+  '#7C3AED', // Violet
+  '#475569', // Slate
 ];
 
 interface EconomiaChartProps {
@@ -29,21 +34,26 @@ interface EconomiaChartProps {
   height?: number;
   kind?: 'line' | 'bar';
   emptyMessage?: string;
+  title?: string;
+  showMarkers?: boolean;
+  allowFullscreen?: boolean;
 }
 
-export function EconomiaChart({
+function EconomiaChartCanvas({
   series,
   unit,
   height = 280,
   kind = 'line',
   emptyMessage = 'No observations available to chart.',
-}: EconomiaChartProps) {
+  showMarkers,
+}: Omit<EconomiaChartProps, 'title' | 'allowFullscreen'>) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const { periods, yMin, yMax, matrix } = useMemo(() => {
+  const { periods, yMin, yMax, matrix, hasEstimateOrProj } = useMemo(() => {
     const pSet = new Set<string>();
     let min = Infinity;
     let max = -Infinity;
+    let flagFound = false;
 
     for (const s of series) {
       for (const pt of s.points) {
@@ -51,13 +61,22 @@ export function EconomiaChart({
           pSet.add(pt.period);
           if (pt.value < min) min = pt.value;
           if (pt.value > max) max = pt.value;
+          if (pt.statusFlag === 'projection' || pt.statusFlag === 'forecast' || pt.statusFlag === 'estimate') {
+            flagFound = true;
+          }
         }
       }
     }
 
     const sortedPeriods = [...pSet].sort();
     if (!sortedPeriods.length || !Number.isFinite(min) || !Number.isFinite(max)) {
-      return { periods: [] as string[], yMin: 0, yMax: 1, matrix: [] as Array<Array<EcoChartPoint | null>> };
+      return {
+        periods: [] as string[],
+        yMin: 0,
+        yMax: 1,
+        matrix: [] as Array<Array<EcoChartPoint | null>>,
+        hasEstimateOrProj: false,
+      };
     }
 
     if (kind === 'bar' && min > 0) min = 0;
@@ -71,7 +90,7 @@ export function EconomiaChart({
       return sortedPeriods.map((p) => map.get(p) ?? null);
     });
 
-    return { periods: sortedPeriods, yMin: lo, yMax: hi, matrix: rows };
+    return { periods: sortedPeriods, yMin: lo, yMax: hi, matrix: rows, hasEstimateOrProj: flagFound };
   }, [series, kind]);
 
   if (!periods.length) {
@@ -89,9 +108,10 @@ export function EconomiaChart({
     );
   }
 
+  const autoMarkers = showMarkers ?? periods.length <= 24;
   const W = 760;
   const H = height;
-  const PAD_L = 58;
+  const PAD_L = 62;
   const PAD_R = 18;
   const PAD_T = 18;
   const PAD_B = 34;
@@ -104,28 +124,36 @@ export function EconomiaChart({
 
   const yTicks = 4;
   const tickValues = Array.from({ length: yTicks + 1 }, (_, i) => yMin + ((yMax - yMin) * i) / yTicks);
-
-  const labelStep = Math.max(1, Math.ceil(periods.length / 7));
+  const labelStep = Math.max(1, Math.ceil(periods.length / 8));
 
   return (
     <div className="space-y-2">
-      {/* Legend when multiple series */}
-      {series.length > 1 && (
-        <div className="flex flex-wrap items-center gap-4 px-1 text-xs">
-          {series.map((s) => (
-            <span key={s.id} className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--eco-ink-soft)' }}>
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: s.color }} />
-              <span>{s.label}</span>
+      {(series.length > 1 || hasEstimateOrProj) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {series.length > 1 &&
+              series.map((s) => (
+                <span key={s.id} className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--eco-ink-soft)' }}>
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: s.color }} />
+                  <span>{s.label}</span>
+                </span>
+              ))}
+          </div>
+          {hasEstimateOrProj && (
+            <span className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>
+              Solid: actual · Dashed: forecast / projection · Dotted: estimate
             </span>
-          ))}
+          )}
         </div>
       )}
 
-      <div
-        className="relative w-full"
-        onMouseLeave={() => setHoverIdx(null)}
-      >
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block select-none overflow-visible">
+      <div className="relative w-full" onMouseLeave={() => setHoverIdx(null)}>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="w-full h-auto block select-none overflow-visible"
+          role="img"
+          aria-label={`Chart displaying ${series.map((s) => s.label).join(', ')}`}
+        >
           {/* Gridlines & Y ticks */}
           {tickValues.map((tv, i) => {
             const y = yOf(tv);
@@ -136,8 +164,8 @@ export function EconomiaChart({
                   y1={y}
                   x2={W - PAD_R}
                   y2={y}
-                  stroke={tv === 0 ? '#9eb0c6' : '#e4eaf1'}
-                  strokeWidth={tv === 0 ? 1.1 : 0.8}
+                  stroke={Math.abs(tv) < 1e-9 ? '#9eb0c6' : '#e4eaf1'}
+                  strokeWidth={Math.abs(tv) < 1e-9 ? 1.1 : 0.8}
                 />
                 <text
                   x={PAD_L - 8}
@@ -163,6 +191,7 @@ export function EconomiaChart({
               const yVal = yOf(pt.value);
               const top = Math.min(yZero, yVal);
               const bh = Math.max(1.5, Math.abs(yZero - yVal));
+              const isEst = pt.statusFlag === 'projection' || pt.statusFlag === 'forecast' || pt.statusFlag === 'estimate';
               return (
                 <rect
                   key={pt.period}
@@ -171,8 +200,8 @@ export function EconomiaChart({
                   width={barW}
                   height={bh}
                   rx="2"
-                  fill={pt.statusFlag === 'projection' ? '#769eef' : series[0].color}
-                  opacity={hoverIdx === null || hoverIdx === idx ? 0.92 : 0.45}
+                  fill={isEst ? '#769eef' : series[0].color}
+                  opacity={hoverIdx === null || hoverIdx === idx ? 0.92 : 0.4}
                 />
               );
             })
@@ -181,30 +210,42 @@ export function EconomiaChart({
               const pts = matrix[sIdx];
               const solidSegments: string[] = [];
               const projSegments: string[] = [];
+              const estSegments: string[] = [];
               let currentPath = '';
-              let currentIsProj = false;
+              let currentKind: 'solid' | 'proj' | 'est' = 'solid';
               const areaPoints: string[] = [];
+
+              const flush = () => {
+                if (!currentPath) return;
+                if (currentKind === 'proj') projSegments.push(currentPath);
+                else if (currentKind === 'est') estSegments.push(currentPath);
+                else solidSegments.push(currentPath);
+                currentPath = '';
+              };
 
               for (let i = 0; i < pts.length; i += 1) {
                 const pt = pts[i];
                 if (!pt || pt.value === null) {
-                  if (currentPath) {
-                    (currentIsProj ? projSegments : solidSegments).push(currentPath);
-                    currentPath = '';
-                  }
+                  // Strict gap — never interpolate across missing observations
+                  flush();
                   continue;
                 }
                 const x = xOf(i);
                 const y = yOf(pt.value);
-                const isProj = pt.statusFlag === 'projection';
+                const segKind: 'solid' | 'proj' | 'est' =
+                  pt.statusFlag === 'projection' || pt.statusFlag === 'forecast'
+                    ? 'proj'
+                    : pt.statusFlag === 'estimate'
+                      ? 'est'
+                      : 'solid';
                 if (!currentPath) {
                   currentPath = `M${x.toFixed(1)},${y.toFixed(1)}`;
-                  currentIsProj = isProj;
-                } else if (isProj !== currentIsProj) {
+                  currentKind = segKind;
+                } else if (segKind !== currentKind) {
                   currentPath += ` L${x.toFixed(1)},${y.toFixed(1)}`;
-                  (currentIsProj ? projSegments : solidSegments).push(currentPath);
+                  flush();
                   currentPath = `M${x.toFixed(1)},${y.toFixed(1)}`;
-                  currentIsProj = isProj;
+                  currentKind = segKind;
                 } else {
                   currentPath += ` L${x.toFixed(1)},${y.toFixed(1)}`;
                 }
@@ -212,9 +253,7 @@ export function EconomiaChart({
                   areaPoints.push(`${x.toFixed(1)},${y.toFixed(1)}`);
                 }
               }
-              if (currentPath) {
-                (currentIsProj ? projSegments : solidSegments).push(currentPath);
-              }
+              flush();
 
               const firstValidIdx = pts.findIndex((p) => p && p.value !== null);
               let lastValidIdx = -1;
@@ -231,7 +270,7 @@ export function EconomiaChart({
                     <polygon
                       points={`${xOf(firstValidIdx).toFixed(1)},${(PAD_T + plotH).toFixed(1)} ${areaPoints.join(' ')} ${xOf(lastValidIdx).toFixed(1)},${(PAD_T + plotH).toFixed(1)}`}
                       fill={s.color}
-                      opacity="0.08"
+                      opacity="0.07"
                     />
                   )}
                   {solidSegments.map((d, k) => (
@@ -245,6 +284,17 @@ export function EconomiaChart({
                       strokeLinejoin="round"
                     />
                   ))}
+                  {estSegments.map((d, k) => (
+                    <path
+                      key={`e-${k}`}
+                      d={d}
+                      fill="none"
+                      stroke={s.color}
+                      strokeWidth="2"
+                      strokeDasharray="2 3"
+                      strokeLinecap="round"
+                    />
+                  ))}
                   {projSegments.map((d, k) => (
                     <path
                       key={`p-${k}`}
@@ -252,11 +302,25 @@ export function EconomiaChart({
                       fill="none"
                       stroke={s.color}
                       strokeWidth="2"
-                      strokeDasharray="5 4"
+                      strokeDasharray="6 4"
                       strokeLinecap="round"
                     />
                   ))}
-                  {hoverIdx !== null && pts[hoverIdx] && pts[hoverIdx]!.value !== null && (
+                  {autoMarkers &&
+                    pts.map((pt, idx) =>
+                      pt && pt.value !== null ? (
+                        <circle
+                          key={`m-${idx}`}
+                          cx={xOf(idx)}
+                          cy={yOf(pt.value)}
+                          r={hoverIdx === idx ? 4.2 : 2.3}
+                          fill={pt.statusFlag === 'projection' || pt.statusFlag === 'forecast' ? '#ffffff' : s.color}
+                          stroke={s.color}
+                          strokeWidth={pt.statusFlag === 'projection' || pt.statusFlag === 'forecast' ? 1.8 : 0.8}
+                        />
+                      ) : null
+                    )}
+                  {!autoMarkers && hoverIdx !== null && pts[hoverIdx] && pts[hoverIdx]!.value !== null && (
                     <circle
                       cx={xOf(hoverIdx)}
                       cy={yOf(pts[hoverIdx]!.value!)}
@@ -341,11 +405,11 @@ export function EconomiaChart({
                     <span className="h-2 w-2 rounded-full" style={{ backgroundColor: s.color }} />
                     <span style={{ color: 'var(--eco-ink-soft)' }}>{s.label}:</span>
                     <strong style={{ color: 'var(--eco-ink)' }}>
-                      {pt && pt.value !== null ? formatEcoValue(pt.value, unit, false) : '—'}
+                      {pt && pt.value !== null ? formatEcoValue(pt.value, unit, false) : 'No data'}
                     </strong>
-                    {pt?.statusFlag === 'projection' && (
-                      <span className="text-[10px] font-medium" style={{ color: 'var(--eco-ochre)' }}>
-                        (proj.)
+                    {(pt?.statusFlag === 'projection' || pt?.statusFlag === 'forecast' || pt?.statusFlag === 'estimate') && (
+                      <span className="text-[10px] font-medium capitalize" style={{ color: 'var(--eco-ochre)' }}>
+                        ({pt.statusFlag})
                       </span>
                     )}
                   </span>
@@ -355,6 +419,126 @@ export function EconomiaChart({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+export function EconomiaChart({
+  allowFullscreen = false,
+  title,
+  ...props
+}: EconomiaChartProps) {
+  const [fullscreen, setFullscreen] = useState(false);
+
+  return (
+    <div className="relative">
+      {allowFullscreen && (
+        <div className="flex justify-end mb-1">
+          <button
+            type="button"
+            onClick={() => setFullscreen(true)}
+            aria-label="Expand chart fullscreen"
+            className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium cursor-pointer hover:bg-[#f0f3f8]"
+            style={{ borderColor: 'var(--eco-border)', color: 'var(--eco-muted)' }}
+          >
+            <Maximize2 className="h-3 w-3" />
+            <span>Expand</span>
+          </button>
+        </div>
+      )}
+
+      <EconomiaChartCanvas {...props} />
+
+      {fullscreen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={title ?? 'Expanded chart'}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8"
+          style={{ backgroundColor: 'rgba(20, 36, 58, 0.55)' }}
+          onClick={() => setFullscreen(false)}
+        >
+          <div
+            className="eco-card w-full max-w-6xl p-5 sm:p-7 space-y-4 max-h-[92vh] overflow-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b pb-3" style={{ borderColor: 'var(--eco-border)' }}>
+              <div>
+                <h3 className="text-base sm:text-lg font-semibold" style={{ color: 'var(--eco-ink)' }}>
+                  {title ?? 'Expanded Series View'}
+                </h3>
+                {props.unit && (
+                  <div className="text-xs" style={{ color: 'var(--eco-muted)' }}>
+                    Unit: {props.unit}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setFullscreen(false)}
+                aria-label="Close expanded chart"
+                className="eco-btn-secondary inline-flex h-8 w-8 items-center justify-center cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <EconomiaChartCanvas {...props} height={440} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function EconomiaHorizontalBarChart({
+  items,
+  unit,
+  limit = 12,
+}: {
+  items: Array<{
+    id: string;
+    label: string;
+    flagEmoji?: string | null;
+    value: number;
+    period?: string | null;
+  }>;
+  unit?: string | null;
+  limit?: number;
+}) {
+  const slice = items.slice(0, limit);
+  if (!slice.length) return null;
+  const maxAbs = Math.max(...slice.map((i) => Math.abs(i.value)), 1e-9);
+
+  return (
+    <div className="space-y-2.5">
+      {slice.map((item) => {
+        const pct = Math.max(2, Math.min(100, (Math.abs(item.value) / maxAbs) * 100));
+        return (
+          <div key={item.id} className="grid grid-cols-[minmax(120px,180px)_1fr_auto] items-center gap-3 text-xs">
+            <div className="truncate font-medium flex items-center gap-1.5" style={{ color: 'var(--eco-ink)' }}>
+              {item.flagEmoji && <span>{item.flagEmoji}</span>}
+              <span className="truncate">{item.label}</span>
+            </div>
+            <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--eco-surface-alt)' }}>
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${pct}%`,
+                  backgroundColor: item.value < 0 ? 'var(--eco-rose)' : 'var(--eco-cobalt)',
+                }}
+              />
+            </div>
+            <div className="text-right eco-num font-semibold whitespace-nowrap" style={{ color: 'var(--eco-ink)' }}>
+              {formatEcoValue(item.value, unit, true)}
+              {item.period && (
+                <span className="ml-1.5 text-[10.5px] font-normal" style={{ color: 'var(--eco-muted)' }}>
+                  {item.period}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import type { EconomiaSearchResponse } from '../../types/economia';
 import { searchEconomiaIndicators } from '../api';
 import { EconomiaShell } from '../components/EconomiaShell';
 import {
+  EcoAvailabilityText,
   EcoEmptyPanel,
   EcoErrorPanel,
   EcoLoadingPanel,
@@ -83,20 +84,31 @@ export function EconomiaIndicatorsPage() {
     setSearchParams(next);
   };
 
+  const clearFilters = () => {
+    setCategory('all');
+    setProvider('all');
+    setFrequency('all');
+    setHasDataOnly(false);
+    setPage(1);
+    setQueryInput('');
+    setSearchParams(new URLSearchParams());
+  };
+
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const hasFilters = Boolean(activeQuery || category !== 'all' || provider !== 'all' || frequency !== 'all' || hasDataOnly);
 
   return (
     <EconomiaShell>
       <div className="space-y-6">
         <div>
           <div className="text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--eco-cobalt)' }}>
-            Global Statistical Catalogue
+            Statistical Catalogue
           </div>
           <h1 className="mt-1 text-2xl sm:text-3xl font-semibold tracking-[-0.025em]" style={{ color: 'var(--eco-ink)' }}>
-            Economic Indicator Explorer
+            Economic Indicators
           </h1>
-          <p className="mt-1 text-sm" style={{ color: 'var(--eco-muted)' }}>
-            Full-text search with synonym expansion across verified World Bank, WHO GHO, ILOSTAT, UN Statistics, IMF, OECD, and Eurostat catalogues.
+          <p className="mt-1 text-sm max-w-2xl" style={{ color: 'var(--eco-muted)' }}>
+            Search across official macroeconomic, labour, trade, price, demographic, and sustainability indicators by concept, synonym, or source code.
           </p>
         </div>
 
@@ -109,7 +121,7 @@ export function EconomiaIndicatorsPage() {
                 type="search"
                 value={queryInput}
                 onChange={(e) => setQueryInput(e.target.value)}
-                placeholder="Search indicators by concept, synonym, or code (e.g., jobless, NY.GDP, CPI)..."
+                placeholder="Search by concept, synonym, or indicator code (e.g., jobless, CPI, NY.GDP.MKTP.CD)..."
                 className="eco-input w-full h-10 pl-9 pr-3 text-sm"
               />
             </div>
@@ -119,7 +131,7 @@ export function EconomiaIndicatorsPage() {
           </form>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px]">
-            <span style={{ color: 'var(--eco-muted)' }}>Popular:</span>
+            <span style={{ color: 'var(--eco-muted)' }}>Try:</span>
             {SUGGESTED_QUERIES.map((sq) => (
               <button
                 key={sq}
@@ -135,12 +147,12 @@ export function EconomiaIndicatorsPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--eco-border)' }}>
             <select
-              aria-label="Filter by provider"
+              aria-label="Filter by source"
               value={provider}
               onChange={(e) => { setProvider(e.target.value); setPage(1); }}
               className="eco-input h-9 px-3 text-xs"
             >
-              <option value="all">All providers</option>
+              <option value="all">All sources</option>
               {data?.facets.providers.map((p) => (
                 <option key={p.id} value={p.id}>{p.name} ({p.count.toLocaleString()})</option>
               ))}
@@ -152,7 +164,7 @@ export function EconomiaIndicatorsPage() {
               onChange={(e) => { setCategory(e.target.value); setPage(1); }}
               className="eco-input h-9 px-3 text-xs"
             >
-              <option value="all">All 15 categories</option>
+              <option value="all">All categories</option>
               {data?.facets.categories.map((c) => (
                 <option key={c.id} value={c.id}>{c.label} ({c.count.toLocaleString()})</option>
               ))}
@@ -176,7 +188,7 @@ export function EconomiaIndicatorsPage() {
                 checked={hasDataOnly}
                 onChange={(e) => { setHasDataOnly(e.target.checked); setPage(1); }}
               />
-              <span>Pre-ingested series only</span>
+              <span>With observations only</span>
             </label>
           </div>
         </div>
@@ -186,75 +198,111 @@ export function EconomiaIndicatorsPage() {
         {!loading && !error && data && data.results.length === 0 && (
           <EcoEmptyPanel
             title="No indicators match your search"
-            description="Try a broader concept or clear the provider/category filters."
+            description="Try a broader concept or clear the source and category filters."
+            action={
+              hasFilters ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="eco-btn-secondary px-4 py-2 text-xs font-semibold cursor-pointer"
+                >
+                  Clear filters
+                </button>
+              ) : undefined
+            }
           />
         )}
 
         {!loading && !error && data && data.results.length > 0 && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--eco-muted)' }}>
-              <span>
-                Showing <strong style={{ color: 'var(--eco-ink)' }}>{data.results.length}</strong> of{' '}
-                <strong style={{ color: 'var(--eco-ink)' }}>{data.total.toLocaleString()}</strong> indicators
-                {data.expandedTerms.length > 0 ? ` · Synonym terms: ${data.expandedTerms.slice(0, 4).join(', ')}` : ''}
-              </span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  Showing <strong style={{ color: 'var(--eco-ink)' }}>{data.results.length}</strong> of{' '}
+                  <strong style={{ color: 'var(--eco-ink)' }}>{data.total.toLocaleString()}</strong> indicators
+                  {data.expandedTerms.length > 0 ? ` · Related terms: ${data.expandedTerms.slice(0, 4).join(', ')}` : ''}
+                </span>
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="font-semibold hover:underline cursor-pointer"
+                    style={{ color: 'var(--eco-cobalt)' }}
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
               <span className="eco-num">Page {page} of {totalPages}</span>
             </div>
 
             <div className="divide-y eco-card overflow-hidden" style={{ borderColor: 'var(--eco-border)' }}>
-              {data.results.map(({ indicator }) => (
-                <Link
-                  key={indicator.id}
-                  to={`/economia/indicators/${encodeURIComponent(indicator.id)}`}
-                  className="block p-4 hover:bg-[#f4f7fb] transition-colors"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span className="font-semibold" style={{ color: 'var(--eco-cobalt)' }}>
-                          {indicator.providerName ?? indicator.providerId}
-                        </span>
-                        <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
-                        <span style={{ color: 'var(--eco-muted)' }}>{indicator.sourceIndicatorId}</span>
-                        <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
-                        <span style={{ color: 'var(--eco-teal)' }}>{indicator.categoryLabel}</span>
-                        {indicator.isModelledEstimate && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-medium" style={{ backgroundColor: 'var(--eco-ochre-soft)', color: 'var(--eco-ochre)' }}>
-                            Modelled Estimate
+              {data.results.map(({ indicator }) => {
+                const isMetadataOnly = Boolean(indicator.unavailableReason && indicator.observationsCount === 0 && indicator.seriesCount === 0 && indicator.unavailableReason.toLowerCase().includes('metadata'));
+                const isUnavailable = Boolean(indicator.unavailableReason && indicator.observationsCount === 0 && !isMetadataOnly);
+                return (
+                  <Link
+                    key={indicator.id}
+                    to={`/economia/indicators/${encodeURIComponent(indicator.id)}`}
+                    className="block p-4 hover:bg-[#f4f7fb] transition-colors"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                          <span className="font-semibold" style={{ color: 'var(--eco-cobalt)' }}>
+                            {indicator.providerName ?? indicator.providerId}
                           </span>
+                          <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
+                          <span className="eco-num" style={{ color: 'var(--eco-muted)' }}>
+                            {indicator.sourceIndicatorId}
+                          </span>
+                          <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
+                          <span style={{ color: 'var(--eco-teal)' }}>{indicator.categoryLabel}</span>
+                          {indicator.unit && (
+                            <>
+                              <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
+                              <span style={{ color: 'var(--eco-muted)' }}>{indicator.unit}</span>
+                            </>
+                          )}
+                          {indicator.isModelledEstimate && (
+                            <>
+                              <span style={{ color: 'var(--eco-border-strong)' }}>·</span>
+                              <span className="font-medium" style={{ color: 'var(--eco-ochre)' }}>
+                                Modelled estimate
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <h2 className="mt-1 text-sm font-semibold leading-snug" style={{ color: 'var(--eco-ink)' }}>
+                          {indicator.title}
+                        </h2>
+                        {indicator.description && (
+                          <p className="mt-1 text-xs line-clamp-2 leading-relaxed" style={{ color: 'var(--eco-muted)' }}>
+                            {indicator.description}
+                          </p>
                         )}
                       </div>
-                      <h2 className="mt-1 text-sm font-semibold leading-snug" style={{ color: 'var(--eco-ink)' }}>
-                        {indicator.title}
-                      </h2>
-                      {indicator.description && (
-                        <p className="mt-1 text-xs line-clamp-2 leading-relaxed" style={{ color: 'var(--eco-muted)' }}>
-                          {indicator.description}
-                        </p>
-                      )}
-                    </div>
 
-                    <div className="sm:text-right shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1 text-xs eco-num">
-                      <span
-                        className="font-semibold"
-                        style={{ color: indicator.seriesCount > 0 ? 'var(--eco-teal)' : 'var(--eco-muted)' }}
-                      >
-                        {indicator.seriesCount > 0
-                          ? `${indicator.countriesCount} economies cached`
-                          : 'On-demand / catalogue'}
-                      </span>
-                      <span className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>
-                        {indicator.frequency}
-                        {indicator.latestPeriod ? ` · thru ${indicator.latestPeriod}` : ''}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold mt-0.5" style={{ color: 'var(--eco-cobalt)' }}>
-                        <span>Inspect</span>
-                        <ArrowRight className="h-3 w-3" />
-                      </span>
+                      <div className="sm:text-right shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1 text-[11.5px] eco-num">
+                        <EcoAvailabilityText
+                          observationsCount={indicator.observationsCount}
+                          countriesCount={indicator.countriesCount}
+                          metadataOnly={isMetadataOnly}
+                          unavailable={isUnavailable}
+                        />
+                        <span className="text-[11px]" style={{ color: 'var(--eco-muted)' }}>
+                          {indicator.frequency}
+                          {indicator.latestPeriod ? ` · through ${indicator.latestPeriod}` : ''}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold mt-0.5" style={{ color: 'var(--eco-cobalt)' }}>
+                          <span>Inspect</span>
+                          <ArrowRight className="h-3 w-3" />
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                </Link>
-              ))}
+                  </Link>
+                );
+              })}
             </div>
 
             {/* Pagination */}
@@ -264,7 +312,7 @@ export function EconomiaIndicatorsPage() {
                   type="button"
                   disabled={page <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="eco-btn-secondary px-3 py-1.5 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  className="eco-btn-secondary px-3.5 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
                 >
                   Previous
                 </button>
@@ -275,7 +323,7 @@ export function EconomiaIndicatorsPage() {
                   type="button"
                   disabled={page >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="eco-btn-secondary px-3 py-1.5 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  className="eco-btn-secondary px-3.5 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
                 >
                   Next
                 </button>

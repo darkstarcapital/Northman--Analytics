@@ -17,7 +17,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { assertAllowedProviderUrl } from './httpClient.ts';
 import {
   buildComparisonWarnings,
+  compareCountries,
+  compareMultipleIndicators,
   ensureIndicatorMetadataExists,
+  getOverviewPayload,
+  getRankingsPayload,
+  getSourcesPayload,
+  getWorldMapPayload,
   neutralizeCsvCell,
   runPriorityObservationIngestion,
 } from './economiaService.ts';
@@ -27,9 +33,11 @@ import {
   closeEconomiaDb,
   getEconomiaStorageStats,
   getGlobalTotals,
+  getRelatedIndicators,
   getSeriesById,
   getSeriesObservations,
   isTemporaryDirectoryPath,
+  upsertDevelopment,
   upsertEntities,
   upsertIndicators,
   upsertObservationBatches,
@@ -1263,3 +1271,192 @@ test('WB ingestion 10: resume after interruption skips completed indicator and f
     assert.equal(totals.observationsCount, 2);
   });
 });
+
+test('Master Transformation: historical World Atlas, Rankings rankChange, Overview insights/sync filter, Compare 10/multi, related indicators, and public-safe Sources', async () => {
+  await withTempEconomiaDb(async () => {
+    upsertEntities([
+      {
+        id: 'ind',
+        slug: 'india',
+        name: 'India',
+        iso2: 'IN',
+        iso3: 'IND',
+        isoNumeric: '356',
+        m49Code: null,
+        region: 'South Asia',
+        subregion: null,
+        incomeLevel: 'Lower middle income',
+        capital: 'New Delhi',
+        currencyCode: 'INR',
+        currencyName: 'Indian rupee',
+        flagEmoji: '🇮🇳',
+        entityType: 'country',
+        alternateNames: [],
+        sourceKey: 'world_bank',
+        sourceCode: 'IND',
+      },
+      {
+        id: 'usa',
+        slug: 'united-states',
+        name: 'United States',
+        iso2: 'US',
+        iso3: 'USA',
+        isoNumeric: '840',
+        m49Code: null,
+        region: 'North America',
+        subregion: null,
+        incomeLevel: 'High income',
+        capital: 'Washington, D.C.',
+        currencyCode: 'USD',
+        currencyName: 'US dollar',
+        flagEmoji: '🇺🇸',
+        entityType: 'country',
+        alternateNames: [],
+        sourceKey: 'world_bank',
+        sourceCode: 'USA',
+      },
+      {
+        id: 'wld',
+        slug: 'world',
+        name: 'World',
+        iso2: '1W',
+        iso3: 'WLD',
+        isoNumeric: null,
+        m49Code: null,
+        region: null,
+        subregion: null,
+        incomeLevel: null,
+        capital: null,
+        currencyCode: null,
+        currencyName: null,
+        flagEmoji: '🌐',
+        entityType: 'world_aggregate',
+        alternateNames: [],
+        sourceKey: 'world_bank',
+        sourceCode: 'WLD',
+      },
+    ]);
+
+    upsertIndicators([
+      mapWorldBankIndicatorRow(WB_RAW_META_GDP)!,
+      mapWorldBankIndicatorRow(WB_RAW_META_GDP_GROWTH)!,
+      mapWorldBankIndicatorRow(WB_RAW_META_GDP_PCAP)!,
+    ]);
+
+    // Seed GDP (US$): AUS missing 2024 to test zero interpolation in World Atlas
+    upsertObservationBatches(
+      makeWbBatchFromRaw(
+        [
+          { indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP' }, country: { id: 'AU', value: 'Australia' }, countryiso3code: 'AUS', date: '2023', value: 1_700_000_000_000 },
+          { indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP' }, country: { id: 'IN', value: 'India' }, countryiso3code: 'IND', date: '2023', value: 3_500_000_000_000 },
+          { indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP' }, country: { id: 'IN', value: 'India' }, countryiso3code: 'IND', date: '2024', value: 3_900_000_000_000 },
+          { indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP' }, country: { id: 'US', value: 'United States' }, countryiso3code: 'USA', date: '2023', value: 27_000_000_000_000 },
+          { indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP' }, country: { id: 'US', value: 'United States' }, countryiso3code: 'USA', date: '2024', value: 28_500_000_000_000 },
+          { indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP' }, country: { id: '1W', value: 'World' }, countryiso3code: 'WLD', date: '2023', value: 105_000_000_000_000 },
+          { indicator: { id: 'NY.GDP.MKTP.CD', value: 'GDP' }, country: { id: '1W', value: 'World' }, countryiso3code: 'WLD', date: '2024', value: 110_000_000_000_000 },
+        ],
+        'NY.GDP.MKTP.CD'
+      )
+    );
+
+    // Seed GDP growth where rank swaps between 2023 and 2024
+    upsertObservationBatches(
+      makeWbBatchFromRaw(
+        [
+          { indicator: { id: 'NY.GDP.MKTP.KD.ZG', value: 'GDP growth' }, country: { id: 'AU', value: 'Australia' }, countryiso3code: 'AUS', date: '2023', value: 3.1 },
+          { indicator: { id: 'NY.GDP.MKTP.KD.ZG', value: 'GDP growth' }, country: { id: 'AU', value: 'Australia' }, countryiso3code: 'AUS', date: '2024', value: 1.5 },
+          { indicator: { id: 'NY.GDP.MKTP.KD.ZG', value: 'GDP growth' }, country: { id: 'IN', value: 'India' }, countryiso3code: 'IND', date: '2023', value: 2.5 },
+          { indicator: { id: 'NY.GDP.MKTP.KD.ZG', value: 'GDP growth' }, country: { id: 'IN', value: 'India' }, countryiso3code: 'IND', date: '2024', value: 6.8 },
+          { indicator: { id: 'NY.GDP.MKTP.KD.ZG', value: 'GDP growth' }, country: { id: '1W', value: 'World' }, countryiso3code: 'WLD', date: '2023', value: 2.8 },
+          { indicator: { id: 'NY.GDP.MKTP.KD.ZG', value: 'GDP growth' }, country: { id: '1W', value: 'World' }, countryiso3code: 'WLD', date: '2024', value: 3.2 },
+        ],
+        'NY.GDP.MKTP.KD.ZG'
+      )
+    );
+
+    // 1. Historical World Atlas: exact 2024 must NOT carry forward Australia's 2023 observation
+    const map2024 = getWorldMapPayload('world_bank:NY.GDP.MKTP.CD', '2024');
+    assert.ok(map2024.availablePeriods?.includes('2024'));
+    assert.ok(map2024.availablePeriods?.includes('2023'));
+    assert.equal(map2024.requestedPeriod, '2024');
+    assert.equal(map2024.mixedPeriods, false);
+    const ausIn2024 = map2024.data.find((d) => d.entityId === 'aus');
+    assert.equal(ausIn2024?.value ?? null, null);
+    assert.equal(map2024.data.find((d) => d.entityId === 'ind')?.value, 3_900_000_000_000);
+
+    // 2. Rankings: common reference year vs latest + rank movement
+    const rank2024 = getRankingsPayload('world_bank:NY.GDP.MKTP.KD.ZG', {
+      direction: 'desc',
+      period: '2024',
+    });
+    assert.equal(rank2024.mode, 'common');
+    assert.equal(rank2024.previousPeriod, '2023');
+    assert.equal(rank2024.excludedAggregates, 1);
+    assert.equal(rank2024.entries[0]?.entityId, 'ind');
+    assert.equal(rank2024.entries[0]?.previousRank, 2);
+    assert.equal(rank2024.entries[0]?.rankChange, 1);
+    assert.equal(rank2024.entries[1]?.entityId, 'aus');
+    assert.equal(rank2024.entries[1]?.rankChange, -1);
+
+    // 3. Overview: sparklines, insights, and internal sync events excluded from public developments
+    upsertDevelopment({
+      id: 'dev:discovery:world_bank:test',
+      providerId: 'world_bank',
+      kind: 'catalogue_update',
+      title: 'World Bank catalogue synchronized',
+      summary: 'Internal sync log should be hidden publicly',
+      categoryId: null,
+      referencePeriod: null,
+      eventDate: new Date().toISOString(),
+      sourceUrl: null,
+      entitySlug: null,
+    });
+    upsertDevelopment({
+      id: 'dev:release:imf-weo-2026',
+      providerId: 'world_bank',
+      kind: 'statistical_release',
+      title: 'Official Annual National Accounts Release',
+      summary: 'Published annual GDP revisions.',
+      categoryId: 'national-accounts',
+      referencePeriod: '2024',
+      eventDate: new Date().toISOString(),
+      sourceUrl: null,
+      entitySlug: null,
+    });
+    const overview = getOverviewPayload();
+    const gdpSnap = overview.globalSnapshot.find((m) => m.indicatorId === 'world_bank:NY.GDP.MKTP.CD');
+    assert.ok(gdpSnap && (gdpSnap.history?.length ?? 0) >= 2);
+    assert.ok(overview.insights && overview.insights.length > 0);
+    assert.ok(!overview.recentDevelopments.some((d) => d.id.startsWith('dev:discovery:')));
+    assert.ok(overview.recentDevelopments.some((d) => d.id === 'dev:release:imf-weo-2026'));
+
+    // 4. Compare: allows >6 economies (up to 10), warns on mixed geography types & missing data, and multi-indicator
+    const singleComp = await compareCountries('world_bank:NY.GDP.MKTP.CD', ['india', 'united-states', 'world', 'australia', 'india', 'united-states', 'australia']);
+    assert.ok(singleComp);
+    assert.ok(singleComp.warnings.some((w) => w.code === 'MIXED_GEOGRAPHY_TYPES'));
+    const multiComp = await compareMultipleIndicators(
+      ['world_bank:NY.GDP.MKTP.CD', 'world_bank:NY.GDP.MKTP.KD.ZG'],
+      ['india', 'australia']
+    );
+    assert.equal(multiComp.comparisons.length, 2);
+    assert.ok(multiComp.warnings.some((w) => w.code === 'SEPARATE_AXES_REQUIRED'));
+
+    // 5. Related indicators excludes self and returns peer indicators in same category
+    const related = getRelatedIndicators('world_bank:NY.GDP.MKTP.CD', 5);
+    assert.ok(related.length >= 1);
+    assert.ok(!related.some((r) => r.id === 'world_bank:NY.GDP.MKTP.CD'));
+
+    // 6. Public-safe Sources payload strictly strips internal operational fields
+    const publicSources = getSourcesPayload();
+    assert.deepEqual(Object.keys(publicSources), ['providers']);
+    assert.ok(publicSources.providers.length > 0);
+    const first = publicSources.providers[0] as unknown as Record<string, unknown>;
+    assert.equal(first.envVarName, undefined);
+    assert.equal(first.credentialsConfigured, undefined);
+    assert.equal(first.lastHealthLatencyMs, undefined);
+    assert.equal(first.failedJobsCount, undefined);
+    assert.equal(first.observationsCount, undefined);
+    assert.ok(typeof first.availabilityLabel === 'string');
+  });
+});
+
