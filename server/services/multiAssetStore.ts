@@ -1,3 +1,4 @@
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +10,9 @@ export class MultiAssetSqliteStore {
   private db: DatabaseSync;
 
   constructor(dbPath = MULTI_ASSET_DB_PATH) {
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
     this.db = new DatabaseSync(dbPath);
     if (dbPath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;');

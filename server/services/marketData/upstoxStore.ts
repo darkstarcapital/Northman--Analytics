@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +12,37 @@ import type {
 const DEFAULT_PRIVATE_DB_PATH =
   process.env.UPSTOX_PRIVATE_DB_PATH ||
   path.join(os.tmpdir(), 'northman-upstox-private.sqlite');
+
+function openWritableSqliteDb(requestedPath: string): DatabaseSync {
+  const filename = path.basename(requestedPath) || 'northman-upstox-private.sqlite';
+  const candidates = [
+    requestedPath,
+    path.resolve(process.cwd(), 'server', 'data', filename),
+    path.join(os.tmpdir(), filename),
+  ];
+  let lastErr: unknown;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    if (i > 0 && candidate === requestedPath) continue;
+    try {
+      const dir = path.dirname(candidate);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const db = new DatabaseSync(candidate);
+      db.exec('PRAGMA journal_mode = WAL;');
+      if (i > 0) {
+        console.warn(
+          `[UpstoxPrivateStore] Path '${requestedPath}' was unavailable; using '${candidate}'.`
+        );
+      }
+      return db;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
 
 export const LEADER_LOCK_NAME = 'upstox-v3-ltpc-feed';
 export const LEADER_LEASE_MS = 45_000;
@@ -30,8 +62,7 @@ export class UpstoxPrivateStore {
 
   constructor(dbPath = DEFAULT_PRIVATE_DB_PATH) {
     if (dbPath !== ':memory:') {
-      this.db = new DatabaseSync(dbPath);
-      this.db.exec('PRAGMA journal_mode = WAL;');
+      this.db = openWritableSqliteDb(dbPath);
     } else {
       this.db = new DatabaseSync(':memory:');
     }

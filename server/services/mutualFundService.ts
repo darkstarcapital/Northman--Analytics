@@ -7,8 +7,10 @@ import type {
   MutualFundOption,
   MutualFundPlan,
   MutualFundSummary,
+  MutualFundTopPerformer,
   MultiAssetSharkLensItem,
   NavPoint,
+  TopPerformerBucketId,
 } from '../../src/types/multiAsset.ts';
 import {
   computeCagrPct,
@@ -141,7 +143,11 @@ function normalizeOption(rawOption: string, schemeName: string): MutualFundOptio
   return 'Other';
 }
 
-function pickBenchmarkForScheme(sebiCategory: string, schemeName: string): { symbol: string; name: string } {
+function pickBenchmarkForScheme(
+  sebiCategory: string,
+  schemeName: string,
+  broadCategory?: MutualFundSummary['broadCategory']
+): { symbol: string; name: string } {
   const txt = `${sebiCategory} ${schemeName}`.toLowerCase();
   if (txt.includes('gold')) {
     return { symbol: 'GOLDBEES.NS', name: 'Nippon India Gold ETF Proxy' };
@@ -149,17 +155,41 @@ function pickBenchmarkForScheme(sebiCategory: string, schemeName: string): { sym
   if (txt.includes('silver')) {
     return { symbol: 'SILVERBEES.NS', name: 'Nippon India Silver ETF Proxy' };
   }
-  if (txt.includes('gilt') || txt.includes('long duration')) {
+  if (
+    txt.includes('gilt') ||
+    txt.includes('g-sec') ||
+    txt.includes('long duration') ||
+    txt.includes('dynamic bond') ||
+    txt.includes('dynamic term') ||
+    txt.includes('medium to long') ||
+    txt.includes('constant maturity') ||
+    txt.includes('income fund') ||
+    txt.includes('target maturity') ||
+    txt.includes('bharat bond') ||
+    txt.includes('sdl')
+  ) {
     return { symbol: 'LTGILTBEES.NS', name: 'Nippon India Nifty 8-13 Yr G-Sec Proxy' };
   }
   if (
+    broadCategory === 'Debt' ||
     txt.includes('debt scheme') ||
     txt.includes('liquid') ||
     txt.includes('overnight') ||
     txt.includes('money market') ||
     txt.includes('short duration') ||
+    txt.includes('ultra short') ||
+    txt.includes('low duration') ||
+    txt.includes('medium duration') ||
     txt.includes('corporate bond') ||
-    txt.includes('banking and psu')
+    txt.includes('banking and psu') ||
+    txt.includes('banking & psu') ||
+    txt.includes('psu debt') ||
+    txt.includes('credit risk') ||
+    txt.includes('floater') ||
+    txt.includes('floating rate') ||
+    txt.includes('bond fund') ||
+    txt.includes('term fund') ||
+    txt.includes('fixed maturity')
   ) {
     return { symbol: 'LIQUIDBEES.NS', name: 'Nippon India Liquid Benchmark Proxy' };
   }
@@ -385,6 +415,227 @@ class MutualFundService {
     return out;
   }
 
+  private downsampleSparkline(series: NavPoint[], maxPoints = 24): number[] {
+    if (series.length === 0) return [];
+    // Use trailing ~3Y window when available so the sparkline matches 3Y CAGR
+    const last = series[series.length - 1];
+    const cutoffIso = new Date(Date.parse(last.date) - 3 * 365 * 86_400_000).toISOString().slice(0, 10);
+    let windowed = series.filter((p) => p.date >= cutoffIso);
+    if (windowed.length < 6) windowed = series;
+    if (windowed.length <= maxPoints) {
+      return windowed.map((p) => Number(p.value.toFixed(4)));
+    }
+    const out: number[] = [];
+    const step = (windowed.length - 1) / (maxPoints - 1);
+    for (let i = 0; i < maxPoints; i += 1) {
+      const idx = Math.round(i * step);
+      out.push(Number(windowed[Math.min(windowed.length - 1, idx)].value.toFixed(4)));
+    }
+    return out;
+  }
+
+  async getTopPerformersShelf(): Promise<MutualFundTopPerformer[]> {
+    await this.ensureInitialized();
+    const cacheKey = 'mf_top_performers_v1';
+    const cached = multiAssetStore.getCachedSnapshot<MutualFundTopPerformer[]>(cacheKey);
+    if (cached && cached.length > 0) {
+      // Warm in-memory return cache for consistent default directory sort
+      for (const item of cached) {
+        if (!this.returnsCache.has(item.schemeCode)) {
+          this.returnsCache.set(item.schemeCode, {
+            return1YPct: item.return1YPct,
+            return3YPct: item.return3YPct,
+            computedAt: Date.now(),
+          });
+        }
+      }
+      return cached;
+    }
+
+    const majorAmcPattern = /(parag parikh|ppfas|hdfc|icici|sbi|axis|kotak|nippon|mirae|quant|motilal|uti|dsp|tata|canara|bandhan|edelweiss|franklin|invesco|aditya birla|360 one)/i;
+    const basePool = this.schemes.filter(
+      (s) => !s.isEtf && s.plan === 'Direct' && s.option === 'Growth' && s.nav !== null && s.nav > 0
+    );
+
+    const pickCandidates = (
+      predicate: (s: MutualFundSummary, hay: string) => boolean,
+      limit = 6
+    ): MutualFundSummary[] => {
+      const matched = basePool.filter((s) => predicate(s, `${s.sebiCategory} ${s.schemeName}`.toLowerCase()));
+      // Prioritize schemes with already-cached returns, then major AMCs
+      matched.sort((a, b) => {
+        const ac = this.returnsCache.has(a.schemeCode) ? 2 : 0;
+        const bc = this.returnsCache.has(b.schemeCode) ? 2 : 0;
+        if (ac !== bc) return bc - ac;
+        const am = majorAmcPattern.test(a.amcName) ? 1 : 0;
+        const bm = majorAmcPattern.test(b.amcName) ? 1 : 0;
+        if (am !== bm) return bm - am;
+        return a.schemeName.localeCompare(b.schemeName);
+      });
+      // Diversify by AMC so one AMC doesn't monopolize candidate slots
+      const picked: MutualFundSummary[] = [];
+      const seenAmcs = new Set<string>();
+      for (const s of matched) {
+        if (picked.length >= limit) break;
+        if (!seenAmcs.has(s.amcName)) {
+          seenAmcs.add(s.amcName);
+          picked.push(s);
+        }
+      }
+      for (const s of matched) {
+        if (picked.length >= limit) break;
+        if (!picked.some((p) => p.schemeCode === s.schemeCode)) picked.push(s);
+      }
+      return picked;
+    };
+
+    const equityCandidates = pickCandidates(
+      (s, hay) =>
+        s.broadCategory === 'Equity' &&
+        (hay.includes('flexi cap') || hay.includes('mid cap') || hay.includes('small cap') || hay.includes('large') || hay.includes('multi cap')) &&
+        !hay.includes('elss'),
+      8
+    );
+    const elssCandidates = pickCandidates(
+      (_s, hay) => hay.includes('elss') || hay.includes('tax saver'),
+      6
+    );
+    const debtCandidates = pickCandidates(
+      (s, hay) =>
+        s.broadCategory === 'Debt' &&
+        (hay.includes('corporate bond') || hay.includes('gilt') || hay.includes('dynamic') || hay.includes('banking and psu') || hay.includes('short duration')),
+      6
+    );
+    const lowVolCandidates = pickCandidates(
+      (s, hay) =>
+        hay.includes('arbitrage') ||
+        hay.includes('liquid') ||
+        hay.includes('ultra short') ||
+        hay.includes('money market') ||
+        (s.broadCategory === 'Debt' && hay.includes('low duration')),
+      6
+    );
+
+    const uniqueCodes = Array.from(
+      new Set([
+        ...equityCandidates.map((s) => s.schemeCode),
+        ...elssCandidates.map((s) => s.schemeCode),
+        ...debtCandidates.map((s) => s.schemeCode),
+        ...lowVolCandidates.map((s) => s.schemeCode),
+      ])
+    );
+
+    interface EvaluatedCandidate {
+      scheme: MutualFundSummary;
+      return3YPct: number | null;
+      return1YPct: number | null;
+      volatilityPct: number | null;
+      sparkline: number[];
+    }
+
+    const evaluatedMap = new Map<string, EvaluatedCandidate>();
+    const concurrency = 6;
+    for (let i = 0; i < uniqueCodes.length; i += concurrency) {
+      const chunk = uniqueCodes.slice(i, i + concurrency);
+      await Promise.all(
+        chunk.map(async (code) => {
+          const scheme = this.byCode.get(code);
+          if (!scheme) return;
+          const { series } = await this.getNavHistory(code, false, 4500);
+          if (series.length < 30) return;
+          const r1 = computeHorizonReturnPct(series, 365).value;
+          const r3 = computeHorizonReturnPct(series, 365 * 3).value;
+          const risk = computeFundRiskMetrics(series, [], 6.25);
+          if (r3 === null && r1 === null) return;
+          evaluatedMap.set(code, {
+            scheme,
+            return3YPct: r3,
+            return1YPct: r1,
+            volatilityPct: risk.volatilityPct,
+            sparkline: this.downsampleSparkline(series, 24),
+          });
+        })
+      );
+    }
+
+    const toPerformer = (
+      bucketId: TopPerformerBucketId,
+      bucketLabel: string,
+      winner: EvaluatedCandidate | undefined
+    ): MutualFundTopPerformer | null => {
+      if (!winner) return null;
+      return {
+        bucketId,
+        bucketLabel,
+        schemeCode: winner.scheme.schemeCode,
+        schemeName: winner.scheme.schemeName,
+        amcName: winner.scheme.amcName,
+        broadCategory: winner.scheme.broadCategory,
+        plan: winner.scheme.plan,
+        option: winner.scheme.option,
+        return3YPct: winner.return3YPct,
+        return1YPct: winner.return1YPct,
+        volatilityPct: winner.volatilityPct,
+        sparkline: winner.sparkline,
+      };
+    };
+
+    const usedCodes = new Set<string>();
+    const pickBest = (
+      pool: MutualFundSummary[],
+      sorter: (a: EvaluatedCandidate, b: EvaluatedCandidate) => number,
+      require3Y = true
+    ): EvaluatedCandidate | undefined => {
+      const items = pool
+        .map((s) => evaluatedMap.get(s.schemeCode))
+        .filter((x): x is EvaluatedCandidate => Boolean(x))
+        .filter((x) => !usedCodes.has(x.scheme.schemeCode))
+        .filter((x) => (!require3Y || (x.return3YPct !== null && Number.isFinite(x.return3YPct))));
+      items.sort(sorter);
+      const top = items[0];
+      if (top) usedCodes.add(top.scheme.schemeCode);
+      return top;
+    };
+
+    const bestEquity = pickBest(
+      equityCandidates,
+      (a, b) => (b.return3YPct ?? -999) - (a.return3YPct ?? -999),
+      true
+    );
+    const bestElss = pickBest(
+      elssCandidates,
+      (a, b) => (b.return3YPct ?? -999) - (a.return3YPct ?? -999),
+      true
+    );
+    const bestDebt = pickBest(
+      debtCandidates,
+      (a, b) => (b.return3YPct ?? -999) - (a.return3YPct ?? -999),
+      true
+    );
+    const lowestVol = pickBest(
+      lowVolCandidates,
+      (a, b) => {
+        const va = a.volatilityPct ?? 999;
+        const vb = b.volatilityPct ?? 999;
+        if (va !== vb) return va - vb;
+        return (b.return3YPct ?? -999) - (a.return3YPct ?? -999);
+      },
+      true
+    );
+
+    const results = [
+      toPerformer('best_equity_3y', 'Best 3Y Equity', bestEquity),
+      toPerformer('top_elss', 'Top Tax Savers (ELSS)', bestElss),
+      toPerformer('top_debt', 'Top Debt Funds', bestDebt),
+      toPerformer('lowest_volatility', 'Lowest Volatility', lowestVol),
+    ].filter((x): x is MutualFundTopPerformer => x !== null);
+
+    if (results.length > 0) {
+      multiAssetStore.setCachedSnapshot(cacheKey, results, 4 * 60 * 60 * 1000);
+    }
+    return results;
+  }
+
   async queryDirectory(params: {
     q?: string;
     broadCategory?: string;
@@ -394,6 +645,7 @@ class MutualFundService {
     option?: string;
     etfFilter?: string;
     quickFilter?: string;
+    codes?: string[];
     sortBy?: string;
     page?: number;
     pageSize?: number;
@@ -407,7 +659,11 @@ class MutualFundService {
     const option = params.option && params.option !== 'All' ? params.option : null;
     const etfFilter = params.etfFilter === 'only' || params.etfFilter === 'exclude' ? params.etfFilter : 'all';
     const quickFilter = (params.quickFilter ?? '').trim().toLowerCase();
-    const sortBy = (params.sortBy ?? 'default').trim();
+    const codesSet =
+      params.codes && params.codes.length > 0
+        ? new Set(params.codes.map((c) => c.trim()).filter(Boolean))
+        : null;
+    const sortBy = (params.sortBy ?? 'return_3y').trim();
 
     const broadSet = new Set<string>();
     const sebiSet = new Set<string>();
@@ -419,6 +675,7 @@ class MutualFundService {
       sebiSet.add(s.sebiCategory);
       amcSet.add(s.amcName);
 
+      if (codesSet && !codesSet.has(s.schemeCode)) continue;
       if (etfFilter === 'exclude' && s.isEtf) continue;
       if (etfFilter === 'only' && !s.isEtf) continue;
       if (broad && s.broadCategory !== broad) continue;
@@ -433,6 +690,26 @@ class MutualFundService {
       } else if (quickFilter === 'balanced_hybrid') {
         const hay = `${s.sebiCategory} ${s.schemeName}`.toLowerCase();
         if (!hay.includes('balanced') && !hay.includes('aggressive hybrid')) continue;
+      } else if (quickFilter === 'beat_fd') {
+        const hay = `${s.sebiCategory} ${s.schemeName}`.toLowerCase();
+        const isBeatFd =
+          s.broadCategory === 'Debt' ||
+          hay.includes('arbitrage') ||
+          hay.includes('equity savings') ||
+          hay.includes('dynamic bond') ||
+          hay.includes('balanced hybrid');
+        if (!isBeatFd) continue;
+      } else if (quickFilter === 'wealth_5y') {
+        const hay = `${s.sebiCategory} ${s.schemeName}`.toLowerCase();
+        const isWealth =
+          s.broadCategory === 'Equity' &&
+          (hay.includes('flexi cap') ||
+            hay.includes('multi cap') ||
+            hay.includes('large cap') ||
+            hay.includes('large & mid') ||
+            hay.includes('mid cap') ||
+            hay.includes('small cap'));
+        if (!isWealth) continue;
       }
 
       if (q) {
@@ -442,17 +719,30 @@ class MutualFundService {
       filtered.push(s);
     }
 
-    // Prioritize Direct + Growth schemes cleanly at the top when unsearched or equally matched
+    // For compact filtered sets (e.g., Saved watchlist), ensure SQLite-cached returns are hydrated before sorting
+    if ((sortBy === 'return_3y' || sortBy === 'return_1y') && filtered.length <= 60) {
+      for (const s of filtered) {
+        if (!this.returnsCache.has(s.schemeCode)) {
+          this.getCachedReturnsSync(s.schemeCode);
+        }
+      }
+    }
+
+    // Default sort by 3Y Return (High -> Low), keeping Direct + Growth prioritized as tie-breaker
     filtered.sort((a, b) => {
       if (sortBy === 'name_asc') return a.schemeName.localeCompare(b.schemeName);
       if (sortBy === 'return_1y') {
-        const ra = this.returnsCache.get(a.schemeCode)?.return1YPct ?? -9999;
-        const rb = this.returnsCache.get(b.schemeCode)?.return1YPct ?? -9999;
-        if (ra !== rb) return rb - ra;
+        const ra = this.returnsCache.get(a.schemeCode)?.return1YPct;
+        const rb = this.returnsCache.get(b.schemeCode)?.return1YPct;
+        const aVal = typeof ra === 'number' && Number.isFinite(ra) ? ra : -9999;
+        const bVal = typeof rb === 'number' && Number.isFinite(rb) ? rb : -9999;
+        if (aVal !== bVal) return bVal - aVal;
       } else if (sortBy === 'return_3y') {
-        const ra = this.returnsCache.get(a.schemeCode)?.return3YPct ?? -9999;
-        const rb = this.returnsCache.get(b.schemeCode)?.return3YPct ?? -9999;
-        if (ra !== rb) return rb - ra;
+        const ra = this.returnsCache.get(a.schemeCode)?.return3YPct;
+        const rb = this.returnsCache.get(b.schemeCode)?.return3YPct;
+        const aVal = typeof ra === 'number' && Number.isFinite(ra) ? ra : -9999;
+        const bVal = typeof rb === 'number' && Number.isFinite(rb) ? rb : -9999;
+        if (aVal !== bVal) return bVal - aVal;
       }
 
       if (q) {
@@ -700,7 +990,11 @@ class MutualFundService {
 
     if (!scheme) return null;
 
-    const benchmarkSpec = pickBenchmarkForScheme(scheme.sebiCategory, scheme.schemeName);
+    const benchmarkSpec = pickBenchmarkForScheme(
+      scheme.sebiCategory,
+      scheme.schemeName,
+      scheme.broadCategory
+    );
     const [benchmarkResult, directRegularCounterpart] = await Promise.all([
       this.getBenchmarkSeries(benchmarkSpec.symbol),
       this.computeCounterpart(scheme, navSeries),

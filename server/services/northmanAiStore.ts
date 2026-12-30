@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
@@ -61,6 +62,9 @@ export class NorthManAiSqliteStore {
   private rateBuckets = new Map<string, number[]>();
 
   constructor(dbPath = NORTHMAN_AI_DB_PATH) {
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
     this.db = new DatabaseSync(dbPath);
     if (dbPath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;');

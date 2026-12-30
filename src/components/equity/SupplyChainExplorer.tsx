@@ -46,20 +46,123 @@ const COUNTRY_BADGE_STYLES: Record<string, string> = {
   GL: 'border-nm-border bg-nm-bg-elevated text-slate-300',
 };
 
-const COUNTRY_FLAGS: Record<string, string> = {
-  IN: '🇮🇳',
-  US: '🇺🇸',
-  CN: '🇨🇳',
-  TW: '🇹🇼',
-  EU: '🇪🇺',
-  GB: '🇬🇧',
-  UK: '🇬🇧',
-  FR: '🇫🇷',
-  DE: '🇩🇪',
-  RU: '🇷🇺',
-  JP: '🇯🇵',
-  GL: '🌐',
-};
+function CountryFlagIcon({
+  code,
+  className,
+}: {
+  code: string;
+  className?: string;
+}) {
+  const iso = code.toUpperCase();
+  const baseCls = cn('inline-block shrink-0 rounded-[2px] ring-1 ring-white/15', className);
+  switch (iso) {
+    case 'IN':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="5" y="0" fill="#FF9933" />
+          <rect width="21" height="5" y="5" fill="#FFFFFF" />
+          <rect width="21" height="5" y="10" fill="#138808" />
+          <circle cx="10.5" cy="7.5" r="1.6" fill="none" stroke="#000080" strokeWidth="0.6" />
+          <circle cx="10.5" cy="7.5" r="0.45" fill="#000080" />
+        </svg>
+      );
+    case 'US':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#B22234" />
+          <rect width="21" height="2" y="2.1" fill="#FFFFFF" />
+          <rect width="21" height="2" y="6.3" fill="#FFFFFF" />
+          <rect width="21" height="2" y="10.5" fill="#FFFFFF" />
+          <rect width="9.5" height="8" fill="#3C3B6E" />
+          <circle cx="2.2" cy="2" r="0.6" fill="#FFFFFF" />
+          <circle cx="4.8" cy="2" r="0.6" fill="#FFFFFF" />
+          <circle cx="7.4" cy="2" r="0.6" fill="#FFFFFF" />
+          <circle cx="3.5" cy="4" r="0.6" fill="#FFFFFF" />
+          <circle cx="6.1" cy="4" r="0.6" fill="#FFFFFF" />
+          <circle cx="2.2" cy="6" r="0.6" fill="#FFFFFF" />
+          <circle cx="4.8" cy="6" r="0.6" fill="#FFFFFF" />
+          <circle cx="7.4" cy="6" r="0.6" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'FR':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="7" height="15" x="0" fill="#002395" />
+          <rect width="7" height="15" x="7" fill="#FFFFFF" />
+          <rect width="7" height="15" x="14" fill="#ED2939" />
+        </svg>
+      );
+    case 'RU':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="5" y="0" fill="#FFFFFF" />
+          <rect width="21" height="5" y="5" fill="#0039A6" />
+          <rect width="21" height="5" y="10" fill="#D52B1E" />
+        </svg>
+      );
+    case 'GB':
+    case 'UK':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#012169" />
+          <path d="M0 0 L21 15 M21 0 L0 15" stroke="#FFFFFF" strokeWidth="2.8" />
+          <path d="M0 0 L21 15 M21 0 L0 15" stroke="#C8102E" strokeWidth="1.2" />
+          <path d="M10.5 0 V15 M0 7.5 H21" stroke="#FFFFFF" strokeWidth="4.4" />
+          <path d="M10.5 0 V15 M0 7.5 H21" stroke="#C8102E" strokeWidth="2.5" />
+        </svg>
+      );
+    case 'DE':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="5" y="0" fill="#111111" />
+          <rect width="21" height="5" y="5" fill="#DD0000" />
+          <rect width="21" height="5" y="10" fill="#FFCE00" />
+        </svg>
+      );
+    case 'CN':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#DE2910" />
+          <circle cx="4.5" cy="4.2" r="1.7" fill="#FFDE00" />
+          <circle cx="7.8" cy="2.1" r="0.55" fill="#FFDE00" />
+          <circle cx="9.1" cy="3.6" r="0.55" fill="#FFDE00" />
+          <circle cx="9.1" cy="5.5" r="0.55" fill="#FFDE00" />
+          <circle cx="7.8" cy="6.8" r="0.55" fill="#FFDE00" />
+        </svg>
+      );
+    case 'TW':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#FE0000" />
+          <rect width="10.5" height="7.5" fill="#000095" />
+          <circle cx="5.25" cy="3.75" r="2" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'JP':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#FFFFFF" />
+          <circle cx="10.5" cy="7.5" r="4.2" fill="#BC002D" />
+        </svg>
+      );
+    case 'EU':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#003399" />
+          <circle cx="10.5" cy="3.2" r="0.65" fill="#FFCC00" />
+          <circle cx="13.5" cy="4.4" r="0.65" fill="#FFCC00" />
+          <circle cx="14.7" cy="7.5" r="0.65" fill="#FFCC00" />
+          <circle cx="13.5" cy="10.6" r="0.65" fill="#FFCC00" />
+          <circle cx="10.5" cy="11.8" r="0.65" fill="#FFCC00" />
+          <circle cx="7.5" cy="10.6" r="0.65" fill="#FFCC00" />
+          <circle cx="6.3" cy="7.5" r="0.65" fill="#FFCC00" />
+          <circle cx="7.5" cy="4.4" r="0.65" fill="#FFCC00" />
+        </svg>
+      );
+    default:
+      return <Globe2 className={cn('h-3 w-3 shrink-0 text-slate-300', className)} aria-hidden="true" />;
+  }
+}
 
 const SEVERITY_STYLES: Record<'High' | 'Moderate' | 'Low', { pill: string; dot: string }> = {
   High: {
@@ -84,6 +187,8 @@ const SUBSTITUTABILITY_STYLES: Record<SubstitutabilityLevel, string> = {
 
 const RELATIONSHIP_STYLES: Record<RelationshipType, string> = {
   'Sole-Source': 'border-nm-amber/35 bg-nm-amber/10 text-nm-amber',
+  'OEM Partner': 'border-nm-amber/35 bg-nm-amber/10 text-nm-amber',
+  'Strategic Supplier': 'border-nm-blue/30 bg-nm-blue/10 text-nm-blue',
   'Joint Venture': 'border-purple-400/35 bg-purple-400/10 text-purple-300',
   'Strategic Partner': 'border-nm-blue/30 bg-nm-blue/10 text-nm-blue',
   Contract: 'border-slate-600/60 bg-slate-800/70 text-slate-300',
@@ -181,7 +286,6 @@ export function SupplyChainExplorer({
     const list: Array<{
       code: string;
       name: string;
-      flag: string;
       count: number;
       severity: 'High' | 'Moderate' | 'Low' | null;
       hasDetail: boolean;
@@ -192,7 +296,6 @@ export function SupplyChainExplorer({
       list.push({
         code: risk.countryCode,
         name: risk.countryName,
-        flag: risk.flag,
         count: counts.get(risk.countryCode) ?? 0,
         severity: risk.severity,
         hasDetail: true,
@@ -323,8 +426,8 @@ export function SupplyChainExplorer({
   const SVG_H = Math.max(300, maxRows * ROW_H + 36);
   const centerX = SVG_W / 2;
   const centerY = SVG_H / 2;
-  const colLeftX = 270;
-  const colRightX = SVG_W - 270;
+  const colLeftX = 258;
+  const colRightX = SVG_W - 258;
 
   const yPos = (idx: number, total: number) => {
     const span = Math.max(0, total - 1) * ROW_H;
@@ -356,14 +459,14 @@ export function SupplyChainExplorer({
       className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-3.5 sm:p-4 md:p-5 space-y-4 overflow-x-clip"
     >
       {/* Top Headline & Primary Controls */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-nm-border-subtle pb-3">
-        <div className="space-y-1 min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 lg:items-center border-b border-nm-border-subtle pb-3">
+        <div className="space-y-1 min-w-0 flex-1 basis-[260px]">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm md:text-base font-semibold text-nm-text-primary flex items-center gap-2">
               <Network className="h-4 w-4 text-nm-green shrink-0" />
               <span>Value Chain Explorer</span>
             </h2>
-            <span className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
+            <span className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums whitespace-nowrap">
               {profile.reportingPeriod} Disclosures
             </span>
           </div>
@@ -373,10 +476,10 @@ export function SupplyChainExplorer({
         </div>
 
         {/* Concentration & What-If Controls */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 tabular-nums',
+              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap tabular-nums max-w-full',
               concentration.tone === 'caution'
                 ? 'border-nm-amber/40 bg-nm-amber/10 text-nm-amber'
                 : concentration.tone === 'positive'
@@ -385,7 +488,7 @@ export function SupplyChainExplorer({
             )}
           >
             <ShieldAlert className="h-3 w-3 shrink-0" />
-            <span>
+            <span className="truncate">
               {concentration.level} · {concentration.headline}
             </span>
           </span>
@@ -413,7 +516,7 @@ export function SupplyChainExplorer({
 
       {/* Compact On-Demand Country Risk Chips (Detail Drawer/Sheet strictly CLOSED by default) */}
       {countryChips.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pb-0.5">
           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 whitespace-nowrap shrink-0">
             <Globe2 className="h-3.5 w-3.5 text-nm-blue shrink-0" />
             <span>Country Risk:</span>
@@ -437,7 +540,7 @@ export function SupplyChainExplorer({
                     : 'border-nm-border-subtle bg-nm-bg-secondary text-slate-300 hover:border-nm-border hover:text-nm-text-primary'
                 )}
               >
-                <span aria-hidden="true">{chip.flag}</span>
+                <CountryFlagIcon code={chip.code} />
                 <span>{chip.code}</span>
                 {chip.count > 0 && (
                   <span className="text-slate-400">({chip.count})</span>
@@ -502,11 +605,11 @@ export function SupplyChainExplorer({
       </AnimatePresence>
 
       {/* ================= DESKTOP 3-COLUMN HORIZONTAL FLOW (lg+) ================= */}
-      <div className="hidden lg:block relative rounded-md border border-nm-border-subtle bg-[#0A0A0A] p-4 overflow-hidden">
-        <div className="mb-2 grid grid-cols-3 text-[10.5px] uppercase tracking-[0.06em] text-slate-400">
-          <span>Upstream · Core Suppliers ({graphSuppliers.length})</span>
-          <span className="text-center">Target Company</span>
-          <span className="text-right">Downstream · Key Channels ({graphCustomers.length})</span>
+      <div className="hidden lg:block relative rounded-md border border-nm-border-subtle bg-[#0A0A0A] p-3 xl:p-4 overflow-hidden">
+        <div className="mb-2 grid grid-cols-3 gap-2 text-[10px] xl:text-[10.5px] uppercase tracking-[0.05em] text-slate-400">
+          <span className="min-w-0 truncate">Upstream · Suppliers ({graphSuppliers.length})</span>
+          <span className="min-w-0 text-center truncate">Target Company</span>
+          <span className="min-w-0 text-right truncate">Downstream · Key Channels ({graphCustomers.length})</span>
         </div>
 
         <div className="relative" style={{ height: `${SVG_H}px` }}>
@@ -593,7 +696,7 @@ export function SupplyChainExplorer({
                   }
                 }}
                 className={cn(
-                  'absolute left-0 w-[29%] rounded-md border px-3 py-2 cursor-pointer transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-nm-blue',
+                  'absolute left-0 w-[28%] rounded-md border px-2.5 xl:px-3 py-2 cursor-pointer transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-nm-blue',
                   isSelected
                     ? 'border-nm-blue/65 bg-nm-bg-elevated shadow-[0_0_18px_rgba(59,130,246,0.16)]'
                     : 'border-nm-border-subtle bg-nm-bg-card hover:border-nm-border'
@@ -633,7 +736,7 @@ export function SupplyChainExplorer({
           {/* Center Hero Node */}
           <div
             style={{ top: `${centerY}px`, left: '50%', transform: 'translate(-50%, -50%)' }}
-            className="absolute w-[156px] rounded-lg border border-nm-green/45 bg-nm-bg-elevated px-3.5 py-4 text-center shadow-[0_0_24px_rgba(0,208,132,0.10)]"
+            className="absolute w-[144px] xl:w-[156px] rounded-lg border border-nm-green/45 bg-nm-bg-elevated px-3 xl:px-3.5 py-3.5 xl:py-4 text-center shadow-[0_0_24px_rgba(0,208,132,0.10)]"
           >
             <div className="font-mono text-xs font-semibold text-nm-green">{profile.symbol}</div>
             <div className="mt-0.5 text-xs font-semibold leading-snug text-nm-text-primary line-clamp-2">
@@ -670,7 +773,7 @@ export function SupplyChainExplorer({
                   }
                 }}
                 className={cn(
-                  'absolute right-0 w-[29%] rounded-md border px-3 py-2 cursor-pointer transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-nm-green',
+                  'absolute right-0 w-[28%] rounded-md border px-2.5 xl:px-3 py-2 cursor-pointer transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-nm-green',
                   isSelected
                     ? 'border-nm-green/65 bg-nm-bg-elevated shadow-[0_0_18px_rgba(0,208,132,0.16)]'
                     : 'border-nm-border-subtle bg-nm-bg-card hover:border-nm-border'
@@ -838,8 +941,8 @@ export function SupplyChainExplorer({
       </div>
 
       {/* Subtle Jump Link to Full Directory */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-        <span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 min-w-0">
+        <span className="min-w-0">
           {hasHiddenGraphPartners
             ? `Showing ${totalGraphNodes} primary nodes on flow graph · Full breakdown includes ${allNodes.length} verified partners`
             : `All ${allNodes.length} verified partners shown on flow graph`}
@@ -847,10 +950,10 @@ export function SupplyChainExplorer({
         <button
           type="button"
           onClick={scrollToDirectory}
-          className="inline-flex items-center gap-1 font-medium text-nm-blue hover:text-sky-300 cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 font-medium text-nm-blue hover:text-sky-300 cursor-pointer transition-colors whitespace-nowrap shrink-0"
         >
           <span>View all {allNodes.length} partners</span>
-          <ArrowDown className="h-3 w-3" />
+          <ArrowDown className="h-3 w-3 shrink-0" />
         </button>
       </div>
 
@@ -913,7 +1016,6 @@ export function SupplyChainExplorer({
             const isHighlighted = activeId === node.id;
             const href = nodeHref(node);
             const hasCountryRisk = Boolean(getCountryRiskDetail(profile, node.countryCode));
-            const flag = COUNTRY_FLAGS[node.countryCode] ?? '🌐';
             const isOnGraph =
               graphSuppliers.some((n) => n.id === node.id) ||
               graphCustomers.some((n) => n.id === node.id);
@@ -970,11 +1072,11 @@ export function SupplyChainExplorer({
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                         <span
                           className={cn(
-                            'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono',
+                            'inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono',
                             COUNTRY_BADGE_STYLES[node.countryCode] ?? COUNTRY_BADGE_STYLES.GL
                           )}
                         >
-                          <span aria-hidden="true">{flag}</span>
+                          <CountryFlagIcon code={node.countryCode} />
                           <span>{node.countryCode}</span>
                         </span>
 
@@ -1154,9 +1256,7 @@ export function SupplyChainExplorer({
               <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-nm-border-subtle shrink-0">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xl leading-none" aria-hidden="true">
-                      {activeCountryDetail.flag}
-                    </span>
+                    <CountryFlagIcon code={activeCountryDetail.countryCode} className="w-[21px] h-[15px] rounded-[3px]" />
                     <h4
                       id="country-risk-title"
                       className="text-base font-semibold text-nm-text-primary"

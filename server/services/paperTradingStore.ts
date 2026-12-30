@@ -1,3 +1,4 @@
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
@@ -48,6 +49,9 @@ export class PaperTradingStore {
   private db: DatabaseSync;
 
   constructor(dbPath = DB_PATH) {
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
     this.db = new DatabaseSync(dbPath);
     if (dbPath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;');

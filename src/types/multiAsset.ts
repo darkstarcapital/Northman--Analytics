@@ -117,6 +117,23 @@ export interface MutualFundSummary {
   return3YPct?: number | null;
 }
 
+export type TopPerformerBucketId = 'best_equity_3y' | 'top_elss' | 'top_debt' | 'lowest_volatility';
+
+export interface MutualFundTopPerformer {
+  bucketId: TopPerformerBucketId;
+  bucketLabel: string;
+  schemeCode: string;
+  schemeName: string;
+  amcName: string;
+  broadCategory: MutualFundSummary['broadCategory'];
+  plan: MutualFundPlan;
+  option: MutualFundOption;
+  return3YPct: number | null;
+  return1YPct: number | null;
+  volatilityPct: number | null;
+  sparkline: number[];
+}
+
 export interface MutualFundHoldingEntry {
   instrumentName: string;
   isin?: string | null;

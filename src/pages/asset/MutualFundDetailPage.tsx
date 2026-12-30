@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { AlertTriangle, ArrowLeft, GitCompare, Plus, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bookmark, GitCompare, Info, Plus, RefreshCw, X } from 'lucide-react';
 import type {
   MutualFundComparisonResponse,
   MutualFundDetailResponse,
@@ -28,8 +28,15 @@ import {
   type AnalyticsToggleState,
 } from '../../components/analytics/NorthManAnalyticsCards';
 import { useMacroReferenceData } from '../../hooks/useMacroReferenceData';
+import { useMutualFundWatchlist } from '../../hooks/useMutualFundWatchlist';
 import { computeMaxDrawdownAndRecovery } from '../../utils/multiAssetCalculations';
-import { formatSchemeName, hasBenchmarkVariance, isEtfScheme } from '../../utils/mutualFundHelpers';
+import {
+  formatSchemeName,
+  formatShortCategory,
+  formatShortNavDate,
+  hasBenchmarkVariance,
+  isEtfScheme,
+} from '../../utils/mutualFundHelpers';
 import { AskNorthManAiButton } from '../../components/ai/AskNorthManAiButton';
 import { LearnTermButton } from '../../components/learning/LearnTermButton';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
@@ -47,6 +54,7 @@ const DETAIL_TABS = [
 
 export function MutualFundDetailPage() {
   const { schemeCode = '' } = useParams<{ schemeCode: string }>();
+  const { isSaved, toggleSaved } = useMutualFundWatchlist();
   const { chartPalette } = useResolvedTheme();
   const reducedMotion = useNmReducedMotion();
   const seriesColors = [chartPalette.green, chartPalette.blue, chartPalette.amber, '#9333EA', chartPalette.red];
@@ -176,10 +184,17 @@ export function MutualFundDetailPage() {
   } = detail;
 
   const displayName = formatSchemeName(scheme.schemeName);
+  const shortCategory = formatShortCategory(scheme.broadCategory, scheme.sebiCategory);
   const schemeIsEtf = scheme.isEtf ?? isEtfScheme(scheme.schemeName, scheme.sebiCategory);
   const hasNavHistory = navSeries.length >= 2;
+  const isMismatchedDebtBenchmark =
+    scheme.broadCategory === 'Debt' && benchmark.symbol === '^NSEI';
   const benchmarkUnavailable =
-    Boolean(benchmark.isUnavailable) || benchmarkSeries.length < 2 || !hasBenchmarkVariance(benchmarkSeries);
+    isMismatchedDebtBenchmark ||
+    Boolean(benchmark.isUnavailable) ||
+    benchmarkSeries.length < 2 ||
+    !hasBenchmarkVariance(benchmarkSeries);
+  const bookmarked = isSaved(scheme.schemeCode);
 
   const ddObj = computeMaxDrawdownAndRecovery(navSeries.slice(-756));
 
@@ -245,8 +260,8 @@ export function MutualFundDetailPage() {
 
   return (
     <div className="space-y-4 md:space-y-6 pb-24">
-      {/* Header */}
-      <section className="border-b border-nm-border-subtle pb-4 md:pb-5 space-y-3">
+      {/* Decluttered 4-Line Institutional Hero */}
+      <section className="border-b border-nm-border-subtle pb-3 md:pb-4 space-y-2.5">
         <Link
           to="/asset-intelligence/mutual-funds"
           className="inline-flex items-center gap-1.5 text-xs text-nm-text-secondary hover:text-nm-text-primary"
@@ -255,70 +270,102 @@ export function MutualFundDetailPage() {
           <span>Mutual Fund Screener</span>
         </Link>
 
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-nm-text-secondary">
-              <span className="font-mono text-nm-blue">AMFI #{scheme.schemeCode}</span>
-              <span>·</span>
-              <span>{scheme.amcName}</span>
-              <span>·</span>
-              <span className={scheme.plan === 'Direct' ? 'text-nm-green font-medium' : 'text-nm-amber font-medium'}>
-                {scheme.plan} Plan
+        <div className="space-y-1.5 min-w-0">
+          {/* Line 1: AMC Name + compact Plan / Option pills */}
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="text-xs font-medium text-nm-text-secondary truncate max-w-[210px] sm:max-w-none">
+              {scheme.amcName}
+            </span>
+            <span
+              className={cn(
+                'rounded border px-1.5 py-0 font-mono text-[10px] font-medium whitespace-nowrap',
+                scheme.plan === 'Direct'
+                  ? 'border-nm-green/35 bg-nm-green/10 text-nm-green'
+                  : 'border-nm-amber/35 bg-nm-amber/10 text-nm-amber'
+              )}
+            >
+              {scheme.plan}
+            </span>
+            <span className="rounded border border-nm-border bg-nm-bg-secondary px-1.5 py-0 font-mono text-[10px] font-medium text-nm-text-secondary whitespace-nowrap">
+              {scheme.option}
+            </span>
+            {schemeIsEtf && (
+              <span className="rounded border border-nm-blue/35 bg-nm-blue/10 px-1.5 py-0 font-mono text-[10px] font-semibold text-nm-blue whitespace-nowrap">
+                ETF
               </span>
-              <span>·</span>
-              <span>{scheme.option} Option</span>
-              {schemeIsEtf && (
-                <span className="rounded border border-nm-blue/35 bg-nm-blue/10 px-1.5 py-0 font-mono text-[10px] font-semibold text-nm-blue">
-                  ETF
-                </span>
-              )}
-              {(scheme.isinGrowth || scheme.isinReinvestment) && (
-                <>
-                  <span>·</span>
-                  <span className="font-mono">{scheme.isinGrowth ?? scheme.isinReinvestment}</span>
-                </>
-              )}
-            </div>
-            <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-nm-text-primary">
-              {displayName}
-            </h1>
-            <div className="text-xs text-nm-text-muted">
-              SEBI Category: <span className="text-nm-text-secondary">{scheme.sebiCategory}</span> · Benchmark Proxy:{' '}
-              <span className="text-nm-text-secondary">{benchmark.name}</span>
-              {benchmarkUnavailable && (
-                <span className="ml-1.5 text-nm-amber">(history unavailable)</span>
-              )}
-            </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-end gap-4 shrink-0 font-mono tabular-nums">
-            <div>
-              <div className="inline-flex items-center gap-1 text-[11px] text-nm-text-muted">
-                <span>Latest NAV</span>
+          {/* Line 2: Bold Scheme Name */}
+          <h1 className="text-lg sm:text-xl md:text-2xl font-semibold leading-tight tracking-tight text-nm-text-primary">
+            {displayName}
+          </h1>
+
+          {/* Line 3: Short clean category */}
+          <div className="text-xs font-medium text-nm-text-muted">
+            {shortCategory}
+          </div>
+
+          {/* Line 4: Bold NAV + compact actions, with single tiny muted date line below */}
+          <div className="pt-1 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono text-2xl font-semibold tracking-tight tabular-nums text-nm-text-primary">
+                  {scheme.nav !== null ? `₹${scheme.nav.toFixed(4)}` : '—'}
+                </span>
                 <LearnTermButton term="NAV" />
               </div>
-              <div className="text-2xl font-semibold text-nm-text-primary">
-                {scheme.nav !== null ? `₹${scheme.nav.toFixed(4)}` : '—'}
+              <div className="mt-0.5 inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-[0.04em] text-nm-text-muted tabular-nums">
+                <span>DAILY NAV · {formatShortNavDate(scheme.navDate)}</span>
+                <button
+                  type="button"
+                  onClick={() => setTab('portfolio')}
+                  title="View AMFI code, ISIN, benchmark & disclosures"
+                  aria-label="View scheme disclosures and metadata"
+                  className="inline-flex items-center text-nm-text-muted hover:text-nm-blue cursor-pointer"
+                >
+                  <Info className="h-3 w-3" />
+                </button>
               </div>
-              <div className="text-[11px] text-nm-text-muted">As of {scheme.navDate ?? 'Unavailable'}</div>
             </div>
-            <AskNorthManAiButton
-              context={{
-                sourcePage: 'Mutual Fund Detail',
-                assetClass: 'mutual_fund',
-                market: 'india',
-                symbolOrId: scheme.schemeCode,
-                label: displayName,
-                suggestedPrompt: `Analyze AMFI scheme ${scheme.schemeCode} (${displayName}): trailing returns, Sharpe ratio, max drawdown, RiskRay score, and benchmark comparison.`,
-              }}
-            />
+
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+              <AskNorthManAiButton
+                context={{
+                  sourcePage: 'Mutual Fund Detail',
+                  assetClass: 'mutual_fund',
+                  market: 'india',
+                  symbolOrId: scheme.schemeCode,
+                  label: displayName,
+                  suggestedPrompt: `Analyze AMFI scheme ${scheme.schemeCode} (${displayName}): trailing returns, Sharpe ratio, max drawdown, RiskRay score, and benchmark comparison.`,
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setTab('compare')}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-nm-border bg-nm-bg-card px-2.5 text-xs font-medium text-nm-text-secondary hover:text-nm-text-primary hover:border-nm-blue cursor-pointer whitespace-nowrap transition-all active:scale-[0.98]"
+              >
+                <GitCompare className="h-3.5 w-3.5" />
+                <span>Compare</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSaved(scheme.schemeCode)}
+                aria-label={bookmarked ? 'Remove from saved funds' : 'Save fund to watchlist'}
+                aria-pressed={bookmarked}
+                data-testid="mf-detail-bookmark"
+                className={cn(
+                  'inline-flex h-8 w-8 items-center justify-center rounded-md border transition-all active:scale-[0.95] cursor-pointer',
+                  bookmarked
+                    ? 'border-nm-amber/45 bg-nm-amber/15 text-nm-amber'
+                    : 'border-nm-border bg-nm-bg-card text-nm-text-secondary hover:text-nm-text-primary'
+                )}
+              >
+                <Bookmark className={cn('h-3.5 w-3.5', bookmarked && 'fill-current')} />
+              </button>
+            </div>
           </div>
         </div>
-
-        <ProvenanceStrip
-          provenance={scheme.navProvenance}
-          tagLabel={scheme.navProvenance.status === 'LIVE' ? 'DAILY NAV' : undefined}
-        />
 
         {/* Sub-navigation Tabs with Sliding Pill & Right-Edge Gradient Fade */}
         <div className="relative pt-1">
@@ -652,6 +699,59 @@ export function MutualFundDetailPage() {
 
       {tab === 'portfolio' && (
         <div className="space-y-5">
+          {/* Technical Metadata & Registry Provenance (moved out of Hero) */}
+          <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 md:p-5 space-y-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-nm-border-subtle pb-3">
+              <div>
+                <h2 className="text-sm font-semibold text-nm-text-primary">
+                  Scheme Identifiers &amp; Data Provenance
+                </h2>
+                <p className="text-xs text-nm-text-muted">
+                  Official AMFI India daily registry metadata, SEBI categorization, and benchmark pairing.
+                </p>
+              </div>
+              <ProvenanceTag
+                status={scheme.navProvenance.status}
+                label={scheme.navProvenance.status === 'LIVE' ? 'DAILY NAV' : undefined}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+                <div className="text-nm-text-muted">AMFI Scheme Code</div>
+                <div className="mt-1 font-mono text-sm font-medium text-nm-blue">
+                  #{scheme.schemeCode}
+                </div>
+              </div>
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+                <div className="text-nm-text-muted">Verified ISIN(s)</div>
+                <div className="mt-1 font-mono text-xs text-nm-text-primary break-all">
+                  {scheme.isinGrowth ?? scheme.isinReinvestment ?? '—'}
+                </div>
+              </div>
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+                <div className="text-nm-text-muted">SEBI Category</div>
+                <div className="mt-1 text-xs font-medium text-nm-text-primary">
+                  {scheme.sebiCategory}
+                </div>
+              </div>
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+                <div className="text-nm-text-muted">Benchmark Proxy</div>
+                <div className="mt-1 text-xs font-medium text-nm-text-primary">
+                  {isMismatchedDebtBenchmark ? 'Unavailable (no valid Debt proxy)' : benchmark.name}
+                  {!isMismatchedDebtBenchmark && benchmarkUnavailable && (
+                    <span className="ml-1 text-nm-amber">(history unavailable)</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <ProvenanceStrip
+              provenance={scheme.navProvenance}
+              tagLabel={scheme.navProvenance.status === 'LIVE' ? 'DAILY NAV' : undefined}
+            />
+          </section>
+
           <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 md:p-5 space-y-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-nm-border-subtle pb-3">
               <div>
@@ -663,7 +763,7 @@ export function MutualFundDetailPage() {
               <ProvenanceTag status={detail.portfolioDisclosure.status} />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
               <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
                 <div className="inline-flex items-center gap-1 text-nm-text-muted">
                   <span>Total Expense Ratio (TER)</span>
@@ -675,15 +775,9 @@ export function MutualFundDetailPage() {
                 <div className="text-nm-text-muted">Scheme AUM</div>
                 <div className="mt-1 font-mono text-sm text-nm-text-muted">UNAVAILABLE</div>
               </div>
-              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
+              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3 col-span-2 sm:col-span-1">
                 <div className="text-nm-text-muted">Monthly Holdings Sheet</div>
                 <div className="mt-1 font-mono text-sm text-nm-text-muted">SEBI T+10 AMC Excel</div>
-              </div>
-              <div className="rounded border border-nm-border-subtle bg-nm-bg-secondary p-3">
-                <div className="text-nm-text-muted">Verified ISIN(s)</div>
-                <div className="mt-1 font-mono text-xs text-nm-text-primary">
-                  {scheme.isinGrowth ?? scheme.isinReinvestment ?? '—'}
-                </div>
               </div>
             </div>
 

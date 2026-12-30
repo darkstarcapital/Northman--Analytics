@@ -16,6 +16,8 @@ export type SupplyChainRole = 'supplier' | 'customer';
 export type ExposureBasis = 'disclosed_exact' | 'disclosed_segment' | 'qualitative';
 export type RelationshipType =
   | 'Sole-Source'
+  | 'OEM Partner'
+  | 'Strategic Supplier'
   | 'Joint Venture'
   | 'Strategic Partner'
   | 'Contract'
@@ -121,7 +123,7 @@ export const CURATED_SUPPLY_CHAINS: Record<string, SupplyChainProfile> = {
         countryCode: 'US',
         role: 'supplier',
         category: 'Propulsion Partner',
-        relationshipType: 'Sole-Source',
+        relationshipType: 'OEM Partner',
         whatIsTraded: 'F404-IN20 & F414 turbofan jet engines, FADEC avionics support, and spares for Tejas LCA Mk1A / Mk2.',
         substitutability: 'Single-Source',
         impactLine: 'If delayed → Tejas Mk1A delivery schedule & FY25–FY27 revenue recognition.',
@@ -1613,7 +1615,7 @@ export const CURATED_SUPPLY_CHAINS: Record<string, SupplyChainProfile> = {
         countryCode: 'TW',
         role: 'supplier',
         category: 'Silicon Foundry',
-        relationshipType: 'Sole-Source',
+        relationshipType: 'Strategic Supplier',
         whatIsTraded: 'Leading-edge 3nm/2nm A-series (iPhone) and M-series (Mac/iPad) custom silicon wafers.',
         substitutability: 'Single-Source',
         impactLine: 'If disrupted → Halts flagship iPhone, Mac & iPad chip production globally.',
@@ -1712,7 +1714,7 @@ export const CURATED_SUPPLY_CHAINS: Record<string, SupplyChainProfile> = {
         countryCode: 'JP',
         role: 'supplier',
         category: 'Camera Sensors',
-        relationshipType: 'Sole-Source',
+        relationshipType: 'Strategic Supplier',
         whatIsTraded: 'Advanced CMOS image sensors powering Pro-line iPhone camera systems.',
         substitutability: 'Single-Source',
         impactLine: 'If delayed → Constrains high-margin Pro model camera module shipments.',

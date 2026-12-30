@@ -72,6 +72,7 @@ import {
   queryIpoIssues,
   refreshIpoPublicFeeds,
 } from './server/services/ipoService.ts';
+import { ipoStore } from './server/services/ipoStore.ts';
 import { isAllowedOrigin } from './server/utils/originPolicy.ts';
 import economiaRoutes from './server/routes/economiaRoutes.ts';
 import { closeEconomiaDb } from './server/services/economia/economiaStore.ts';
@@ -83,7 +84,24 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 app.set('trust proxy', 1);
-const PORT = Number(process.env.PORT) || 3000;
+function parseCliArg(names: string[]): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    for (const name of names) {
+      if (arg === name && i + 1 < args.length) return args[i + 1];
+      if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+    }
+  }
+  return undefined;
+}
+
+const cliPort = Number(parseCliArg(['--port', '-p']));
+const PORT =
+  Number.isFinite(cliPort) && cliPort > 0
+    ? cliPort
+    : Number(process.env.PORT) || 3000;
+const HOST = parseCliArg(['--host']) || process.env.HOST || '0.0.0.0';
 
 app.use('/api', (req, res, next) => {
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
@@ -814,6 +832,11 @@ app.get('/api/multi-asset/search', async (req, res) => {
 
 app.get('/api/multi-asset/mutual-funds', async (req, res) => {
   try {
+    const rawCodes = typeof req.query.codes === 'string' ? req.query.codes : '';
+    const codes = rawCodes
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^\d+$/.test(s));
     const payload = await mutualFundService.queryDirectory({
       q: typeof req.query.q === 'string' ? req.query.q : undefined,
       broadCategory: typeof req.query.broadCategory === 'string' ? req.query.broadCategory : undefined,
@@ -823,6 +846,7 @@ app.get('/api/multi-asset/mutual-funds', async (req, res) => {
       option: typeof req.query.option === 'string' ? req.query.option : undefined,
       etfFilter: typeof req.query.etfFilter === 'string' ? req.query.etfFilter : undefined,
       quickFilter: typeof req.query.quickFilter === 'string' ? req.query.quickFilter : undefined,
+      codes: rawCodes ? codes : undefined,
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : undefined,
       page: typeof req.query.page === 'string' ? Number(req.query.page) : 1,
       pageSize: typeof req.query.pageSize === 'string' ? Number(req.query.pageSize) : 25,
@@ -831,6 +855,16 @@ app.get('/api/multi-asset/mutual-funds', async (req, res) => {
   } catch (err) {
     console.error('Mutual funds directory error:', err);
     res.status(500).json({ error: 'Unable to load mutual fund directory' });
+  }
+});
+
+app.get('/api/multi-asset/mutual-funds/top-performers', async (_req, res) => {
+  try {
+    const items = await mutualFundService.getTopPerformersShelf();
+    res.json({ items });
+  } catch (err) {
+    console.error('Mutual fund top performers error:', err);
+    res.status(500).json({ error: 'Unable to load top performing mutual funds' });
   }
 });
 
@@ -1858,6 +1892,7 @@ function isHtmlDocumentRequest(req: Request): boolean {
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
+  let viteServer: { close: () => Promise<void> } | null = null;
 
   if (!isProd) {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
@@ -1869,6 +1904,7 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    viteServer = vite;
 
     if (hmrDisabled) {
       app.get('/@vite/client', async (_req, res, next) => {
@@ -1963,8 +1999,8 @@ async function startServer() {
   paperMarketDataEngine.attachWebSocketServer(httpServer);
   upstoxFeedEngine.attachPrivateWebSocketServer(httpServer);
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`NorthMan Analytics terminal server listening on http://0.0.0.0:${PORT}`);
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`NorthMan Analytics terminal server listening on http://${HOST}:${PORT}`);
     // Safe idempotent first-start initialization after Railway volume mount (/app/server/data)
     void ensureServerDataInitialized()
       .then((report) => {
@@ -2000,13 +2036,43 @@ async function startServer() {
   });
 
   const handleShutdown = () => {
-    void upstoxFeedEngine.shutdown().finally(() => {
-      closeEconomiaDb();
-      httpServer.close(() => process.exit(0));
+    const failsafe = setTimeout(() => process.exit(0), 1500);
+    failsafe.unref();
+    try {
+      httpServer.closeAllConnections?.();
+    } catch {
+      // Non-fatal
+    }
+    void Promise.allSettled([
+      upstoxFeedEngine.shutdown(),
+      viteServer ? viteServer.close() : Promise.resolve(),
+    ]).finally(() => {
+      try {
+        ipoStore.close();
+      } catch {
+        // Non-fatal
+      }
+      try {
+        closeEconomiaDb();
+      } catch {
+        // Non-fatal
+      }
+      httpServer.close(() => {
+        clearTimeout(failsafe);
+        process.exit(0);
+      });
     });
   };
+  httpServer.on('error', (err) => {
+    console.error(`[Server] HTTP server error on ${HOST}:${PORT}:`, err);
+    process.exit(1);
+  });
+
   process.once('SIGTERM', handleShutdown);
   process.once('SIGINT', handleShutdown);
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[Server] Fatal startup error:', err);
+  process.exit(1);
+});

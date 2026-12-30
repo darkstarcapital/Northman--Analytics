@@ -167,6 +167,36 @@ export function isStaleNavDate(navDate: string | null, latestNavDate: string | n
 }
 
 /**
+ * Formats an AMFI category into a compact label such as "Debt · Dynamic Bond".
+ */
+export function formatShortCategory(broadCategory: string, sebiCategory: string): string {
+  const cleaned = sebiCategory
+    .replace(/^(Open Ended|Close Ended|Interval)\s+Schemes?\s*[-–]\s*/i, '')
+    .replace(/^(Equity|Debt|Hybrid|Other|Solution Oriented)\s+Scheme\s*[-–]\s*/i, '')
+    .replace(/\s+Fund$/i, '')
+    .trim();
+  if (!cleaned || cleaned.toLowerCase() === 'uncategorized' || cleaned.toLowerCase() === broadCategory.toLowerCase()) {
+    return broadCategory;
+  }
+  return `${broadCategory} · ${cleaned}`;
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Formats an ISO date ("2026-12-29") cleanly as "29 Dec 2026".
+ */
+export function formatShortNavDate(isoDate: string | null | undefined): string {
+  if (!isoDate) return 'Unavailable';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return isoDate;
+  const monthIdx = Number(m[2]) - 1;
+  const mon = SHORT_MONTHS[monthIdx];
+  if (!mon) return isoDate;
+  return `${Number(m[3])} ${mon} ${m[1]}`;
+}
+
+/**
  * Normalizes a scheme name to match its Direct <-> Regular counterpart cleanly.
  */
 export function buildSchemeBaseKey(amcName: string, schemeName: string, option: string): string {

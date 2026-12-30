@@ -305,21 +305,66 @@ export class IpoSqliteStore {
       }
       ensureIpoJsonSeedsSync();
     }
-    this.db = new DatabaseSync(dbPath);
-    if (dbPath !== ':memory:') {
-      this.db.exec('PRAGMA journal_mode = WAL;');
-      this.db.exec('PRAGMA busy_timeout = 5000;');
+    this.db = this.openAndBootstrap(dbPath);
+  }
+
+  private openAndBootstrap(dbPath: string, allowRebuild = true): DatabaseSync {
+    let db: DatabaseSync | null = null;
+    try {
+      db = new DatabaseSync(dbPath);
+      this.db = db;
+      if (dbPath !== ':memory:') {
+        this.db.exec('PRAGMA journal_mode = WAL;');
+        this.db.exec('PRAGMA busy_timeout = 5000;');
+      }
+      this.initSchema();
+      this.seedRegistryIfNeeded();
+      this.seedVerifiedReferenceRecords();
+      this.seedSebiArchiveRecords();
+      this.migrateLegacyStatusesAndFilings();
+      this.loadEnrichedProfilesSnapshot();
+      if (dbPath !== ':memory:') {
+        try {
+          this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        } catch {
+          // Non-fatal if another reader is briefly open
+        }
+      }
+      return db;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isCorrupt =
+        /malformed|corrupt|not a database/i.test(msg) ||
+        (err as { errcode?: number })?.errcode === 11;
+      try {
+        db?.close();
+      } catch {
+        // Ignore close error on broken handle
+      }
+      if (allowRebuild && dbPath !== ':memory:' && isCorrupt) {
+        console.warn(`[IpoSqliteStore] Recovering from corrupt SQLite DB (${msg}); rebuilding from JSON seeds.`);
+        for (const suffix of ['', '-wal', '-shm']) {
+          try {
+            const target = `${dbPath}${suffix}`;
+            if (fs.existsSync(target)) fs.unlinkSync(target);
+          } catch {
+            // Ignore unlink error
+          }
+        }
+        return this.openAndBootstrap(dbPath, false);
+      }
+      throw err;
     }
-    this.initSchema();
-    this.seedRegistryIfNeeded();
-    this.seedVerifiedReferenceRecords();
-    this.seedSebiArchiveRecords();
-    this.migrateLegacyStatusesAndFilings();
-    this.loadEnrichedProfilesSnapshot();
   }
 
   private initSchema() {
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS ipo_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS ipo_source_registry (
         id TEXT PRIMARY KEY,
         payload_json TEXT NOT NULL,
@@ -1778,24 +1823,56 @@ export class IpoSqliteStore {
     if (!fs.existsSync(SEBI_ENRICHED_SNAPSHOT_PATH)) return;
     let payload: { generatedAt?: string; profiles?: ExtractedIpoEnrichment[] };
     try {
+      const stat = fs.statSync(SEBI_ENRICHED_SNAPSHOT_PATH);
+      const sigRow = this.db
+        .prepare('SELECT value FROM ipo_meta WHERE key = ?')
+        .get('enriched_snapshot_sig') as { value: string } | undefined;
+      const fastSig = `${stat.size}:${Math.floor(stat.mtimeMs)}`;
+      const existingCountRow = this.db
+        .prepare("SELECT COUNT(*) AS c FROM ipo_research_profiles WHERE completeness != 'metadata_only'")
+        .get() as { c: number };
+      if (sigRow?.value === fastSig && existingCountRow.c > 0) {
+        return;
+      }
+
       payload = JSON.parse(fs.readFileSync(SEBI_ENRICHED_SNAPSHOT_PATH, 'utf8')) as {
         generatedAt?: string;
         profiles?: ExtractedIpoEnrichment[];
       };
+      if (!Array.isArray(payload.profiles) || payload.profiles.length === 0) return;
+
+      this.db.exec('BEGIN');
+      try {
+        for (const item of payload.profiles) {
+          this.saveEnrichmentResultInner(item);
+        }
+        this.db
+          .prepare(
+            `INSERT INTO ipo_meta (key, value, updated_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+          )
+          .run('enriched_snapshot_sig', fastSig, new Date().toISOString());
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        console.error('Failed to hydrate SEBI enriched profiles snapshot:', err);
+      }
     } catch {
       return;
     }
-    if (!Array.isArray(payload.profiles) || payload.profiles.length === 0) return;
+  }
 
-    this.db.exec('BEGIN');
+  close() {
     try {
-      for (const item of payload.profiles) {
-        this.saveEnrichmentResultInner(item);
-      }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      console.error('Failed to hydrate SEBI enriched profiles snapshot:', err);
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // Non-fatal on shutdown
+    }
+    try {
+      this.db.close();
+    } catch {
+      // Already closed
     }
   }
 
