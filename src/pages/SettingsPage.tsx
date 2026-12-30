@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  Activity,
   CheckCircle2,
   Monitor,
   Moon,
@@ -467,6 +469,24 @@ export function SettingsPage() {
             </div>
           )}
         </div>
+      </section>
+
+      <section className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-nm-green">
+            <Activity className="h-3.5 w-3.5" />
+            <span>Live Market Data Feed</span>
+          </div>
+          <p className="text-[11px] text-nm-text-secondary">
+            View real-time NSE equity quotes, feed status, 5,000-instrument allocation, and active market data providers.
+          </p>
+        </div>
+        <Link
+          to="/market-data"
+          className="inline-flex items-center justify-center rounded-md border border-nm-green/40 bg-nm-green/10 px-3.5 h-9 text-xs font-medium text-nm-green hover:bg-nm-green/15 whitespace-nowrap shrink-0"
+        >
+          Open Live Feed
+        </Link>
       </section>
     </div>
   );

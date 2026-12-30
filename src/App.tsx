@@ -53,6 +53,7 @@ import { SharkLensPage } from './pages/SharkLensPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { RiskRayPage } from './pages/RiskRayPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { MarketDataMonitorPage } from './pages/admin/MarketDataMonitorPage';
 import { NorthManAiPage } from './pages/NorthManAiPage';
 import { LearningHomePage } from './pages/LearningHomePage';
 import { LearningConceptPage } from './pages/LearningConceptPage';
@@ -210,6 +211,8 @@ export default function App() {
                   <Route path="/learning" element={<LearningHomePage />} />
                   <Route path="/learning/:slug" element={<LearningConceptPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/market-data" element={<MarketDataMonitorPage />} />
+                  <Route path="/admin/market-data" element={<MarketDataMonitorPage />} />
 
                   {/* NorthMan Paper Trading Simulator — Authenticated with Google Sign-In */}
                   <Route path="/paper" element={<Navigate to="/paper/terminal" replace />} />

@@ -15,6 +15,8 @@ import {
   submitUrlsToIndexNow,
 } from './server/services/indexNowService.ts';
 import { parseEconomiaAdminEmails } from './server/routes/economiaRoutes.ts';
+import privateMarketDataRoutes from './server/routes/privateMarketDataRoutes.ts';
+import { upstoxFeedEngine } from './server/services/marketData/upstoxFeedEngine.ts';
 import {
   NORTHMAN_INDICES_SEED,
   REFERENCE_MARKET_TICKERS,
@@ -1131,6 +1133,10 @@ app.post('/api/ipo/sources/refresh', async (_req, res) => {
 // ---- NORTHMAN ECONOMIA (Global Economic Observatory — Public Reads + Admin Ops) ----
 app.use('/api/economia', economiaRoutes);
 
+// ---- MARKET DATA FEED ENGINE (Upstox V3 LTPC — Public Read-Only + Admin-Only Controls) ----
+app.use('/api/market-data', privateMarketDataRoutes);
+app.use('/api/private/market-data', privateMarketDataRoutes);
+
 // ---- NORTHMAN AI (Guest Accessible + Optional Google Auth Per-User Persistence) ----
 async function resolveAiCallerIdentity(req: Request): Promise<{
   ok: boolean;
@@ -1955,6 +1961,7 @@ async function startServer() {
 
   const httpServer = http.createServer(app);
   paperMarketDataEngine.attachWebSocketServer(httpServer);
+  upstoxFeedEngine.attachPrivateWebSocketServer(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NorthMan Analytics terminal server listening on http://0.0.0.0:${PORT}`);
@@ -1988,11 +1995,15 @@ async function startServer() {
     void etfResearchService.ensureInitialized();
     void debtSecuritiesService.ensureInitialized();
     paperTradingService.initListeners();
+    // Strictly opt-in: never starts Upstox feed during deployment unless UPSTOX_AUTO_CONNECT=true
+    upstoxFeedEngine.maybeAutoConnectOnStartup();
   });
 
   const handleShutdown = () => {
-    closeEconomiaDb();
-    httpServer.close(() => process.exit(0));
+    void upstoxFeedEngine.shutdown().finally(() => {
+      closeEconomiaDb();
+      httpServer.close(() => process.exit(0));
+    });
   };
   process.once('SIGTERM', handleShutdown);
   process.once('SIGINT', handleShutdown);
