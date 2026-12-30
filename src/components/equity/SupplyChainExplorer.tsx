@@ -17,13 +17,13 @@ import {
 import {
   computeConcentrationBadge,
   getCountryRiskDetail,
-  getCuratedSupplyChainSymbols,
-  getSupplyChainForSymbol,
   type CountryRiskDetail,
   type RelationshipType,
   type SubstitutabilityLevel,
   type SupplyChainNode,
+  type ValueChainTier,
 } from '../../data/supplyChain';
+import { getValueChainForStock } from '../../data/valueChainResolver';
 import { useNmReducedMotion } from '../../motion';
 import { cn } from '../../utils/cn';
 
@@ -31,11 +31,23 @@ const EASE = [0.22, 1, 0.36, 1] as const;
 
 type DirectoryTab = 'suppliers' | 'customers' | 'all';
 
+const TIER_BADGE_STYLES: Record<ValueChainTier, string> = {
+  gold: 'border-nm-green/40 bg-nm-green/10 text-nm-green',
+  silver: 'border-nm-blue/40 bg-nm-blue/10 text-nm-blue',
+  bronze: 'border-nm-amber/35 bg-nm-amber/10 text-nm-amber',
+};
+
 const COUNTRY_BADGE_STYLES: Record<string, string> = {
   IN: 'border-nm-green/35 bg-nm-green/10 text-nm-green',
   US: 'border-nm-blue/35 bg-nm-blue/10 text-nm-blue',
   CN: 'border-nm-amber/35 bg-nm-amber/10 text-nm-amber',
   TW: 'border-nm-red/35 bg-nm-red/10 text-nm-red',
+  KR: 'border-indigo-400/35 bg-indigo-400/10 text-indigo-300',
+  NL: 'border-orange-400/35 bg-orange-400/10 text-orange-300',
+  CA: 'border-rose-400/35 bg-rose-400/10 text-rose-300',
+  AU: 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300',
+  BR: 'border-lime-400/35 bg-lime-400/10 text-lime-300',
+  ZA: 'border-teal-400/35 bg-teal-400/10 text-teal-300',
   EU: 'border-sky-400/35 bg-sky-400/10 text-sky-300',
   GB: 'border-indigo-400/35 bg-indigo-400/10 text-indigo-300',
   UK: 'border-indigo-400/35 bg-indigo-400/10 text-indigo-300',
@@ -145,6 +157,60 @@ function CountryFlagIcon({
           <circle cx="10.5" cy="7.5" r="4.2" fill="#BC002D" />
         </svg>
       );
+    case 'KR':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#FFFFFF" />
+          <circle cx="10.5" cy="7.5" r="3.4" fill="#CD2E3A" />
+          <path d="M7.1 7.5 A3.4 3.4 0 0 0 13.9 7.5 A1.7 1.7 0 0 1 10.5 7.5 A1.7 1.7 0 0 0 7.1 7.5 Z" fill="#0047A0" />
+        </svg>
+      );
+    case 'NL':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="5" y="0" fill="#AE1C28" />
+          <rect width="21" height="5" y="5" fill="#FFFFFF" />
+          <rect width="21" height="5" y="10" fill="#21468B" />
+        </svg>
+      );
+    case 'CA':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="5" height="15" x="0" fill="#D52B1E" />
+          <rect width="11" height="15" x="5" fill="#FFFFFF" />
+          <rect width="5" height="15" x="16" fill="#D52B1E" />
+          <path d="M10.5 4 L11.6 6.8 L14 6.5 L12 8.4 L12.5 10.6 L10.5 9.6 L8.5 10.6 L9 8.4 L7 6.5 L9.4 6.8 Z" fill="#D52B1E" />
+        </svg>
+      );
+    case 'AU':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#00008B" />
+          <rect width="9" height="7" fill="#012169" />
+          <path d="M0 0 L9 7 M9 0 L0 7" stroke="#FFFFFF" strokeWidth="1.2" />
+          <path d="M4.5 0 V7 M0 3.5 H9" stroke="#C8102E" strokeWidth="1.3" />
+          <circle cx="15.5" cy="5.2" r="0.9" fill="#FFFFFF" />
+          <circle cx="17.8" cy="8" r="0.8" fill="#FFFFFF" />
+          <circle cx="15" cy="11.2" r="0.95" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'BR':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="15" fill="#009B3A" />
+          <polygon points="10.5,2 19,7.5 10.5,13 2,7.5" fill="#FEDF00" />
+          <circle cx="10.5" cy="7.5" r="2.7" fill="#002776" />
+        </svg>
+      );
+    case 'ZA':
+      return (
+        <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
+          <rect width="21" height="7.5" y="0" fill="#E03C31" />
+          <rect width="21" height="7.5" y="7.5" fill="#001489" />
+          <path d="M0 0 L9 7.5 L0 15" fill="#000000" stroke="#FFB81C" strokeWidth="1" />
+          <path d="M0 1 L8 7.5 L0 14 M8 7.5 H21" fill="none" stroke="#007749" strokeWidth="2.8" />
+        </svg>
+      );
     case 'EU':
       return (
         <svg viewBox="0 0 21 15" width="14" height="10" className={baseCls} aria-hidden="true">
@@ -188,14 +254,29 @@ const SUBSTITUTABILITY_STYLES: Record<SubstitutabilityLevel, string> = {
 const RELATIONSHIP_STYLES: Record<RelationshipType, string> = {
   'Sole-Source': 'border-nm-amber/35 bg-nm-amber/10 text-nm-amber',
   'OEM Partner': 'border-nm-amber/35 bg-nm-amber/10 text-nm-amber',
+  'Foundry Partner': 'border-nm-red/35 bg-nm-red/10 text-rose-300',
+  'Assembly Partner': 'border-sky-400/35 bg-sky-400/10 text-sky-300',
+  'Memory Partner': 'border-indigo-400/35 bg-indigo-400/10 text-indigo-300',
+  'Cloud Partner': 'border-nm-blue/35 bg-nm-blue/10 text-nm-blue',
   'Strategic Supplier': 'border-nm-blue/30 bg-nm-blue/10 text-nm-blue',
   'Joint Venture': 'border-purple-400/35 bg-purple-400/10 text-purple-300',
   'Strategic Partner': 'border-nm-blue/30 bg-nm-blue/10 text-nm-blue',
   Contract: 'border-slate-600/60 bg-slate-800/70 text-slate-300',
   Segment: 'border-nm-green/30 bg-nm-green/10 text-nm-green',
   'Export Market': 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300',
+  'Customer Channel': 'border-nm-green/30 bg-nm-green/10 text-nm-green',
+  'Input Category': 'border-slate-600/60 bg-slate-800/70 text-slate-300',
+  'Revenue Channel': 'border-nm-green/30 bg-nm-green/10 text-nm-green',
   Ecosystem: 'border-indigo-400/30 bg-indigo-400/10 text-indigo-300',
 };
+
+function displayRelationshipLabel(node: SupplyChainNode): string | null {
+  // Never display redundant 'Sole-Source' + 'Single-Source' badges side-by-side
+  if (node.relationshipType === 'Sole-Source' && node.substitutability === 'Single-Source') {
+    return node.category || 'Critical Partner';
+  }
+  return node.relationshipType;
+}
 
 function nodeHref(node: SupplyChainNode): string | null {
   if (!node.ticker) return null;
@@ -207,14 +288,40 @@ function nodeHref(node: SupplyChainNode): string | null {
 export function SupplyChainExplorer({
   symbol,
   companyName,
+  sector,
+  industry,
+  macroSector,
+  basicIndustry,
+  country,
+  description,
   fallbackPriceLabel,
 }: {
   symbol: string;
   companyName: string;
+  sector?: string | null;
+  industry?: string | null;
+  macroSector?: string | null;
+  basicIndustry?: string | null;
+  country?: string | null;
+  description?: string | null;
   fallbackPriceLabel?: string | null;
 }) {
   const reducedMotion = useNmReducedMotion();
-  const profile = useMemo(() => getSupplyChainForSymbol(symbol), [symbol]);
+  const resolved = useMemo(
+    () =>
+      getValueChainForStock({
+        symbol,
+        companyName,
+        sector,
+        industry,
+        macroSector,
+        basicIndustry,
+        country,
+        description,
+      }),
+    [symbol, companyName, sector, industry, macroSector, basicIndustry, country, description]
+  );
+  const profile = resolved.profile;
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -331,43 +438,9 @@ export function SupplyChainExplorer({
   }, [directoryTab, suppliers, customers]);
 
   const concentration = useMemo(
-    () => (profile ? computeConcentrationBadge(profile) : null),
+    () => computeConcentrationBadge(profile),
     [profile]
   );
-
-  if (!profile || !concentration) {
-    const starter = getCuratedSupplyChainSymbols();
-    return (
-      <section
-        aria-label="Supply chain coverage expanding"
-        className="rounded-md border border-nm-border-subtle bg-nm-bg-card p-6 md:p-8 text-center space-y-3"
-      >
-        <div className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-full border border-nm-border-subtle bg-nm-bg-secondary text-nm-blue">
-          <Network className="h-5 w-5" />
-        </div>
-        <div className="space-y-1">
-          <h2 className="text-base font-semibold text-nm-text-primary">
-            Value Chain — Coverage expanding
-          </h2>
-          <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-400">
-            We only map verified suppliers, partners, and customer segments sourced from public Annual Reports or 10-K filings. {companyName} ({symbol.toUpperCase()}) is queued for future disclosure curation.
-          </p>
-        </div>
-        <div className="pt-2 flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
-          <span className="text-slate-400 mr-1">Currently mapped:</span>
-          {starter.map((sym) => (
-            <Link
-              key={sym}
-              to={sym === 'AAPL' ? '/global/stocks/AAPL' : `/stocks/${sym}`}
-              className="rounded border border-nm-border bg-nm-bg-secondary px-2.5 py-1 font-mono text-nm-blue hover:border-nm-blue/60 transition-colors active:scale-[0.98]"
-            >
-              {sym}
-            </Link>
-          ))}
-        </div>
-      </section>
-    );
-  }
 
   const activeId = hoveredId ?? selectedId;
   const activeNode =
@@ -466,12 +539,32 @@ export function SupplyChainExplorer({
               <Network className="h-4 w-4 text-nm-green shrink-0" />
               <span>Value Chain Explorer</span>
             </h2>
-            <span className="rounded border border-nm-border-subtle bg-nm-bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-slate-300 tabular-nums whitespace-nowrap">
-              {profile.reportingPeriod} Disclosures
+            <span
+              title={resolved.tierDescription}
+              className={cn(
+                'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums whitespace-nowrap',
+                TIER_BADGE_STYLES[resolved.tier]
+              )}
+            >
+              <span
+                className={cn(
+                  'h-1.5 w-1.5 rounded-full shrink-0',
+                  resolved.tier === 'gold'
+                    ? 'bg-nm-green'
+                    : resolved.tier === 'silver'
+                      ? 'bg-nm-blue'
+                      : 'bg-nm-amber'
+                )}
+              />
+              <span>{resolved.tierShortLabel}</span>
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Verified upstream partners and revenue channels for {profile.companyName}. Click any node to inspect details below.
+            {resolved.tier === 'bronze'
+              ? `Modeled ${profile.sectorLabel} inputs and revenue channels for ${profile.companyName} (${profile.country}). Generic industry categories are shown rather than named vendor contracts.`
+              : resolved.tier === 'silver'
+                ? `Filing-extracted dependencies for ${profile.companyName}. Every edge includes a verbatim source quote.`
+                : `Verified upstream partners and revenue channels for ${profile.companyName}. Click any node to inspect details below.`}
           </p>
         </div>
 
@@ -943,9 +1036,11 @@ export function SupplyChainExplorer({
       {/* Subtle Jump Link to Full Directory */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 min-w-0">
         <span className="min-w-0">
-          {hasHiddenGraphPartners
-            ? `Showing ${totalGraphNodes} primary nodes on flow graph · Full breakdown includes ${allNodes.length} verified partners`
-            : `All ${allNodes.length} verified partners shown on flow graph`}
+          {resolved.tier === 'bronze'
+            ? `Showing ${allNodes.length} modeled industry categories · ${profile.sectorLabel} blueprint`
+            : hasHiddenGraphPartners
+              ? `Showing ${totalGraphNodes} primary nodes on flow graph · Full breakdown includes ${allNodes.length} verified partners`
+              : `All ${allNodes.length} verified partners shown on flow graph`}
         </span>
         <button
           type="button"
@@ -1086,7 +1181,7 @@ export function SupplyChainExplorer({
                             RELATIONSHIP_STYLES[node.relationshipType]
                           )}
                         >
-                          {node.relationshipType}
+                          {displayRelationshipLabel(node)}
                         </span>
 
                         <span
@@ -1157,9 +1252,28 @@ export function SupplyChainExplorer({
 
                         <p className="text-[11px] leading-relaxed text-slate-400">{node.note}</p>
 
+                        {node.sourceQuote && (
+                          <blockquote className="rounded border border-nm-blue/25 bg-nm-blue/5 px-2.5 py-2 text-[11px] italic leading-relaxed text-slate-300">
+                            “{node.sourceQuote}”
+                          </blockquote>
+                        )}
+
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-nm-border-subtle/70">
                           <div className="font-mono text-[10px] text-slate-400 tabular-nums">
                             Source: <span className="text-slate-300">{node.source}</span> · {node.period}
+                            {node.filingUrl && (
+                              <>
+                                {' · '}
+                                <a
+                                  href={node.filingUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-nm-blue hover:underline"
+                                >
+                                  View filing ↗
+                                </a>
+                              </>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">

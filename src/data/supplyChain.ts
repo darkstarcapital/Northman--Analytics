@@ -12,17 +12,27 @@
  *   country route exists.
  */
 
+import { US_CURATED_SUPPLY_CHAINS } from './supplyChainUs.ts';
+
+export type ValueChainTier = 'gold' | 'silver' | 'bronze';
 export type SupplyChainRole = 'supplier' | 'customer';
 export type ExposureBasis = 'disclosed_exact' | 'disclosed_segment' | 'qualitative';
 export type RelationshipType =
   | 'Sole-Source'
   | 'OEM Partner'
+  | 'Foundry Partner'
+  | 'Assembly Partner'
+  | 'Memory Partner'
+  | 'Cloud Partner'
   | 'Strategic Supplier'
   | 'Joint Venture'
   | 'Strategic Partner'
   | 'Contract'
   | 'Segment'
   | 'Export Market'
+  | 'Customer Channel'
+  | 'Input Category'
+  | 'Revenue Channel'
   | 'Ecosystem';
 export type SubstitutabilityLevel =
   | 'Single-Source'
@@ -49,6 +59,10 @@ export interface SupplyChainNode {
   source: string;
   period: string;
   note: string;
+  /** Required on Silver (filing-extracted) edges to prevent hallucinated partners */
+  sourceQuote?: string;
+  /** SEC EDGAR / NSE / BSE public filing URL when available */
+  filingUrl?: string;
 }
 
 export interface CountryRiskVector {
@@ -84,6 +98,10 @@ export interface SupplyChainProfile {
   companyName: string;
   country: string;
   sectorLabel: string;
+  tier?: ValueChainTier;
+  tierBadgeLabel?: string;
+  blueprintId?: string;
+  matchReason?: string;
   primarySource: string;
   reportingPeriod: string;
   summaryNote: string;
@@ -99,7 +117,7 @@ export interface ConcentrationAssessment {
   tone: 'caution' | 'neutral' | 'positive';
 }
 
-export const CURATED_SUPPLY_CHAINS: Record<string, SupplyChainProfile> = {
+const INDIA_CURATED_SUPPLY_CHAINS: Record<string, SupplyChainProfile> = {
   // =========================================================================
   // 1. HAL — Hindustan Aeronautics Ltd (India, Aerospace & Defense)
   // =========================================================================
@@ -1592,412 +1610,20 @@ export const CURATED_SUPPLY_CHAINS: Record<string, SupplyChainProfile> = {
     ],
   },
 
-  // =========================================================================
-  // 5. AAPL — Apple Inc. (United States, Consumer Technology)
-  // =========================================================================
-  AAPL: {
-    symbol: 'AAPL',
-    companyName: 'Apple Inc.',
-    country: 'United States',
-    sectorLabel: 'Consumer Technology',
-    primarySource: 'Apple Inc. FY25 Form 10-K (SEC) & Supplier Disclosures',
-    reportingPeriod: 'FY25',
-    summaryNote:
-      'Custom silicon and precision hardware depend on East Asian foundries and assembly hubs transitioning toward China+1 (India/Vietnam). Revenue shares reflect publicly reported Form 10-K geographic segments; exact individual supplier spend % is not disclosed.',
-    nodes: [
-      // Upstream Suppliers (8)
-      {
-        id: 'aapl-sup-tsmc',
-        name: 'TSMC (Taiwan Semiconductor)',
-        ticker: 'TSM',
-        isGlobal: true,
-        country: 'Taiwan',
-        countryCode: 'TW',
-        role: 'supplier',
-        category: 'Silicon Foundry',
-        relationshipType: 'Strategic Supplier',
-        whatIsTraded: 'Leading-edge 3nm/2nm A-series (iPhone) and M-series (Mac/iPad) custom silicon wafers.',
-        substitutability: 'Single-Source',
-        impactLine: 'If disrupted → Halts flagship iPhone, Mac & iPad chip production globally.',
-        exposurePct: null,
-        exposureLabel: 'Critical Sole Foundry',
-        basis: 'qualitative',
-        primaryGraph: true,
-        source: 'Apple Supplier List / FY25 10-K Risk Factors',
-        period: 'FY25',
-        note: 'No alternative foundry matches leading-node volume/yield at Apple scale near-term.',
-      },
-      {
-        id: 'aapl-sup-foxconn',
-        name: 'Hon Hai / Foxconn (China & Global)',
-        country: 'China',
-        countryCode: 'CN',
-        role: 'supplier',
-        category: 'Final Assembly',
-        relationshipType: 'Strategic Partner',
-        whatIsTraded: 'Final assembly, testing, and precision enclosures for iPhone, iPad, and Mac.',
-        substitutability: 'Dual-Source',
-        impactLine: 'If halted → Severe quarterly iPhone launch & holiday shipment bottlenecks.',
-        exposurePct: null,
-        exposureLabel: 'Primary Assembly Hub',
-        basis: 'qualitative',
-        primaryGraph: true,
-        source: 'Apple FY25 10-K / Supplier List',
-        period: 'FY25',
-        note: 'Still the dominant assembly hub, though supplemented by Luxshare, Pegatron & India EMS.',
-      },
-      {
-        id: 'aapl-sup-india-ems',
-        name: 'India EMS Assembly (Tata Electronics / Foxconn India)',
-        country: 'India',
-        countryCode: 'IN',
-        role: 'supplier',
-        category: 'Assembly Diversification',
-        relationshipType: 'Strategic Partner',
-        whatIsTraded: 'iPhone final assembly, precision metal casings, and export logistics to US/EU markets.',
-        substitutability: 'Dual-Source',
-        impactLine: 'If slowed → Delays tariff-diversification timeline away from Mainland China.',
-        exposurePct: null,
-        exposureLabel: 'Growing China+1 Hub',
-        basis: 'qualitative',
-        primaryGraph: true,
-        source: 'Public Manufacturing Disclosures',
-        period: 'FY25',
-        note: 'Expanding rapidly in Tamil Nadu & Karnataka to serve domestic and US export demand.',
-      },
-      {
-        id: 'aapl-sup-qcom',
-        name: 'Qualcomm',
-        ticker: 'QCOM',
-        isGlobal: true,
-        country: 'United States',
-        countryCode: 'US',
-        role: 'supplier',
-        category: 'Modems & RF',
-        relationshipType: 'Contract',
-        whatIsTraded: '5G cellular modem-RF systems supplied under multi-year agreement (gradual in-house transition).',
-        substitutability: 'Dual-Source',
-        impactLine: 'If disputed → Impacts cellular connectivity roadmap on non-in-house modem SKUs.',
-        exposurePct: null,
-        exposureLabel: '5G Modem Agreement',
-        basis: 'qualitative',
-        primaryGraph: true,
-        source: 'Apple / Qualcomm Public SEC Filings',
-        period: 'FY25',
-        note: 'Apple continues scaling its own internal cellular modem silicon over multi-year cycles.',
-      },
-      {
-        id: 'aapl-sup-brcm',
-        name: 'Broadcom',
-        ticker: 'AVGO',
-        isGlobal: true,
-        country: 'United States',
-        countryCode: 'US',
-        role: 'supplier',
-        category: 'RF & Wireless',
-        relationshipType: 'Contract',
-        whatIsTraded: 'Wi-Fi/Bluetooth combo chips and FBAR radio-frequency filters.',
-        substitutability: 'Single-Source',
-        impactLine: 'If constrained → Delays wireless connectivity component builds.',
-        exposurePct: null,
-        exposureLabel: 'Multi-Year RF Deal',
-        basis: 'qualitative',
-        primaryGraph: true,
-        source: 'Public SEC Supply Agreements',
-        period: 'FY25',
-        note: 'Multi-billion-dollar multi-year US-fabricated RF component agreement.',
-      },
-      {
-        id: 'aapl-sup-sony',
-        name: 'Sony Semiconductor Solutions',
-        country: 'Japan',
-        countryCode: 'JP',
-        role: 'supplier',
-        category: 'Camera Sensors',
-        relationshipType: 'Strategic Supplier',
-        whatIsTraded: 'Advanced CMOS image sensors powering Pro-line iPhone camera systems.',
-        substitutability: 'Single-Source',
-        impactLine: 'If delayed → Constrains high-margin Pro model camera module shipments.',
-        exposurePct: null,
-        exposureLabel: 'Key Sensor Partner',
-        basis: 'qualitative',
-        primaryGraph: false,
-        source: 'Apple Public Supplier Disclosures',
-        period: 'FY25',
-        note: 'Industry-leading mobile camera sensor partner.',
-      },
-      {
-        id: 'aapl-sup-corning',
-        name: 'Corning Inc.',
-        country: 'United States',
-        countryCode: 'US',
-        role: 'supplier',
-        category: 'Glass & Materials',
-        relationshipType: 'Strategic Partner',
-        whatIsTraded: 'Ceramic Shield front cover glass and precision optical glass substrates.',
-        substitutability: 'Single-Source',
-        impactLine: 'If interrupted → Bottlenecks iPhone display cover-glass supply.',
-        exposurePct: null,
-        exposureLabel: 'US Glass Partner',
-        basis: 'qualitative',
-        primaryGraph: false,
-        source: 'Apple Advanced Manufacturing Fund',
-        period: 'FY25',
-        note: 'Backed by multi-hundred-million-dollar US manufacturing investments.',
-      },
-      {
-        id: 'aapl-sup-memory',
-        name: 'Samsung Display / SK Hynix / Micron',
-        country: 'Global',
-        countryCode: 'GL',
-        role: 'supplier',
-        category: 'OLED & Memory',
-        relationshipType: 'Strategic Partner',
-        whatIsTraded: 'LTPO OLED displays, DRAM, and NAND flash memory modules.',
-        substitutability: 'Dual-Source',
-        impactLine: 'If memory prices surge → Modestly compresses gross hardware margins.',
-        exposurePct: null,
-        exposureLabel: 'Multi-Vendor Tech',
-        basis: 'qualitative',
-        primaryGraph: true,
-        source: 'Apple Supplier List',
-        period: 'FY25',
-        note: 'Multiple qualified suppliers across South Korea, Japan, and the US buffer supply risk.',
-      },
-
-      // Downstream Customers / Segments (5)
-      {
-        id: 'aapl-cus-americas',
-        name: 'Americas Segment',
-        country: 'United States',
-        countryCode: 'US',
-        role: 'customer',
-        category: 'Geography',
-        relationshipType: 'Segment',
-        whatIsTraded: 'iPhone, Mac, iPad, Wearables, and high-margin recurring Services (App Store/iCloud/Pay).',
-        substitutability: 'Diversified / Commodity',
-        impactLine: 'If US consumer demand cools → Largest impact on revenue and Services growth.',
-        exposurePct: 43,
-        exposureLabel: '~43% Revenue',
-        basis: 'disclosed_exact',
-        primaryGraph: true,
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-        note: 'Largest geographic operating segment anchored by US carrier & direct retail channels.',
-      },
-      {
-        id: 'aapl-cus-eu',
-        name: 'Europe (incl. India, Middle East & Africa)',
-        country: 'European Union',
-        countryCode: 'EU',
-        role: 'customer',
-        category: 'Geography',
-        relationshipType: 'Segment',
-        whatIsTraded: 'Hardware sales & Services across EU, UK, India (growing fast), and MEA.',
-        substitutability: 'Diversified / Commodity',
-        impactLine: 'If EU DMA rules tighten → Pressures App Store fee take-rates in Europe.',
-        exposurePct: 26,
-        exposureLabel: '~26% Revenue',
-        basis: 'disclosed_exact',
-        primaryGraph: true,
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-        note: 'Note: Apple’s 10-K reports India sales within the Europe operating segment.',
-      },
-      {
-        id: 'aapl-cus-china',
-        name: 'Greater China Segment',
-        country: 'China',
-        countryCode: 'CN',
-        role: 'customer',
-        category: 'Geography',
-        relationshipType: 'Segment',
-        whatIsTraded: 'iPhone, Mac, iPad & localized Services across Mainland China, HK & Taiwan.',
-        substitutability: 'Diversified / Commodity',
-        impactLine: 'If local competition rises → Directly tests global unit share & margin growth.',
-        exposurePct: 16,
-        exposureLabel: '~16% Revenue',
-        basis: 'disclosed_exact',
-        primaryGraph: true,
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-        note: 'Faces vigorous domestic smartphone competition and macro/tariff headwinds.',
-      },
-      {
-        id: 'aapl-cus-jp',
-        name: 'Japan Segment',
-        country: 'Japan',
-        countryCode: 'JP',
-        role: 'customer',
-        category: 'Geography',
-        relationshipType: 'Segment',
-        whatIsTraded: 'Strong iPhone market share & recurring digital Services.',
-        substitutability: 'Diversified / Commodity',
-        impactLine: 'If Yen weakens sharply → Hurts USD-translated revenue from Japan.',
-        exposurePct: 6.5,
-        exposureLabel: '~6.5% Revenue',
-        basis: 'disclosed_exact',
-        primaryGraph: true,
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-        note: 'High brand loyalty market with significant FX sensitivity to USD/JPY.',
-      },
-      {
-        id: 'aapl-cus-apac',
-        name: 'Rest of Asia Pacific',
-        country: 'Global',
-        countryCode: 'GL',
-        role: 'customer',
-        category: 'Geography',
-        relationshipType: 'Segment',
-        whatIsTraded: 'Hardware & Services across Australia, South Korea, and Southeast Asia.',
-        substitutability: 'Diversified / Commodity',
-        impactLine: 'If softer → Modest impact relative to Americas and Europe.',
-        exposurePct: 8.5,
-        exposureLabel: '~8.5% Revenue',
-        basis: 'disclosed_exact',
-        primaryGraph: true,
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-        note: 'Expanding retail presence across Southeast Asia.',
-      },
-    ],
-    countryRisks: [
-      {
-        countryCode: 'TW',
-        countryName: 'Taiwan',
-        flag: '🇹🇼',
-        severity: 'High',
-        whyExposed: [
-          'Sole-source leading-edge chip fabrication via TSMC produces nearly all flagship A-series and M-series processors.',
-        ],
-        riskVectors: [
-          { label: 'Policy / Tariff / Export Control', level: 'High', note: 'Cross-strait geopolitical tension represents a tail risk for global silicon supply.' },
-          { label: 'FX / Currency', level: 'Low', note: 'Contracts are predominantly settled in USD.' },
-          { label: 'Delivery / Chokepoint', level: 'High', note: 'Zero near-term foundry substitute at equivalent 3nm/2nm yields and scale.' },
-        ],
-        mitigation: 'Diversifying select leading-node wafer orders to TSMC’s new Arizona (US) fabs over coming years.',
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-      },
-      {
-        countryCode: 'CN',
-        countryName: 'China',
-        flag: '🇨🇳',
-        severity: 'High',
-        economiaSlug: 'china',
-        whyExposed: [
-          'Generates ~16% of global revenue while remaining a primary hub for final hardware assembly.',
-        ],
-        riskVectors: [
-          { label: 'Policy / Tariff / Export Control', level: 'High', note: 'US–China tariffs or reciprocal trade restrictions directly affect landed hardware costs.' },
-          { label: 'FX / Currency', level: 'Moderate', note: 'CNY fluctuations influence local pricing competitiveness.' },
-          { label: 'Delivery / Chokepoint', level: 'Moderate', note: 'Concentrated manufacturing parks remain sensitive to regional disruptions.' },
-        ],
-        mitigation: 'Scaling China+1 assembly hubs in India and Vietnam for US-bound iPhones, AirPods, and Macs.',
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-      },
-      {
-        countryCode: 'IN',
-        countryName: 'India',
-        flag: '🇮🇳',
-        severity: 'Low',
-        economiaSlug: 'india',
-        whyExposed: [
-          'Rapidly scaling iPhone assembly hub and fast-growing consumer market (reported inside Europe segment).',
-        ],
-        riskVectors: [
-          { label: 'Policy / Tariff / Export Control', level: 'Low', note: 'Supported by India PLI electronics manufacturing incentives.' },
-          { label: 'FX / Currency', level: 'Low', note: 'Export-focused assembly largely offsets local INR cost base.' },
-          { label: 'Delivery / Chokepoint', level: 'Low', note: 'Reduces overall portfolio dependence on single-country assembly.' },
-        ],
-        mitigation: 'Dual-partner expansion via Foxconn India and Tata Electronics.',
-        source: 'Public Manufacturing Disclosures',
-        period: 'FY25',
-      },
-      {
-        countryCode: 'US',
-        countryName: 'United States',
-        flag: '🇺🇸',
-        severity: 'Moderate',
-        economiaSlug: 'united-states',
-        whyExposed: [
-          '~43% of sales plus key RF/modem/glass suppliers (Qualcomm, Broadcom, Corning) and antitrust scrutiny.',
-        ],
-        riskVectors: [
-          { label: 'Policy / Tariff / Export Control', level: 'Moderate', note: 'DOJ antitrust litigation and tariff policy on imported electronics.' },
-          { label: 'FX / Currency', level: 'Low', note: 'Functional reporting currency is USD.' },
-          { label: 'Delivery / Chokepoint', level: 'Low', note: 'Strong multi-year supplier agreements in place.' },
-        ],
-        mitigation: 'US manufacturing investment commitments & steady in-house silicon transition.',
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-      },
-      {
-        countryCode: 'EU',
-        countryName: 'European Union',
-        flag: '🇪🇺',
-        severity: 'Moderate',
-        whyExposed: [
-          '~26% segment revenue share (incl. India & MEA) subject to EU Digital Markets Act (DMA).',
-        ],
-        riskVectors: [
-          { label: 'Policy / Tariff / Export Control', level: 'Moderate', note: 'DMA interoperability and App Store fee rules affect Services take-rate.' },
-          { label: 'FX / Currency', level: 'Moderate', note: 'EUR fluctuations translate into USD revenue variance.' },
-          { label: 'Delivery / Chokepoint', level: 'Low', note: 'Distributed logistics and fulfillment hubs.' },
-        ],
-        mitigation: 'Active FX hedging program and revised EU Services fee structure.',
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-      },
-      {
-        countryCode: 'JP',
-        countryName: 'Japan',
-        flag: '🇯🇵',
-        severity: 'Low',
-        economiaSlug: 'japan',
-        whyExposed: [
-          '~6.5% revenue share and sole-source Sony CMOS image sensor supply for Pro camera modules.',
-        ],
-        riskVectors: [
-          { label: 'Policy / Tariff / Export Control', level: 'Low', note: 'Stable US–Japan tech trade alignment.' },
-          { label: 'FX / Currency', level: 'Moderate', note: 'USD/JPY volatility affects retail hardware affordability in Japan.' },
-          { label: 'Delivery / Chokepoint', level: 'Moderate', note: 'High-end camera sensors rely heavily on Sony fabs.' },
-        ],
-        mitigation: 'Multi-year sensor capacity commitments and FX hedging.',
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-      },
-    ],
-    signals: [
-      {
-        category: 'Margins',
-        headline: 'Services lift gross margins',
-        detail: 'High-margin recurring Services offset component cost shifts and hardware replacement lengthening.',
-        tone: 'positive',
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-      },
-      {
-        category: 'Guidance',
-        headline: 'China+1 & India scale-up',
-        detail: 'Multi-year shift ramps India and Vietnam assembly while adding US leading-node silicon capacity.',
-        tone: 'neutral',
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-      },
-      {
-        category: 'Risks',
-        headline: 'Taiwan silicon & tariffs',
-        detail: 'Sole-source TSMC fabrication and US–China tariff risk remain core structural watch items.',
-        tone: 'caution',
-        source: 'Apple FY25 Form 10-K',
-        period: 'FY25',
-      },
-    ],
-  },
 };
+
+export const CURATED_SUPPLY_CHAINS: Record<string, SupplyChainProfile> = {
+  ...INDIA_CURATED_SUPPLY_CHAINS,
+  ...US_CURATED_SUPPLY_CHAINS,
+};
+
+export function getCuratedIndiaSymbols(): string[] {
+  return Object.keys(INDIA_CURATED_SUPPLY_CHAINS);
+}
+
+export function getCuratedUsSymbols(): string[] {
+  return Object.keys(US_CURATED_SUPPLY_CHAINS);
+}
 
 export function getSupplyChainForSymbol(symbol: string): SupplyChainProfile | null {
   if (!symbol) return null;

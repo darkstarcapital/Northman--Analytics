@@ -660,6 +660,11 @@ export function StockResearchProfileView({
           <SupplyChainExplorer
             symbol={security.primarySymbol}
             companyName={security.name}
+            sector={security.sector}
+            industry={security.industry}
+            macroSector={security.macroSector}
+            basicIndustry={security.basicIndustry}
+            country="India"
             fallbackPriceLabel={
               marketMetrics.price !== null ? formatINR(marketMetrics.price, 2, numFmt) : null
             }

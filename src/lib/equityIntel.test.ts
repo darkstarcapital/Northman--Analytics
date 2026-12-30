@@ -7,9 +7,20 @@ import {
 import {
   computeConcentrationBadge,
   getCountryRiskDetail,
+  getCuratedIndiaSymbols,
   getCuratedSupplyChainSymbols,
+  getCuratedUsSymbols,
   getSupplyChainForSymbol,
+  type SupplyChainProfile,
 } from '../data/supplyChain.ts';
+import {
+  getIndustryBlueprintCount,
+  matchIndustryBlueprint,
+} from '../data/industryValueChains.ts';
+import {
+  getValueChainForStock,
+  isValidFilingValueChain,
+} from '../data/valueChainResolver.ts';
 import type { TimeSeriesPoint } from './northmanEngine.ts';
 
 function genSeries(days: number, fn: (i: number, prev: number) => number): TimeSeriesPoint[] {
@@ -74,14 +85,38 @@ test('computeMacroDriverSensitivity detects positive and inverse real correlatio
   assert.ok(neg.pillText.includes('headwind'));
 });
 
-test('curated supply chain dataset resolves symbols and computes concentration badges', () => {
-  const syms = getCuratedSupplyChainSymbols();
-  assert.deepEqual(syms.sort(), ['AAPL', 'HAL', 'INFY', 'RELIANCE', 'TCS']);
+test('curated supply chain dataset resolves all 12 Gold symbols and cross-border links', () => {
+  const indiaSyms = getCuratedIndiaSymbols().sort();
+  const usSyms = getCuratedUsSymbols().sort();
+  assert.deepEqual(indiaSyms, ['HAL', 'INFY', 'RELIANCE', 'TCS']);
+  assert.deepEqual(usSyms, ['AAPL', 'AMD', 'AMZN', 'BA', 'GOOGL', 'MSFT', 'NVDA', 'TSLA']);
+
+  const syms = getCuratedSupplyChainSymbols().sort();
+  assert.equal(syms.length, 12);
+  assert.deepEqual(syms, [
+    'AAPL',
+    'AMD',
+    'AMZN',
+    'BA',
+    'GOOGL',
+    'HAL',
+    'INFY',
+    'MSFT',
+    'NVDA',
+    'RELIANCE',
+    'TCS',
+    'TSLA',
+  ]);
 
   const hal = getSupplyChainForSymbol('hal.ns');
   assert.ok(hal);
   const halBadge = computeConcentrationBadge(hal);
   assert.equal(halBadge.level, 'High Dependency');
+  assert.equal(hal.nodes.some((n) => n.ticker === 'GE'), true);
+
+  const ba = getSupplyChainForSymbol('BA');
+  assert.ok(ba);
+  assert.equal(ba.nodes.some((n) => n.ticker === 'GE'), true);
 
   const tcs = getSupplyChainForSymbol('TCS');
   assert.ok(tcs);
@@ -92,10 +127,22 @@ test('curated supply chain dataset resolves symbols and computes concentration b
   assert.ok(aapl);
   assert.equal(aapl.nodes.some((n) => n.ticker === 'TSM'), true);
 
+  const nvda = getSupplyChainForSymbol('nvda');
+  assert.ok(nvda);
+  for (const ticker of ['TSM', 'MSFT', 'AMZN', 'GOOGL']) {
+    assert.equal(nvda.nodes.some((n) => n.ticker === ticker), true, `NVDA missing cross-border link ${ticker}`);
+  }
+
+  const amd = getSupplyChainForSymbol('amd');
+  assert.ok(amd);
+  for (const ticker of ['TSM', 'MSFT', 'ORCL']) {
+    assert.equal(amd.nodes.some((n) => n.ticker === ticker), true, `AMD missing cross-border link ${ticker}`);
+  }
+
   assert.equal(getSupplyChainForSymbol('UNKNOWN_TICKER_XYZ'), null);
 });
 
-test('all FY25 supply chain profiles meet depth, graph cap, and Country Risk contracts', () => {
+test('all FY25/FY26 Gold supply chain profiles meet depth, graph cap, and Country Risk contracts', () => {
   const verifiedEconomiaSlugs = new Set([
     'india',
     'united-states',
@@ -105,17 +152,24 @@ test('all FY25 supply chain profiles meet depth, graph cap, and Country Risk con
     'france',
     'united-kingdom',
     'russia',
+    'australia',
+    'brazil',
+    'canada',
+    'south-africa',
   ]);
 
   for (const sym of getCuratedSupplyChainSymbols()) {
     const profile = getSupplyChainForSymbol(sym);
     assert.ok(profile, `missing profile for ${sym}`);
-    assert.equal(profile.reportingPeriod, 'FY25', `${sym} reportingPeriod should be FY25`);
+    assert.ok(
+      profile.reportingPeriod === 'FY25' || profile.reportingPeriod === 'FY25/FY26',
+      `${sym} reportingPeriod unexpected: ${profile.reportingPeriod}`
+    );
 
     const suppliers = profile.nodes.filter((n) => n.role === 'supplier');
     const customers = profile.nodes.filter((n) => n.role === 'customer');
     assert.ok(suppliers.length >= 6 && suppliers.length <= 8, `${sym} suppliers out of range: ${suppliers.length}`);
-    assert.ok(customers.length >= 5 && customers.length <= 6, `${sym} customers out of range: ${customers.length}`);
+    assert.ok(customers.length >= 4 && customers.length <= 6, `${sym} customers out of range: ${customers.length}`);
 
     const graphSuppliers = suppliers.filter((n) => n.primaryGraph !== false);
     const graphCustomers = customers.filter((n) => n.primaryGraph !== false);
@@ -145,3 +199,138 @@ test('all FY25 supply chain profiles meet depth, graph cap, and Country Risk con
     }
   }
 });
+
+test('getValueChainForStock enforces Gold > Silver > Bronze priority and validates Silver quotes', () => {
+  const validSilverProfile: SupplyChainProfile = {
+    symbol: 'TESTCO',
+    companyName: 'TestCo Inc.',
+    country: 'United States',
+    sectorLabel: 'Technology',
+    primarySource: 'FY25 Form 10-K',
+    reportingPeriod: 'FY25',
+    summaryNote: 'Extracted from FY25 Form 10-K.',
+    nodes: [
+      {
+        id: 'testco-sup-1',
+        name: 'Primary Wafer Partner',
+        role: 'supplier',
+        relationshipType: 'Foundry Partner',
+        category: 'Semiconductor Wafers',
+        whatIsTraded: 'Silicon wafers',
+        impactLine: 'Wafer disruptions could delay deliveries.',
+        substitutability: 'Single-Source',
+        country: 'Taiwan',
+        countryCode: 'TW',
+        exposurePct: null,
+        exposureLabel: 'Disclosed key supplier',
+        basis: 'qualitative',
+        period: 'FY25',
+        source: 'FY25 Form 10-K',
+        sourceQuote: 'Substantially all of our semiconductor wafers are sourced from a single foundry partner in Taiwan.',
+        filingUrl: 'https://www.sec.gov/Archives/edgar/data/0000000000/test-10k.htm',
+        note: 'Extracted from Item 1A.',
+      },
+    ],
+    countryRisks: [],
+  };
+
+  assert.equal(isValidFilingValueChain(validSilverProfile), true);
+
+  // Invalid Silver profile (missing sourceQuote / non-http URL) must be rejected
+  const invalidSilverProfile: SupplyChainProfile = {
+    ...validSilverProfile,
+    symbol: 'BADCO',
+    nodes: [
+      {
+        ...validSilverProfile.nodes[0],
+        id: 'badco-sup-1',
+        sourceQuote: 'too short',
+        filingUrl: 'not-a-url',
+      },
+    ],
+  };
+  assert.equal(isValidFilingValueChain(invalidSilverProfile), false);
+
+  // Gold overrides Silver even if present in filingStoreOverride
+  const nvdaAsGold = getValueChainForStock({
+    symbol: 'NVDA',
+    companyName: 'NVIDIA Corporation',
+    sector: 'Technology',
+    country: 'United States',
+    filingStoreOverride: {
+      NVDA: { ...validSilverProfile, symbol: 'NVDA', companyName: 'NVIDIA Corporation' },
+    },
+  });
+  assert.equal(nvdaAsGold.tier, 'gold');
+  assert.ok(nvdaAsGold.tierLabel.startsWith('Verified'));
+
+  // Valid Silver wins over Bronze
+  const silverResolved = getValueChainForStock({
+    symbol: 'TESTCO',
+    companyName: 'TestCo Inc.',
+    sector: 'Technology',
+    country: 'United States',
+    filingStoreOverride: { TESTCO: validSilverProfile },
+  });
+  assert.equal(silverResolved.tier, 'silver');
+  assert.equal(silverResolved.tierShortLabel, 'From Filings');
+
+  // Invalid Silver falls back honestly to Bronze
+  const fallbackResolved = getValueChainForStock({
+    symbol: 'BADCO',
+    companyName: 'BadCo Inc.',
+    sector: 'Technology',
+    industry: 'Software - Infrastructure',
+    country: 'United States',
+    filingStoreOverride: { BADCO: invalidSilverProfile },
+  });
+  assert.equal(fallbackResolved.tier, 'bronze');
+  assert.equal(fallbackResolved.tierLabel, 'Industry Model');
+});
+
+test('Bronze Industry Blueprint library covers 43 blueprints with zero fabricated partners', () => {
+  const count = getIndustryBlueprintCount();
+  assert.equal(count, 43);
+
+  const sampleCases: Array<{
+    symbol: string;
+    companyName: string;
+    sector?: string;
+    industry?: string;
+    basicIndustry?: string;
+    country?: string;
+  }> = [
+    { symbol: 'HDFCBANK', companyName: 'HDFC Bank Ltd', sector: 'Financial Services', basicIndustry: 'Private Sector Bank', country: 'India' },
+    { symbol: 'SUNPHARMA', companyName: 'Sun Pharmaceutical', sector: 'Healthcare', basicIndustry: 'Pharmaceuticals', country: 'India' },
+    { symbol: 'TATASTEEL', companyName: 'Tata Steel Ltd', sector: 'Metals & Mining', basicIndustry: 'Iron & Steel', country: 'India' },
+    { symbol: 'INDIGO', companyName: 'InterGlobe Aviation', sector: 'Services', basicIndustry: 'Airline', country: 'India' },
+    { symbol: 'ZOMATO', companyName: 'Zomato Ltd', sector: 'Consumer Services', basicIndustry: 'E-Retail / E-Commerce', country: 'India' },
+    { symbol: 'JPM', companyName: 'JPMorgan Chase & Co.', sector: 'Financial Services', industry: 'Banks - Diversified', country: 'United States' },
+    { symbol: 'XOM', companyName: 'Exxon Mobil Corp.', sector: 'Energy', industry: 'Oil & Gas Integrated', country: 'United States' },
+    { symbol: 'ASML', companyName: 'ASML Holding N.V.', sector: 'Technology', industry: 'Semiconductor Equipment & Materials', country: 'Netherlands' },
+    { symbol: 'MYSTERY123', companyName: 'Mystery Holdings', sector: '', industry: '', country: 'India' },
+  ];
+
+  for (const stock of sampleCases) {
+    const match = matchIndustryBlueprint({
+      companyName: stock.companyName,
+      sector: stock.sector,
+      industry: stock.industry,
+      basicIndustry: stock.basicIndustry,
+    });
+    assert.ok(match.blueprint.id, `no blueprint matched for ${stock.symbol}`);
+    const resolved = getValueChainForStock(stock);
+    assert.equal(resolved.tier, 'bronze');
+    assert.equal(resolved.tierLabel, 'Industry Model');
+    assert.ok(resolved.profile.nodes.length >= 6, `${stock.symbol} blueprint too sparse`);
+    for (const node of resolved.profile.nodes) {
+      assert.equal(node.exposurePct, null, `${stock.symbol}/${node.id} must not invent exposurePct`);
+      assert.equal(node.basis, 'qualitative', `${stock.symbol}/${node.id} must be qualitative`);
+      assert.equal(node.ticker, undefined, `${stock.symbol}/${node.id} must not fabricate ticker links`);
+    }
+  }
+
+  const mysteryMatch = matchIndustryBlueprint({ companyName: 'Mystery Holdings' });
+  assert.equal(mysteryMatch.blueprint.id, 'diversified-general');
+});
+

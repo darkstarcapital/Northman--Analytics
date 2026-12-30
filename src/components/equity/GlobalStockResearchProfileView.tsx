@@ -419,6 +419,10 @@ export function GlobalStockResearchProfileView({
           <SupplyChainExplorer
             symbol={security.symbol}
             companyName={security.name}
+            sector={security.sector}
+            industry={security.industry || profile.companyProfile.sicDescription}
+            country={security.country || profile.companyProfile.country}
+            description={profile.companyProfile.description}
             fallbackPriceLabel={
               marketMetrics.price !== null
                 ? formatCurrencyAmount(marketMetrics.price, marketMetrics.reportingCurrency, numFmt)
