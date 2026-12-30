@@ -34,10 +34,12 @@ import { ShareholdingPanel } from './ShareholdingPanel';
 import { CorporateActionsPanel } from './CorporateActionsAndOpsPanel';
 import { StockInstitutionalActivityPanel } from '../sharklens/StockInstitutionalActivityPanel';
 import { AskNorthManAiButton } from '../ai/AskNorthManAiButton';
+import { SupplyChainExplorer } from './SupplyChainExplorer';
 import { normalizeSsrPath, useSsrData } from '../../context/SsrDataContext';
 
 type GlobalProfileTab =
   | 'overview'
+  | 'value-chain'
   | 'financials'
   | 'ratios'
   | 'valuation'
@@ -49,6 +51,7 @@ type GlobalProfileTab =
 
 const TABS: { id: GlobalProfileTab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
+  { id: 'value-chain', label: 'Value Chain' },
   { id: 'financials', label: 'Financials' },
   { id: 'ratios', label: 'Ratios' },
   { id: 'valuation', label: 'Valuation' },
@@ -411,6 +414,20 @@ export function GlobalStockResearchProfileView({
       </nav>
 
       {/* Active Tab Content */}
+      {activeTab === 'value-chain' && (
+        <div className="pb-24">
+          <SupplyChainExplorer
+            symbol={security.symbol}
+            companyName={security.name}
+            fallbackPriceLabel={
+              marketMetrics.price !== null
+                ? formatCurrencyAmount(marketMetrics.price, marketMetrics.reportingCurrency, numFmt)
+                : null
+            }
+          />
+        </div>
+      )}
+
       {activeTab === 'overview' && (
         <div className="space-y-5">
           <GlobalStockPriceChart
