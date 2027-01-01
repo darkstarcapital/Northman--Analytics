@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Eye, FolderPlus, Plus, Search, Trash2 } from 'lucide-react';
 import { useTerminalData } from '../hooks/useTerminalData';
+import { isQuoteNewerOrEqual } from '../lib/liveQuotePipeline';
 import {
   fetchGlobalStockResearchProfile,
   fetchStockResearchProfile,
@@ -33,10 +34,11 @@ interface WatchlistRowItem {
   changePercent: number;
   marketCapCr: number;
   hasPrice: boolean;
+  lastUpdated?: string | null;
 }
 
 export function WatchlistPage() {
-  const { allConstituents, workspace } = useTerminalData();
+  const { allConstituents, liveQuotesBySymbol, workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
 
   const [activeGroupId, setActiveGroupId] = useState(
@@ -106,6 +108,7 @@ export function WatchlistPage() {
             changePercent: p.marketMetrics.changePercent ?? 0,
             marketCapCr: p.marketMetrics.marketCapCr ?? 0,
             hasPrice: p.marketMetrics.price !== null,
+            lastUpdated: p.marketMetrics.lastUpdated,
           };
         }
       }
@@ -156,11 +159,24 @@ export function WatchlistPage() {
           hasPrice: true,
         });
       } else if (extraTracked[sym.toUpperCase()]) {
-        rows.push(extraTracked[sym.toUpperCase()]);
+        const row = extraTracked[sym.toUpperCase()];
+        const live = row.currency === 'INR' ? liveQuotesBySymbol[row.symbol.toUpperCase()] : undefined;
+        if (live && isQuoteNewerOrEqual(row.lastUpdated, live)) {
+          rows.push({
+            ...row,
+            price: live.price,
+            priceInr: live.price,
+            changePercent: live.changePercent ?? row.changePercent,
+            hasPrice: true,
+            lastUpdated: live.sourceTimestamp ?? row.lastUpdated,
+          });
+        } else {
+          rows.push(row);
+        }
       }
     }
     return rows;
-  }, [activeGroup, allConstituents, extraTracked]);
+  }, [activeGroup, allConstituents, extraTracked, liveQuotesBySymbol]);
 
   const addCandidates = useMemo(() => {
     const q = stockSearch.trim().toLowerCase();

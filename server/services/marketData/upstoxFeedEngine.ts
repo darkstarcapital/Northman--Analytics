@@ -52,6 +52,8 @@ const PING_INTERVAL_MS = 25_000;
 const PONG_TIMEOUT_MS = 65_000;
 const LEADER_RETRY_DELAY_MS = 15_000;
 const MAX_VIEWER_WS_CLIENTS = 200;
+const BROADCAST_BATCH_SIZE = 250;
+const MAX_BROADCAST_BATCHES_PER_TICK = 4;
 const LOCK_RENEW_INTERVAL_MS = Math.floor(LEADER_LEASE_MS / 3);
 
 export interface UpstoxFeedEngineOptions {
@@ -133,11 +135,13 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
   private totalAvailableEquities = 0;
   private mappedInstrumentsCount = 0;
 
-  // Private admin WebSocket broadcast server (/ws/private/market-data)
+  // Private admin WebSocket broadcast server (/ws/market-data & legacy /ws/private/market-data)
   private privateWss: WebSocketServer | null = null;
   private privateClients = new Set<WebSocket>();
   private privateBroadcastTimer: NodeJS.Timeout | null = null;
   private dirtyBroadcastKeys = new Set<string>();
+  private dirtyBroadcastQueue: string[] = [];
+  private broadcastQuotesEmitted = 0;
 
   constructor(options: UpstoxFeedEngineOptions = {}) {
     this.store = options.store ?? getUpstoxPrivateStore();
@@ -693,9 +697,11 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
           this.invalidMessages += 1;
           continue;
         }
-        this.upsertBoundedQuote(normalized);
-        this.dirtyBroadcastKeys.add(normalized.instrumentKey);
-        accepted += 1;
+        const upsertResult = this.upsertBoundedQuote(normalized);
+        if (upsertResult === 'updated') {
+          this.enqueueDirtyBroadcastKey(normalized.instrumentKey);
+          accepted += 1;
+        }
       }
 
       const elapsedMs = Number(process.hrtime.bigint() - startedNs) / 1e6;
@@ -785,8 +791,13 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
     };
   }
 
-  private upsertBoundedQuote(quote: NormalizedMarketQuote): void {
-    if (!this.quoteCache.has(quote.instrumentKey) && this.quoteCache.size >= MAX_QUOTE_CACHE_SIZE) {
+  private upsertBoundedQuote(quote: NormalizedMarketQuote): 'updated' | 'ignored_stale' {
+    const prev = this.quoteCache.get(quote.instrumentKey);
+    if (prev && !this.shouldReplaceCachedQuote(prev, quote)) {
+      return 'ignored_stale';
+    }
+
+    if (!prev && this.quoteCache.size >= MAX_QUOTE_CACHE_SIZE) {
       // Bounded cache eviction (oldest inserted key)
       const firstKey = this.quoteCache.keys().next().value;
       if (firstKey) {
@@ -804,6 +815,99 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
       this.quotesBySymbol.set(quote.symbol.toUpperCase(), quote);
     }
     this.updatedInstruments.add(quote.instrumentKey);
+    return 'updated';
+  }
+
+  /**
+   * Monotonic source-timestamp guard with explicit deterministic tie-breaking:
+   * - Never overwrite a newer source timestamp with an older source timestamp.
+   * - Missing incoming timestamp does not overwrite a quote that already has a source timestamp
+   *   (unless the existing quote had no price).
+   * - On equal source timestamps, prefer newer feedTimestamp, new non-null ltp/cp, or changed ltq/iep/ctsVwap.
+   */
+  private shouldReplaceCachedQuote(prev: NormalizedMarketQuote, next: NormalizedMarketQuote): boolean {
+    if (prev.ltp === null && next.ltp !== null) return true;
+    if (prev.ltp !== null && next.ltp === null) return false;
+
+    const prevSourceMs =
+      prev.lastTradedTimeMs && prev.lastTradedTimeMs > 0
+        ? prev.lastTradedTimeMs
+        : prev.feedTimestamp
+          ? Date.parse(prev.feedTimestamp)
+          : NaN;
+    const nextSourceMs =
+      next.lastTradedTimeMs && next.lastTradedTimeMs > 0
+        ? next.lastTradedTimeMs
+        : next.feedTimestamp
+          ? Date.parse(next.feedTimestamp)
+          : NaN;
+
+    const prevValid = Number.isFinite(prevSourceMs) && prevSourceMs > 0;
+    const nextValid = Number.isFinite(nextSourceMs) && nextSourceMs > 0;
+
+    if (prevValid && !nextValid) return false;
+    if (!prevValid && nextValid) return true;
+
+    if (prevValid && nextValid) {
+      if (nextSourceMs < prevSourceMs) return false;
+      if (nextSourceMs > prevSourceMs) return true;
+    }
+
+    // Equal (or both absent) source timestamps: deterministic tie-break
+    const prevFeedMs = prev.feedTimestamp ? Date.parse(prev.feedTimestamp) : NaN;
+    const nextFeedMs = next.feedTimestamp ? Date.parse(next.feedTimestamp) : NaN;
+    if (Number.isFinite(prevFeedMs) && Number.isFinite(nextFeedMs)) {
+      if (nextFeedMs < prevFeedMs) return false;
+      if (nextFeedMs > prevFeedMs) return true;
+    }
+
+    if (next.ltp !== prev.ltp || next.previousClose !== prev.previousClose) return true;
+    if (next.lastTradedQuantity !== prev.lastTradedQuantity) return true;
+    if (next.iep !== prev.iep || next.ctsVwap !== prev.ctsVwap) return true;
+    if (next.freshness !== prev.freshness || next.marketStatus !== prev.marketStatus) return true;
+    return false;
+  }
+
+  /**
+   * Fair FIFO deduped enqueue:
+   * - If a symbol is already queued, it keeps its FIFO position while quoteCache holds its latest price,
+   *   preventing hot symbols from starving quieter symbols.
+   * - Strictly bounded to MAX_QUOTE_CACHE_SIZE.
+   */
+  enqueueDirtyBroadcastKey(instrumentKey: string): void {
+    const key = instrumentKey.trim();
+    if (!key || this.dirtyBroadcastKeys.has(key)) return;
+    if (this.dirtyBroadcastQueue.length >= MAX_QUOTE_CACHE_SIZE) {
+      const dropped = this.dirtyBroadcastQueue.shift();
+      if (dropped) this.dirtyBroadcastKeys.delete(dropped);
+    }
+    this.dirtyBroadcastKeys.add(key);
+    this.dirtyBroadcastQueue.push(key);
+  }
+
+  /**
+   * Drains up to `maxItems` keys from the head of the FIFO dirty queue.
+   * Only drained keys are removed from `dirtyBroadcastKeys`; remaining keys stay queued
+   * for subsequent broadcast cycles so no symbol is silently dropped.
+   */
+  drainDirtyBroadcastBatch(maxItems = BROADCAST_BATCH_SIZE): NormalizedMarketQuote[] {
+    const limit = Math.max(1, Math.min(maxItems, MAX_QUOTE_CACHE_SIZE));
+    const batch: NormalizedMarketQuote[] = [];
+    while (batch.length < limit && this.dirtyBroadcastQueue.length > 0) {
+      const key = this.dirtyBroadcastQueue.shift()!;
+      this.dirtyBroadcastKeys.delete(key);
+      const quote = this.quoteCache.get(key);
+      if (quote) batch.push(quote);
+    }
+    return batch;
+  }
+
+  getPendingBroadcastCount(): number {
+    return this.dirtyBroadcastQueue.length;
+  }
+
+  getBroadcastQuotesEmitted(): number {
+    return this.broadcastQuotesEmitted;
   }
 
   /** Fast O(1) lookup of Upstox V3 quote by ISIN for public Terminal overlays. */
@@ -941,27 +1045,46 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
       });
     });
 
-    // Throttled 1-second batch push to admin UI (zero per-tick browser saturation)
+    // Fair bounded batch push every 1s — drains only emitted keys, preserves all unsent keys for next cycles.
     this.privateBroadcastTimer = setInterval(() => {
-      if (this.privateClients.size === 0 || this.dirtyBroadcastKeys.size === 0) {
-        this.dirtyBroadcastKeys.clear();
-        return;
-      }
-      const changed: NormalizedMarketQuote[] = [];
-      for (const k of this.dirtyBroadcastKeys) {
-        const q = this.quoteCache.get(k);
-        if (q) changed.push(q);
-        if (changed.length >= 250) break;
-      }
-      this.dirtyBroadcastKeys.clear();
-      const msg = JSON.stringify({
-        type: 'private_quotes_batch',
-        quotes: changed,
-        diagnostics: this.getDiagnosticsSnapshot(),
-      });
-      for (const client of this.privateClients) {
-        if (client.readyState === WebSocket.OPEN) {
-          client.send(msg);
+      if (this.dirtyBroadcastQueue.length === 0) return;
+      const openClients = Array.from(this.privateClients).filter(
+        (client) => client.readyState === WebSocket.OPEN
+      );
+      if (openClients.length === 0) return;
+
+      for (let b = 0; b < MAX_BROADCAST_BATCHES_PER_TICK; b += 1) {
+        if (this.dirtyBroadcastQueue.length === 0) break;
+        const batch = this.drainDirtyBroadcastBatch(BROADCAST_BATCH_SIZE);
+        if (batch.length === 0) break;
+        const msg = JSON.stringify({
+          type: 'private_quotes_batch',
+          quotes: batch,
+          pendingKeys: this.dirtyBroadcastQueue.length,
+          diagnostics: this.getDiagnosticsSnapshot(),
+        });
+        let sentToAny = false;
+        for (const client of openClients) {
+          if (client.readyState !== WebSocket.OPEN) continue;
+          try {
+            client.send(msg);
+            sentToAny = true;
+          } catch {
+            this.privateClients.delete(client);
+          }
+        }
+        if (sentToAny) {
+          this.broadcastQuotesEmitted += batch.length;
+        } else {
+          // Re-enqueue unsent keys at front if every client dropped mid-cycle
+          for (let i = batch.length - 1; i >= 0; i -= 1) {
+            const k = batch[i].instrumentKey;
+            if (!this.dirtyBroadcastKeys.has(k) && this.dirtyBroadcastQueue.length < MAX_QUOTE_CACHE_SIZE) {
+              this.dirtyBroadcastKeys.add(k);
+              this.dirtyBroadcastQueue.unshift(k);
+            }
+          }
+          break;
         }
       }
     }, 1_000);
@@ -1114,6 +1237,8 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
         lastErrorSafe: this.lastErrorSafe,
         queueDepth: this.incomingQueue.length,
         cacheSize: this.quoteCache.size,
+        broadcastQuotesEmitted: this.broadcastQuotesEmitted,
+        pendingBroadcastKeys: this.dirtyBroadcastQueue.length,
       },
       marketInfo: this.marketInfo,
       indianMarketOpenIST: session.isOpenRegular,

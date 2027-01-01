@@ -285,6 +285,8 @@ export interface UpstoxFeedDiagnosticsSnapshot {
     lastErrorSafe: string | null;
     queueDepth: number;
     cacheSize: number;
+    broadcastQuotesEmitted?: number;
+    pendingBroadcastKeys?: number;
   };
   marketInfo: UpstoxMarketStatusSummary | null;
   indianMarketOpenIST: boolean;

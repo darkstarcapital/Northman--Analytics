@@ -20,9 +20,26 @@ const STATUS_BADGE: Record<string, { label: string; tone: string }> = {
 };
 
 const FLAGSHIP_INDEX_ORDER = ['nifty50', 'sensex', 'sp500'] as const;
+const PRIORITY_TICKER_SYMBOLS = [
+  'RELIANCE',
+  'HDFCBANK',
+  'TCS',
+  'BHARTIARTL',
+  'ICICIBANK',
+  'INFY',
+  'SBIN',
+  'LT',
+  'ITC',
+  'HAL',
+  'BEL',
+  'KOTAKBANK',
+  'AXISBANK',
+  'HCLTECH',
+  'SUNPHARMA',
+];
 
 export function LiveMarketTicker() {
-  const { tickers, allConstituents, feedStatus, workspace } = useTerminalData();
+  const { tickers, allConstituents, liveQuotesBySymbol, feedStatus, workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
   const [touchPaused, setTouchPaused] = useState(false);
   const resumeTimerRef = useRef<number | null>(null);
@@ -48,10 +65,58 @@ export function LiveMarketTicker() {
     return picked;
   }, [tickers]);
 
-  const tickerItems = useMemo(
-    () => selectTickerEquities(allConstituents, 15),
-    [allConstituents]
-  );
+  const tickerItems = useMemo(() => {
+    const baseItems = selectTickerEquities(allConstituents, 15);
+    const bySymbol = new Map<string, (typeof baseItems)[number]>();
+    for (const item of baseItems) {
+      const sym = item.symbol.toUpperCase();
+      const live = liveQuotesBySymbol[sym];
+      bySymbol.set(
+        sym,
+        live
+          ? {
+              ...item,
+              price: live.price,
+              changeAbs: live.changeAbs ?? item.changeAbs,
+              changePercent: live.changePercent ?? item.changePercent,
+            }
+          : item
+      );
+    }
+    // Include liquid stocks outside NorthMan proprietary indices directly from the central quote store
+    for (const sym of PRIORITY_TICKER_SYMBOLS) {
+      if (bySymbol.has(sym)) continue;
+      const live = liveQuotesBySymbol[sym];
+      if (live && live.price > 0) {
+        bySymbol.set(sym, {
+          symbol: sym,
+          name: sym,
+          price: live.price,
+          changeAbs: live.changeAbs ?? 0,
+          changePercent: live.changePercent ?? 0,
+          weight: 0,
+          marketCapCr: 0,
+          category: 'NSE/BSE Live',
+          pe: 0,
+          sector: 'Indian Equity',
+          indexId: 'bank',
+        });
+      }
+    }
+    const ordered: typeof baseItems = [];
+    const seen = new Set<string>();
+    for (const sym of PRIORITY_TICKER_SYMBOLS) {
+      const match = bySymbol.get(sym);
+      if (match) {
+        ordered.push(match);
+        seen.add(sym);
+      }
+    }
+    for (const [sym, item] of bySymbol.entries()) {
+      if (!seen.has(sym)) ordered.push(item);
+    }
+    return ordered.slice(0, 18);
+  }, [allConstituents, liveQuotesBySymbol]);
 
   if (flagshipIndices.length === 0 && tickerItems.length === 0) return null;
 

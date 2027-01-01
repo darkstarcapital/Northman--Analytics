@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import type { IndianEquitySummary } from '../../../src/types/equity.ts';
-import type { UpstoxInstrumentRaw } from '../../../src/types/marketData.ts';
+import type { NormalizedMarketQuote, UpstoxInstrumentRaw } from '../../../src/types/marketData.ts';
 import {
   authorizeUpstoxMarketDataV3,
   getAnalyticsTokenStatus,
@@ -679,3 +679,271 @@ test('24. Maps eligible BSE_EQ equities alongside NSE_EQ (excluding debt) and ov
   assert.equal(overlaid.quoteStatus, 'live');
   assert.equal(stocks[0].price, 1000); // Original record not mutated
 });
+
+// 25. Fair FIFO broadcast drain delivers all 1,000 dirty keys without loss or starvation
+test('25. Drains all 1,000 dirty keys across bounded 250-key batches without loss or starvation', () => {
+  const store = new UpstoxPrivateStore(':memory:');
+  const engine = new UpstoxFeedEngine({ store });
+  const internal = engine as unknown as {
+    quoteCache: Map<string, NormalizedMarketQuote>;
+    manifestByKey: Map<string, { instrumentKey: string; northmanStockId: string; isin: string; tradingSymbol: string; companyName: string; exchange: string; segment: string; tier: 'UNIVERSE_FALLBACK'; tierRank: number; liquidityValue: null; selectionReason: string; mappingConfidence: 'exact_isin' }>;
+  };
+
+  for (let i = 0; i < 1000; i += 1) {
+    const key = `NSE_EQ|INE${String(i).padStart(9, '0')}`;
+    internal.quoteCache.set(key, {
+      instrumentKey: key,
+      northmanStockId: key,
+      symbol: `SYM${i}`,
+      companyName: `Company ${i}`,
+      isin: `INE${String(i).padStart(9, '0')}`,
+      exchange: 'NSE',
+      segment: 'NSE_EQ',
+      ltp: 100 + i,
+      lastTradedTimeMs: 1_700_000_000_000 + i,
+      lastTradedQuantity: 10,
+      previousClose: 100,
+      iep: null,
+      ctsVwap: null,
+      changeAbs: i,
+      changePercent: i,
+      feedTimestamp: new Date(1_700_000_000_000 + i).toISOString(),
+      receiptTimestamp: new Date(1_700_000_000_000 + i).toISOString(),
+      sessionId: 'test',
+      source: 'upstox-v3-ltpc',
+      visibility: 'private',
+      freshness: 'LIVE',
+    });
+    engine.enqueueDirtyBroadcastKey(key);
+    // Repeatedly re-enqueue hot symbol 0 — must NOT starve quieter symbols or duplicate queue slots
+    if (i % 20 === 0) {
+      engine.enqueueDirtyBroadcastKey('NSE_EQ|INE000000000');
+    }
+  }
+
+  assert.equal(engine.getPendingBroadcastCount(), 1000);
+  const delivered = new Set<string>();
+  let batches = 0;
+  while (engine.getPendingBroadcastCount() > 0) {
+    const batch = engine.drainDirtyBroadcastBatch(250);
+    batches += 1;
+    assert.ok(batch.length <= 250);
+    for (const q of batch) delivered.add(q.instrumentKey);
+  }
+  assert.equal(batches, 4);
+  assert.equal(delivered.size, 1000);
+  assert.equal(engine.getPendingBroadcastCount(), 0);
+  store.close();
+});
+
+// 26. 5,000 dirty keys drain cleanly with bounded memory and zero silent drop
+test('26. Drains all 5,000 dirty keys across 20 bounded batches with zero lost keys', () => {
+  const store = new UpstoxPrivateStore(':memory:');
+  const engine = new UpstoxFeedEngine({ store });
+  const internal = engine as unknown as {
+    quoteCache: Map<string, NormalizedMarketQuote>;
+  };
+
+  for (let i = 0; i < 5000; i += 1) {
+    const key = `NSE_EQ|INE${String(i).padStart(9, '0')}`;
+    internal.quoteCache.set(key, {
+      instrumentKey: key,
+      northmanStockId: key,
+      symbol: `S${i}`,
+      companyName: `Co ${i}`,
+      isin: `INE${String(i).padStart(9, '0')}`,
+      exchange: 'NSE',
+      segment: 'NSE_EQ',
+      ltp: 50 + (i % 500),
+      lastTradedTimeMs: 1_700_000_000_000 + i,
+      lastTradedQuantity: 1,
+      previousClose: 50,
+      iep: null,
+      ctsVwap: null,
+      changeAbs: 0,
+      changePercent: 0,
+      feedTimestamp: new Date(1_700_000_000_000 + i).toISOString(),
+      receiptTimestamp: new Date(1_700_000_000_000 + i).toISOString(),
+      sessionId: 'test',
+      source: 'upstox-v3-ltpc',
+      visibility: 'private',
+      freshness: 'LIVE',
+    });
+    engine.enqueueDirtyBroadcastKey(key);
+  }
+
+  assert.equal(engine.getPendingBroadcastCount(), 5000);
+  const delivered = new Set<string>();
+  let batches = 0;
+  while (engine.getPendingBroadcastCount() > 0) {
+    const batch = engine.drainDirtyBroadcastBatch(250);
+    batches += 1;
+    assert.ok(batch.length <= 250);
+    for (const q of batch) delivered.add(q.instrumentKey);
+  }
+  assert.equal(batches, 20);
+  assert.equal(delivered.size, 5000);
+  store.close();
+});
+
+// 27. Monotonic timestamp guard in UpstoxFeedEngine quote cache
+test('27. Quote cache rejects strictly older source timestamp ticks (T=100 after T=200)', async () => {
+  const store = new UpstoxPrivateStore(':memory:');
+  const engine = new UpstoxFeedEngine({
+    store,
+    decodeFn: async (buf) => {
+      const parsed = JSON.parse(buf.toString('utf8'));
+      return parsed;
+    },
+  });
+  (
+    engine as unknown as {
+      manifestByKey: Map<string, Record<string, unknown>>;
+    }
+  ).manifestByKey.set('NSE_EQ|INE002A01018', {
+    instrumentKey: 'NSE_EQ|INE002A01018',
+    northmanStockId: 'INE002A01018',
+    isin: 'INE002A01018',
+    tradingSymbol: 'RELIANCE',
+    companyName: 'Reliance Industries Limited',
+    exchange: 'NSE',
+    segment: 'NSE_EQ',
+    tier: 'NIFTY_50',
+    tierRank: 1,
+    liquidityValue: null,
+    selectionReason: 'test',
+    mappingConfidence: 'exact_isin',
+  });
+
+  // Newer tick at T=200_000
+  const acceptedNew = await engine.processBinaryMessage(
+    Buffer.from(JSON.stringify({
+      type: 'live_feed',
+      currentTsMs: 1_700_000_200_000,
+      rejectedEntries: 0,
+      marketInfo: null,
+      ltpcEntries: [{
+        instrumentKey: 'NSE_EQ|INE002A01018',
+        ltp: 1350,
+        lttMs: 1_700_000_200_000,
+        ltq: 10,
+        cp: 1340,
+        iep: null,
+        ctsVwap: null,
+      }],
+    })),
+    1_700_000_201_000
+  );
+  assert.equal(acceptedNew, 1);
+  assert.equal(engine.getQuoteByIsin('INE002A01018')?.ltp, 1350);
+
+  // Older tick at T=100_000 arriving later MUST be ignored
+  const acceptedOld = await engine.processBinaryMessage(
+    Buffer.from(JSON.stringify({
+      type: 'live_feed',
+      currentTsMs: 1_700_000_100_000,
+      rejectedEntries: 0,
+      marketInfo: null,
+      ltpcEntries: [{
+        instrumentKey: 'NSE_EQ|INE002A01018',
+        ltp: 1299,
+        lttMs: 1_700_000_100_000,
+        ltq: 5,
+        cp: 1340,
+        iep: null,
+        ctsVwap: null,
+      }],
+    })),
+    1_700_000_205_000
+  );
+  assert.equal(acceptedOld, 0);
+  assert.equal(engine.getQuoteByIsin('INE002A01018')?.ltp, 1350);
+  assert.equal(engine.getPendingBroadcastCount(), 1);
+  store.close();
+});
+
+// 28. liveQuoteOverlay enforces monotonic timestamp guard and never substitutes receiptTimestamp
+test('28. liveQuoteOverlay preserves newer rec.quoteUpdatedAt and rejects missing source timestamps', () => {
+  const baseStock = makeStock({
+    isin: 'INE002A01018',
+    name: 'Reliance Industries Limited',
+    primarySymbol: 'RELIANCE',
+    price: 1400,
+    quoteUpdatedAt: '2026-12-31T05:00:00.000Z',
+  });
+
+  // Stale Upstox quote (older than baseStock.quoteUpdatedAt)
+  registerLiveQuoteProvider({
+    getQuoteForStock: () => ({
+      instrumentKey: 'NSE_EQ|INE002A01018',
+      northmanStockId: 'INE002A01018',
+      symbol: 'RELIANCE',
+      companyName: 'Reliance Industries Ltd',
+      isin: 'INE002A01018',
+      exchange: 'NSE',
+      segment: 'NSE_EQ',
+      ltp: 1300,
+      lastTradedTimeMs: Date.parse('2026-12-31T04:55:00.000Z'),
+      lastTradedQuantity: 5,
+      previousClose: 1340,
+      iep: null,
+      ctsVwap: null,
+      changeAbs: -40,
+      changePercent: -2.99,
+      feedTimestamp: '2026-12-31T04:55:00.000Z',
+      receiptTimestamp: '2026-12-31T05:05:00.000Z',
+      sessionId: 'test',
+      source: 'upstox-v3-ltpc',
+      visibility: 'private',
+      freshness: 'LIVE',
+    }),
+    getFeedSummary: () => ({
+      connectionState: 'CONNECTED',
+      cacheSize: 1,
+      hasFreshLiveTicks: true,
+      marketOpenIST: true,
+      latestTimestamp: '2026-12-31T05:05:00.000Z',
+    }),
+  });
+  const preserved = overlayLiveQuoteOnEquity(baseStock);
+  assert.equal(preserved.price, 1400);
+  assert.equal(preserved.quoteUpdatedAt, '2026-12-31T05:00:00.000Z');
+
+  // Missing source timestamp cannot overwrite a timestamped existing record
+  registerLiveQuoteProvider({
+    getQuoteForStock: () => ({
+      instrumentKey: 'NSE_EQ|INE002A01018',
+      northmanStockId: 'INE002A01018',
+      symbol: 'RELIANCE',
+      companyName: 'Reliance Industries Ltd',
+      isin: 'INE002A01018',
+      exchange: 'NSE',
+      segment: 'NSE_EQ',
+      ltp: 1325,
+      lastTradedTimeMs: null,
+      lastTradedQuantity: null,
+      previousClose: 1340,
+      iep: null,
+      ctsVwap: null,
+      changeAbs: -15,
+      changePercent: -1.12,
+      feedTimestamp: null,
+      receiptTimestamp: '2026-12-31T05:10:00.000Z',
+      sessionId: 'test',
+      source: 'upstox-v3-ltpc',
+      visibility: 'private',
+      freshness: 'LIVE',
+    }),
+    getFeedSummary: () => ({
+      connectionState: 'CONNECTED',
+      cacheSize: 1,
+      hasFreshLiveTicks: true,
+      marketOpenIST: true,
+      latestTimestamp: null,
+    }),
+  });
+  const preservedMissing = overlayLiveQuoteOnEquity(baseStock);
+  assert.equal(preservedMissing.price, 1400);
+  assert.equal(preservedMissing.quoteUpdatedAt, '2026-12-31T05:00:00.000Z');
+});
+

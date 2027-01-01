@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Briefcase, Plus, Trash2 } from 'lucide-react';
 import { useTerminalData } from '../hooks/useTerminalData';
+import { isQuoteNewerOrEqual } from '../lib/liveQuotePipeline';
 import { fetchStockResearchProfile } from '../hooks/useEquityData';
 import {
   formatINR,
@@ -25,7 +26,7 @@ export function PortfolioPage() {
   const [avgPriceStr, setAvgPriceStr] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [extraCatalog, setExtraCatalog] = useState<
-    Record<string, { price: number; changePercent: number; sector: string }>
+    Record<string, { price: number; changePercent: number; sector: string; lastUpdated?: string | null }>
   >({});
 
   // Hydrate any portfolio holdings outside NorthMan index constituents via /api/stocks/:id (Upstox V3 first)
@@ -43,7 +44,7 @@ export function PortfolioPage() {
         return { sym, p };
       })
     ).then((results) => {
-      const next: Record<string, { price: number; changePercent: number; sector: string }> = {};
+      const next: Record<string, { price: number; changePercent: number; sector: string; lastUpdated?: string | null }> = {};
       for (const r of results) {
         if (r.status !== 'fulfilled') continue;
         const { sym, p } = r.value;
@@ -52,6 +53,7 @@ export function PortfolioPage() {
             price: p.marketMetrics.price,
             changePercent: p.marketMetrics.changePercent ?? 0,
             sector: p.security.sector || 'Broad Listed Equities',
+            lastUpdated: p.marketMetrics.lastUpdated,
           };
         }
       }
@@ -62,7 +64,7 @@ export function PortfolioPage() {
   }, [workspace.holdings, allConstituents, extraCatalog]);
 
   const marketCatalog = useMemo(() => {
-    const map: Record<string, { price: number; changePercent: number; sector: string }> = {
+    const map: Record<string, { price: number; changePercent: number; sector: string; lastUpdated?: string | null }> = {
       ...extraCatalog,
     };
     for (const c of allConstituents) {
@@ -70,14 +72,16 @@ export function PortfolioPage() {
         price: c.price,
         changePercent: c.changePercent,
         sector: c.sector,
+        lastUpdated: map[c.symbol]?.lastUpdated ?? null,
       };
     }
     for (const [sym, tick] of Object.entries(liveQuotesBySymbol)) {
-      if (map[sym]) {
+      if (map[sym] && isQuoteNewerOrEqual(map[sym].lastUpdated, tick)) {
         map[sym] = {
           ...map[sym],
           price: tick.price,
           changePercent: tick.changePercent ?? map[sym].changePercent,
+          lastUpdated: tick.sourceTimestamp ?? map[sym].lastUpdated,
         };
       }
     }

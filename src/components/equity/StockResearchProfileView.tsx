@@ -17,6 +17,10 @@ import {
   fetchStockResearchProfile,
 } from '../../hooks/useEquityData';
 import { useTerminalData } from '../../hooks/useTerminalData';
+import {
+  isQuoteNewerOrEqual,
+  mapFreshnessToFeedStatus,
+} from '../../lib/liveQuotePipeline';
 import { useMacroReferenceData } from '../../hooks/useMacroReferenceData';
 import type { StockChartPoint, StockResearchProfile } from '../../types/equity';
 import {
@@ -90,7 +94,7 @@ export function StockResearchProfileView({
   const ssrProfile = matchesSsrRoute ? (ssrData.stockProfile ?? null) : null;
   const ssrNotFound = matchesSsrRoute && Boolean(ssrData?.notFound);
 
-  const { workspace } = useTerminalData();
+  const { workspace, getLiveQuote, marketOpenIndia } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
 
   const [profile, setProfile] = useState<StockResearchProfile | null>(ssrProfile);
@@ -230,9 +234,9 @@ export function StockResearchProfileView({
   }
 
   const {
-    security,
+    security: baseSecurity,
     companyProfile,
-    marketMetrics,
+    marketMetrics: baseMarketMetrics,
     statements,
     ratios,
     valuation,
@@ -242,6 +246,34 @@ export function StockResearchProfileView({
     operatingMetrics,
     riskRay,
   } = profile;
+
+  const liveTick = getLiveQuote({
+    isin: baseSecurity.isin,
+    symbol: baseSecurity.nseSymbol ?? baseSecurity.primarySymbol,
+  });
+  const applyLiveTick = isQuoteNewerOrEqual(baseMarketMetrics.lastUpdated, liveTick);
+  const security = applyLiveTick && liveTick
+    ? {
+        ...baseSecurity,
+        price: liveTick.price,
+        previousClose: liveTick.previousClose ?? baseSecurity.previousClose,
+        changeAbs: liveTick.changeAbs ?? baseSecurity.changeAbs,
+        changePercent: liveTick.changePercent ?? baseSecurity.changePercent,
+        quoteUpdatedAt: liveTick.sourceTimestamp ?? baseSecurity.quoteUpdatedAt,
+        quoteStatus: mapFreshnessToFeedStatus(liveTick.freshness, marketOpenIndia),
+      }
+    : baseSecurity;
+  const marketMetrics = applyLiveTick && liveTick
+    ? {
+        ...baseMarketMetrics,
+        price: liveTick.price,
+        previousClose: liveTick.previousClose ?? baseMarketMetrics.previousClose,
+        changeAbs: liveTick.changeAbs ?? baseMarketMetrics.changeAbs,
+        changePercent: liveTick.changePercent ?? baseMarketMetrics.changePercent,
+        lastUpdated: liveTick.sourceTimestamp ?? baseMarketMetrics.lastUpdated,
+        feedStatus: mapFreshnessToFeedStatus(liveTick.freshness, marketOpenIndia),
+      }
+    : baseMarketMetrics;
 
   const primaryWatchlist = workspace.watchlists[0];
   const isWatched = primaryWatchlist?.symbols.includes(security.primarySymbol) ?? false;

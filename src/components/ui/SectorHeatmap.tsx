@@ -23,6 +23,8 @@ import type {
   HeatmapStockNode,
 } from '../../types/heatmap';
 import { fetchHeatmapData } from '../../hooks/useEquityData';
+import { useTerminalData } from '../../hooks/useTerminalData';
+import { isQuoteNewerOrEqual } from '../../lib/liveQuotePipeline';
 import {
   formatCrores,
   formatINR,
@@ -189,6 +191,7 @@ export function SectorHeatmap({
   const ssrData = useSsrData();
   const ssrInitialHeatmap = ssrData?.path === '/' ? (ssrData.heatmapIndia1D ?? null) : null;
   const { isDark, chartPalette } = useResolvedTheme();
+  const { liveQuotesBySymbol } = useTerminalData();
   const [mode, setMode] = useState<HeatmapMode>('stock');
   const [market, setMarket] = useState<HeatmapMarket>('india');
   const [period, setPeriod] = useState<HeatmapPeriod>('1D');
@@ -312,7 +315,32 @@ export function SectorHeatmap({
     return rows.sort((a, b) => b.marketCapWeight - a.marketCapWeight);
   }, [data, indices]);
 
-  const activeStocksBase = data?.stocks ?? fallbackStocks;
+  const activeStocksBase = useMemo(() => {
+    const raw = data?.stocks ?? fallbackStocks;
+    if (market !== 'india' || period !== '1D') return raw;
+    let changed = false;
+    const next = raw.map((s) => {
+      const sym = s.symbol.toUpperCase();
+      const tick = liveQuotesBySymbol[sym];
+      if (!tick || !isQuoteNewerOrEqual(s.lastUpdated, tick)) return s;
+      if (
+        tick.price === s.price &&
+        (tick.changePercent ?? s.changePercent) === s.changePercent
+      ) {
+        return s;
+      }
+      changed = true;
+      return {
+        ...s,
+        price: tick.price,
+        priceInr: tick.price,
+        changePercent: tick.changePercent ?? s.changePercent,
+        changeAbs: tick.changeAbs ?? s.changeAbs,
+        lastUpdated: tick.sourceTimestamp ?? s.lastUpdated,
+      };
+    });
+    return changed ? next : raw;
+  }, [data?.stocks, fallbackStocks, market, period, liveQuotesBySymbol]);
   const activeMcapUnit: 'INR Cr' | 'USD' = data?.mcapUnit ?? 'INR Cr';
 
   const availableSectors = useMemo(() => {

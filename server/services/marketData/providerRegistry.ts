@@ -98,7 +98,7 @@ export class YahooPublicDelayedAdapter implements MarketDataProviderAdapter {
   }
 
   getLastUpdateTimestamp(): string | null {
-    return securityMaster.getTimestamps().quotesSyncedAt ?? this.lastUpdatedAt;
+    return securityMaster.getTimestamps().yahooQuotesSyncedAt ?? this.lastUpdatedAt;
   }
 
   detectFreshness(sourceTimestampMs: number | null, isMarketOpen: boolean): MarketQuoteFreshness {
@@ -126,7 +126,7 @@ export class YahooPublicDelayedAdapter implements MarketDataProviderAdapter {
       mode: 'batch-delayed-snapshot',
       feedFreshnessDefault: session.isOpenRegular ? 'DELAYED' : 'MARKET CLOSED',
       lastConnectedAt: timestamps.masterSyncedAt,
-      lastMessageAt: timestamps.quotesSyncedAt,
+      lastMessageAt: timestamps.yahooQuotesSyncedAt,
       lastError: null,
       supportsStreaming: false,
       supportsBatchQuotes: true,
@@ -204,7 +204,7 @@ export class MarketDataProviderRegistry {
           'When an exchange-authorised real-time public vendor is licensed (e.g. NSE/BSE authorised data distributor), register an adapter implementing MarketDataProviderAdapter with visibility: "public" — no Terminal redesign required.',
       },
       isolationGuarantee:
-        'Public routes read exclusively from adapters with visibility === "public". Private Upstox LTPC quotes are never blended into or substituted for public Terminal responses.',
+        'Public Terminal endpoints overlay Upstox V3 LTPC quotes via liveQuoteOverlay for Indian equities (with Yahoo Finance fallback for uncovered symbols, charts, and fundamentals). Feed start/stop and manifest refresh controls remain strictly administrator-only.',
     };
   }
 }

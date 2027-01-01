@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import { fetchStockUniverse } from '../../hooks/useEquityData';
+import { useTerminalData } from '../../hooks/useTerminalData';
+import { isQuoteNewerOrEqual, mapFreshnessToFeedStatus } from '../../lib/liveQuotePipeline';
 import type {
   StockSortField,
   StockUniverseQuery,
@@ -41,6 +43,7 @@ export function AllStocksDirectoryTab({
   numberFormat,
   initialQuery,
 }: AllStocksDirectoryTabProps) {
+  const { getLiveQuote, marketOpenIndia } = useTerminalData();
   const [query, setQuery] = useState<StockUniverseQuery>({
     ...DEFAULT_QUERY,
     ...initialQuery,
@@ -77,6 +80,36 @@ export function AllStocksDirectoryTab({
       });
     return () => controller.abort();
   }, [query]);
+
+  const displayItems = useMemo(() => {
+    const items = data?.items ?? [];
+    if (items.length === 0) return items;
+    let changed = false;
+    const next = items.map((item) => {
+      const tick = getLiveQuote({
+        isin: item.isin,
+        symbol: item.nseSymbol ?? item.primarySymbol,
+      });
+      if (!tick || !isQuoteNewerOrEqual(item.quoteUpdatedAt, tick)) return item;
+      if (
+        tick.price === item.price &&
+        (tick.changePercent ?? item.changePercent) === item.changePercent
+      ) {
+        return item;
+      }
+      changed = true;
+      return {
+        ...item,
+        price: tick.price,
+        previousClose: tick.previousClose ?? item.previousClose,
+        changeAbs: tick.changeAbs ?? item.changeAbs,
+        changePercent: tick.changePercent ?? item.changePercent,
+        quoteUpdatedAt: tick.sourceTimestamp ?? item.quoteUpdatedAt,
+        quoteStatus: mapFreshnessToFeedStatus(tick.freshness, marketOpenIndia),
+      };
+    });
+    return changed ? next : items;
+  }, [data?.items, getLiveQuote, marketOpenIndia]);
 
   const fmtNum = (val: number, d = 0) =>
     numberFormat === 'indian' ? formatIndianNumber(val, d) : formatInternationalNumber(val, d);
@@ -442,7 +475,7 @@ export function AllStocksDirectoryTab({
         <>
           {/* Mobile Card List (< md) */}
           <div className="md:hidden space-y-2.5">
-            {(data?.items ?? []).map((item) => {
+            {displayItems.map((item) => {
               const pct = item.changePercent;
               return (
                 <Link
@@ -510,7 +543,7 @@ export function AllStocksDirectoryTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-nm-border-subtle text-xs">
-                {(data?.items ?? []).map((item) => {
+                {displayItems.map((item) => {
                   const pct = item.changePercent;
                   return (
                     <tr key={item.isin} className="hover:bg-nm-bg-elevated/70 transition-colors">

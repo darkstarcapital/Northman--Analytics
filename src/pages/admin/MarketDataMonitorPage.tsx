@@ -17,6 +17,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { useTerminalData } from '../../hooks/useTerminalData';
 import type {
   AllocationReport,
   ConnectionState,
@@ -113,11 +114,9 @@ export function MarketDataMonitorPage() {
 
   const [quoteSearch, setQuoteSearch] = useState('');
   const [freshnessFilter, setFreshnessFilter] = useState<MarketQuoteFreshness | 'ALL'>('ALL');
+  const { wsConnected, wsDiagnostics, rawWsQuotesByKey } = useTerminalData();
   const [sortKey, setSortKey] = useState<QuoteSortKey>('lastTradedTimeMs');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [wsConnected, setWsConnected] = useState(false);
-
-  const wsRef = useRef<WebSocket | null>(null);
 
   const publicFetch = useCallback(
     async <T,>(url: string): Promise<{ status: number; data: T | null; error?: string }> => {
@@ -219,50 +218,32 @@ export function MarketDataMonitorPage() {
     };
   }, [user, authedFetch]);
 
-  // Live WebSocket stream for throttled updates (open to all visitors)
+  // Reuse central WebSocket diagnostics & live quote batches from TerminalProvider (no duplicate socket)
+  useEffect(() => {
+    if (wsDiagnostics) {
+      setDiagnostics(wsDiagnostics);
+    }
+  }, [wsDiagnostics]);
+
+  useEffect(() => {
+    if (rawWsQuotesByKey.size === 0) return;
+    setLiveQuotesMap((prev) => {
+      let next = prev;
+      for (const [key, q] of rawWsQuotesByKey.entries()) {
+        const existing = next.get(key);
+        const exTs = existing?.lastTradedTimeMs ?? (existing?.feedTimestamp ? Date.parse(existing.feedTimestamp) : 0);
+        const inTs = q.lastTradedTimeMs ?? (q.feedTimestamp ? Date.parse(q.feedTimestamp) : 0);
+        if (!existing || inTs >= exTs) {
+          if (next === prev) next = new Map(prev);
+          next.set(key, q);
+        }
+      }
+      return next;
+    });
+  }, [rawWsQuotesByKey]);
+
   useEffect(() => {
     let active = true;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws/market-data`;
-    const ws = new WebSocket(url);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      if (active) setWsConnected(true);
-    };
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(String(ev.data)) as {
-          type?: string;
-          payload?: UpstoxFeedDiagnosticsSnapshot;
-          diagnostics?: UpstoxFeedDiagnosticsSnapshot;
-          quotes?: NormalizedMarketQuote[];
-        };
-        if (msg.type === 'status' && msg.payload) {
-          setDiagnostics(msg.payload);
-        } else if (msg.type === 'private_quotes_batch') {
-          if (msg.diagnostics) setDiagnostics(msg.diagnostics);
-          if (Array.isArray(msg.quotes) && msg.quotes.length > 0) {
-            setLiveQuotesMap((prev) => {
-              const next = new Map(prev);
-              for (const q of msg.quotes!) {
-                next.set(q.instrumentKey, q);
-              }
-              return next;
-            });
-          }
-        }
-      } catch {
-        // Ignore malformed frame
-      }
-    };
-    ws.onclose = () => {
-      if (active) setWsConnected(false);
-    };
-    ws.onerror = () => {
-      if (active) setWsConnected(false);
-    };
-
     const poll = window.setInterval(() => {
       if (active) void loadStatusAndAll();
     }, 10_000);
@@ -270,9 +251,6 @@ export function MarketDataMonitorPage() {
     return () => {
       active = false;
       window.clearInterval(poll);
-      wsRef.current?.close();
-      wsRef.current = null;
-      setWsConnected(false);
     };
   }, [loadStatusAndAll]);
 

@@ -813,7 +813,7 @@ class SecurityMasterStore {
       week52Low: rec.week52Low,
       volume: rec.volume,
       quoteStatus: rec.quoteStatus,
-      updatedAt: Date.now(),
+      updatedAt: rec.quoteUpdatedAt ? Date.parse(rec.quoteUpdatedAt) || 0 : 0,
     };
     const merged: CachedEnrichment = {
       ...existing,
@@ -842,8 +842,10 @@ class SecurityMasterStore {
   public getTimestamps() {
     const liveSummary = getLiveFeedSummary();
     return {
-      masterSyncedAt: this.masterSyncedAt ?? new Date().toISOString(),
+      masterSyncedAt: this.masterSyncedAt ?? null,
       quotesSyncedAt: liveSummary.latestTimestamp ?? this.quotesSyncedAt,
+      yahooQuotesSyncedAt: this.quotesSyncedAt,
+      upstoxQuotesSyncedAt: liveSummary.latestTimestamp,
     };
   }
 
@@ -923,7 +925,7 @@ class SecurityMasterStore {
           ? 'Upstox Market Data Feed V3 (LTPC, NSE & BSE) + Official Masters (Yahoo fallback for uncovered stocks & fundamentals)'
           : 'NSE EQUITY_L & SME Masters + BSE Equity Master + Yahoo Finance Exchange Quotes (Upstox V3 standby)',
       reportingPeriod: liveSummary.hasFreshLiveTicks ? 'Live Market Feed' : 'Current Listed Directory',
-      lastUpdated: quotesSyncedAt ?? masterSyncedAt,
+      lastUpdated: quotesSyncedAt ?? masterSyncedAt ?? '',
       frequency: liveSummary.hasFreshLiveTicks ? 'Real-Time / Intraday' : 'Daily',
       unit: 'INR / INR Crores',
       status: enrichedCount > 0 ? 'Available' : 'Stale data',
@@ -950,7 +952,7 @@ class SecurityMasterStore {
         sectors: Array.from(sectorSet).sort(),
         industries: Array.from(industrySet).sort(),
       },
-      masterSyncedAt,
+      masterSyncedAt: masterSyncedAt ?? '',
       quotesSyncedAt,
       quality,
     };

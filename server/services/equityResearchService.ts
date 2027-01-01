@@ -1063,8 +1063,8 @@ class EquityResearchService {
     const data: IndianMarketOverviewData = {
       marketOpenIndia: indiaOpen,
       feedStatus,
-      lastUpdated: quotesSyncedAt ?? new Date().toISOString(),
-      masterSyncedAt,
+      lastUpdated: quotesSyncedAt ?? '',
+      masterSyncedAt: masterSyncedAt ?? '',
       universeStats: {
         totalListedCompanies: allRecords.length,
         nseListedCount,
@@ -1479,10 +1479,26 @@ class EquityResearchService {
           : liveChangeAbs !== null && livePrevClose !== null && livePrevClose > 0
             ? Number(((liveChangeAbs / livePrevClose) * 100).toFixed(2))
             : base.marketMetrics.changePercent;
-      const liveUpdated =
+      const incomingTsMs =
         liveQuote.lastTradedTimeMs && liveQuote.lastTradedTimeMs > 0
-          ? new Date(liveQuote.lastTradedTimeMs).toISOString()
-          : liveQuote.feedTimestamp ?? liveQuote.receiptTimestamp;
+          ? liveQuote.lastTradedTimeMs
+          : liveQuote.feedTimestamp
+            ? Date.parse(liveQuote.feedTimestamp)
+            : NaN;
+      const existingTsMs = base.marketMetrics.lastUpdated ? Date.parse(base.marketMetrics.lastUpdated) : NaN;
+      if (
+        base.marketMetrics.price !== null &&
+        Number.isFinite(existingTsMs) &&
+        existingTsMs > 0 &&
+        (!Number.isFinite(incomingTsMs) || incomingTsMs < existingTsMs)
+      ) {
+        return base;
+      }
+
+      const liveUpdated =
+        Number.isFinite(incomingTsMs) && incomingTsMs > 0
+          ? new Date(incomingTsMs).toISOString()
+          : base.marketMetrics.lastUpdated;
       const liveFeedStatus: DataFeedStatus =
         liveQuote.freshness === 'LIVE'
           ? 'live'
@@ -1905,7 +1921,12 @@ class EquityResearchService {
               ? 'delayed'
               : 'closed'
             : 'unavailable',
-        lastUpdated: new Date().toISOString(),
+        lastUpdated:
+          typeof quote?.regularMarketTime === 'number' &&
+          Number.isFinite(quote.regularMarketTime) &&
+          quote.regularMarketTime > 1_000_000_000
+            ? new Date(quote.regularMarketTime * 1000).toISOString()
+            : rec.quoteUpdatedAt ?? '',
       },
       statements: {
         consolidatedAnnualIncome: mergeSummaryFallbackIntoAnnualIncome(ts, summary, isBankOrFinancial),

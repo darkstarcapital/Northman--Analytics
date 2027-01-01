@@ -59,9 +59,16 @@ function mapFreshnessToFeedStatus(
   return 'snapshot';
 }
 
+function parseSourceTimestampMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
 /**
  * Returns a non-mutating copy of an IndianEquitySummary overlaid with Upstox Market Data Feed V3
  * price fields (`price`, `previousClose`, `changeAbs`, `changePercent`, `quoteUpdatedAt`, `quoteStatus`).
+ * Enforces monotonic source-timestamp priority so older quotes never overwrite newer observations.
  * Fundamentals (`marketCapCr`, `pe`, `pb`, `roe`, `roce`, etc.) remain intact.
  */
 export function overlayLiveQuoteOnEquity(rec: IndianEquitySummary): IndianEquitySummary {
@@ -71,6 +78,26 @@ export function overlayLiveQuoteOnEquity(rec: IndianEquitySummary): IndianEquity
     symbol: rec.nseSymbol ?? rec.primarySymbol,
   });
   if (!quote || quote.ltp === null) return rec;
+
+  const incomingSourceMs =
+    quote.lastTradedTimeMs && quote.lastTradedTimeMs > 0
+      ? quote.lastTradedTimeMs
+      : parseSourceTimestampMs(quote.feedTimestamp);
+  const existingSourceMs = parseSourceTimestampMs(rec.quoteUpdatedAt);
+
+  // Monotonic guard: preserve newer source observation if incoming is strictly older
+  if (
+    rec.price !== null &&
+    existingSourceMs !== null &&
+    incomingSourceMs !== null &&
+    incomingSourceMs < existingSourceMs
+  ) {
+    return rec;
+  }
+  // Conservative rule: missing source timestamp cannot overwrite a timestamped existing price
+  if (rec.price !== null && existingSourceMs !== null && incomingSourceMs === null) {
+    return rec;
+  }
 
   const summary = activeProvider.getFeedSummary();
   const price = Number(quote.ltp.toFixed(2));
@@ -91,10 +118,11 @@ export function overlayLiveQuoteOnEquity(rec: IndianEquitySummary): IndianEquity
         ? Number(((changeAbs / previousClose) * 100).toFixed(2))
         : rec.changePercent;
 
+  // Never substitute backend receipt time as source trade time
   const sourceTs =
-    quote.lastTradedTimeMs && quote.lastTradedTimeMs > 0
-      ? new Date(quote.lastTradedTimeMs).toISOString()
-      : quote.feedTimestamp ?? quote.receiptTimestamp;
+    incomingSourceMs !== null
+      ? new Date(incomingSourceMs).toISOString()
+      : rec.quoteUpdatedAt;
 
   return {
     ...rec,

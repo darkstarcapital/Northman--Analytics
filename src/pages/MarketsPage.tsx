@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Building2, Globe, Layers, LineChart, SearchCheck, TrendingUp } from 'lucide-react';
 import { useTerminalData } from '../hooks/useTerminalData';
+import { isQuoteNewerOrEqual } from '../lib/liveQuotePipeline';
 import { fetchIndianMarketOverview } from '../hooks/useEquityData';
 import type { IndianMarketOverviewData, StockUniverseQuery } from '../types/equity';
 import {
@@ -33,7 +34,7 @@ export function MarketsPage() {
   const ssrIndiaOverview =
     ssrData?.path === '/markets' ? (ssrData.indianMarketOverview ?? null) : null;
 
-  const { allConstituents, workspace } = useTerminalData();
+  const { allConstituents, liveQuotesBySymbol, feedStatus: globalFeedStatus, workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
 
   const [indiaOverview, setIndiaOverview] = useState<IndianMarketOverviewData | null>(ssrIndiaOverview);
@@ -64,6 +65,30 @@ export function MarketsPage() {
       active = false;
     };
   }, [region]);
+
+  const liveIndiaOverview = useMemo<IndianMarketOverviewData | null>(() => {
+    if (!indiaOverview) return null;
+    const overlayList = (list: IndianMarketOverviewData['topGainers']) =>
+      list.map((item) => {
+        const tick = liveQuotesBySymbol[(item.nseSymbol ?? item.primarySymbol).toUpperCase()];
+        if (!tick || !isQuoteNewerOrEqual(item.quoteUpdatedAt, tick)) return item;
+        return {
+          ...item,
+          price: tick.price,
+          previousClose: tick.previousClose ?? item.previousClose,
+          changeAbs: tick.changeAbs ?? item.changeAbs,
+          changePercent: tick.changePercent ?? item.changePercent,
+          quoteUpdatedAt: tick.sourceTimestamp ?? item.quoteUpdatedAt,
+        };
+      });
+    return {
+      ...indiaOverview,
+      feedStatus: globalFeedStatus === 'live' ? 'live' : indiaOverview.feedStatus,
+      topGainers: overlayList(indiaOverview.topGainers),
+      topLosers: overlayList(indiaOverview.topLosers),
+      mostActive: overlayList(indiaOverview.mostActive),
+    };
+  }, [indiaOverview, liveQuotesBySymbol, globalFeedStatus]);
 
   const breadth = computeMarketBreadth(allConstituents);
   const { gainers, losers } = computeTopMovers(allConstituents, 5);
@@ -200,7 +225,7 @@ export function MarketsPage() {
           {activeTab === 'overview' && (
             <>
               <MarketOverviewTab
-                data={indiaOverview}
+                data={liveIndiaOverview}
                 loading={indiaLoading}
                 error={indiaError}
                 numberFormat={numFmt}
