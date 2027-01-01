@@ -14,6 +14,12 @@ import type { DataFeedStatus, IndexId } from '../../src/types/terminal.ts';
 import { filterAndSortUniverseStocks } from '../../src/utils/financialCalculations.ts';
 import { classifyMarketCap, mapToNorthManIndustryHierarchy } from '../../src/utils/industryTaxonomy.ts';
 import { fetchYahooBatchQuotes, type YahooQuoteRaw } from './yahooSession.ts';
+import {
+  getLiveFeedSummary,
+  getLiveQuoteForStock,
+  overlayLiveQuoteOnEquity,
+  overlayLiveQuotesOnList,
+} from './marketData/liveQuoteOverlay.ts';
 
 interface UpstoxInstrument {
   segment?: string;
@@ -660,6 +666,14 @@ class SecurityMasterStore {
   ): Promise<void> {
     const now = Date.now();
     const toFetch = records.filter((r) => {
+      // Skip Yahoo quote requests when Upstox V3 already supplies live price AND fundamental market cap is known
+      const upstoxQuote = getLiveQuoteForStock({
+        isin: r.isin,
+        symbol: r.nseSymbol ?? r.primarySymbol,
+      });
+      if (upstoxQuote && upstoxQuote.ltp !== null && r.marketCapCr !== null) {
+        return false;
+      }
       if (!onlyStale) return true;
       const existing = this.enrichmentByIsin.get(r.isin);
       return !existing || now - existing.updatedAt > QUOTE_FRESH_TTL_MS || existing.price === null;
@@ -761,7 +775,12 @@ class SecurityMasterStore {
           ? q.regularMarketVolume
           : rec.volume,
       quoteStatus: mapYahooMarketState(q.marketState),
-      updatedAt: Date.now(),
+      updatedAt:
+        typeof q.regularMarketTime === 'number' &&
+        Number.isFinite(q.regularMarketTime) &&
+        q.regularMarketTime > 1_000_000_000
+          ? q.regularMarketTime * 1000
+          : Date.now(),
     };
 
     this.enrichmentByIsin.set(rec.isin, enrichment);
@@ -815,21 +834,33 @@ class SecurityMasterStore {
     return this.allRecords;
   }
 
+  /** Returns all Indian equity records overlaid with live Upstox V3 LTPC quotes (non-mutating). */
+  public getAllRecordsWithLiveQuotes(): IndianEquitySummary[] {
+    return overlayLiveQuotesOnList(this.allRecords);
+  }
+
   public getTimestamps() {
+    const liveSummary = getLiveFeedSummary();
     return {
       masterSyncedAt: this.masterSyncedAt ?? new Date().toISOString(),
-      quotesSyncedAt: this.quotesSyncedAt,
+      quotesSyncedAt: liveSummary.latestTimestamp ?? this.quotesSyncedAt,
     };
   }
 
   public findByIdentifierSync(identifier: string): IndianEquitySummary | undefined {
     const clean = decodeURIComponent(identifier).trim().toUpperCase();
     const isin = this.isinBySymbolOrCode.get(clean);
-    if (isin) return this.recordsByIsin.get(isin);
+    if (isin) {
+      const found = this.recordsByIsin.get(isin);
+      return found ? overlayLiveQuoteOnEquity(found) : undefined;
+    }
     // Fallback strip .NS / .BO suffix
     const stripped = clean.replace(/\.(NS|BO)$/i, '');
     const isin2 = this.isinBySymbolOrCode.get(stripped);
-    if (isin2) return this.recordsByIsin.get(isin2);
+    if (isin2) {
+      const found = this.recordsByIsin.get(isin2);
+      return found ? overlayLiveQuoteOnEquity(found) : undefined;
+    }
     return undefined;
   }
 
@@ -842,18 +873,21 @@ class SecurityMasterStore {
     await this.ensureInitialized();
 
     const pageSize = Math.min(100, Math.max(10, Number(query.pageSize) || 50));
-    const filtered = filterAndSortUniverseStocks(this.allRecords, query);
+    const liveRecords = overlayLiveQuotesOnList(this.allRecords);
+    const filtered = filterAndSortUniverseStocks(liveRecords, query);
     const totalMatching = filtered.length;
     const totalPages = Math.max(1, Math.ceil(totalMatching / pageSize));
     const page = Math.min(totalPages, Math.max(1, Number(query.page) || 1));
     const start = (page - 1) * pageSize;
-    const slice = filtered.slice(start, start + pageSize);
+    const rawSlice = filtered.slice(start, start + pageSize);
 
-    // Hydrate current visible slice cleanly in 1 single batch call if any rows lack fresh quotes
-    await this.enrichRecordsWithQuotes(slice, true);
+    // Hydrate current visible slice via Yahoo only for stocks lacking Upstox V3 price or market cap
+    const baseSlice = rawSlice
+      .map((item) => this.recordsByIsin.get(item.isin))
+      .filter((item): item is IndianEquitySummary => Boolean(item));
+    await this.enrichRecordsWithQuotes(baseSlice, true);
+    const slice = baseSlice.map(overlayLiveQuoteOnEquity);
 
-    // Re-run filter/sort only on slice ordering if numeric sort benefited from just-fetched quotes,
-    // while keeping totalMatching / facets consistent across full universe
     const macroSectorSet = new Set<string>();
     const sectorSet = new Set<string>();
     const industrySet = new Set<string>();
@@ -863,7 +897,7 @@ class SecurityMasterStore {
     let smeCount = 0;
     let enrichedCount = 0;
 
-    for (const rec of this.allRecords) {
+    for (const rec of liveRecords) {
       if (rec.exchanges === 'NSE' || rec.exchanges === 'Both') nseCount += 1;
       if (rec.exchanges === 'BSE' || rec.exchanges === 'Both') bseCount += 1;
       if (rec.exchanges === 'Both') bothCount += 1;
@@ -882,15 +916,21 @@ class SecurityMasterStore {
     }
 
     const { masterSyncedAt, quotesSyncedAt } = this.getTimestamps();
+    const liveSummary = getLiveFeedSummary();
     const quality: DataQualityEnvelope = {
-      source: 'NSE EQUITY_L & SME Masters + BSE Equity Master + Yahoo Finance Exchange Quotes',
-      reportingPeriod: 'Current Listed Directory',
+      source:
+        liveSummary.cacheSize > 0
+          ? 'Upstox Market Data Feed V3 (LTPC, NSE & BSE) + Official Masters (Yahoo fallback for uncovered stocks & fundamentals)'
+          : 'NSE EQUITY_L & SME Masters + BSE Equity Master + Yahoo Finance Exchange Quotes (Upstox V3 standby)',
+      reportingPeriod: liveSummary.hasFreshLiveTicks ? 'Live Market Feed' : 'Current Listed Directory',
       lastUpdated: quotesSyncedAt ?? masterSyncedAt,
-      frequency: 'Daily',
+      frequency: liveSummary.hasFreshLiveTicks ? 'Real-Time / Intraday' : 'Daily',
       unit: 'INR / INR Crores',
       status: enrichedCount > 0 ? 'Available' : 'Stale data',
       note:
-        'All ordinary equity listings are indexed via official NSE/BSE masters and deduplicated by ISIN. Market quotes & valuation multiples load on demand per page or search query.',
+        liveSummary.cacheSize > 0
+          ? `${liveSummary.cacheSize.toLocaleString('en-IN')} Indian stocks powered by Upstox Market Data Feed V3 (LTPC). Uncovered symbols & fundamental ratios fall back to Yahoo Finance.`
+          : 'All ordinary equity listings are indexed via official NSE/BSE masters and deduplicated by ISIN. Market quotes & valuation multiples load on demand per page or search query.',
     };
 
     return {

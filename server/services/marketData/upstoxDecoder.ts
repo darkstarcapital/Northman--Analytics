@@ -236,14 +236,17 @@ export async function decodeUpstoxFeedResponse(
       const hasIepKey = Object.prototype.hasOwnProperty.call(ltpc, 'iep');
       const hasCtsVwapKey = Object.prototype.hasOwnProperty.call(ltpc, 'ctsVwap');
 
-      // Validate explicit numeric fields (reject negative/NaN/Infinity prices)
-      const ltp = hasLtpKey ? parseOptionalFiniteDouble(ltpc.ltp, false) : null;
-      const cp = hasCpKey ? parseOptionalFiniteDouble(ltpc.cp, false) : null;
+      // Validate explicit numeric fields (reject negative/NaN/Infinity prices; treat 0 as unset/null on pre-open snapshots)
+      const rawLtp = hasLtpKey ? parseOptionalFiniteDouble(ltpc.ltp, true) : null;
+      const rawCp = hasCpKey ? parseOptionalFiniteDouble(ltpc.cp, true) : null;
 
-      if ((hasLtpKey && ltp === null) || (hasCpKey && cp === null)) {
+      if ((hasLtpKey && (rawLtp === null || rawLtp < 0)) || (hasCpKey && (rawCp === null || rawCp < 0))) {
         rejectedEntries += 1;
         continue;
       }
+
+      const ltp = rawLtp !== null && rawLtp > 0 ? rawLtp : null;
+      const cp = rawCp !== null && rawCp > 0 ? rawCp : null;
 
       const lttMs = hasLttKey ? parseOptionalInt64(ltpc.ltt) : null;
       const ltq = hasLtqKey ? parseOptionalInt64(ltpc.ltq) : null;

@@ -68,6 +68,7 @@ export interface YahooQuoteRaw {
   fiftyTwoWeekHigh?: number;
   fiftyTwoWeekLow?: number;
   regularMarketVolume?: number;
+  regularMarketTime?: number;
   averageDailyVolume3Month?: number;
   marketCap?: number;
   trailingPE?: number;

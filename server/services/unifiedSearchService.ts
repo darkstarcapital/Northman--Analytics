@@ -58,7 +58,7 @@ export async function searchUnifiedResearchEquities(params: {
   const industrySet = new Set<string>();
 
   if (needIndia) {
-    const allIndia = securityMaster.getAllRecords();
+    const allIndia = securityMaster.getAllRecordsWithLiveQuotes();
     const matchedIndia = filterAndSortUniverseStocks(allIndia, {
       q: q || undefined,
       exchange:
@@ -77,9 +77,10 @@ export async function searchUnifiedResearchEquities(params: {
       if (r.industry) industrySet.add(r.industry);
     }
 
-    const indiaSlice = matchedIndia.slice(0, market === 'india' ? limit : Math.ceil(limit / 2));
-    // Hydrate visible slice quotes if uncached
-    await securityMaster.enrichRecordsWithQuotes(indiaSlice, true);
+    const rawIndiaSlice = matchedIndia.slice(0, market === 'india' ? limit : Math.ceil(limit / 2));
+    // Hydrate visible slice quotes via Yahoo only if lacking Upstox V3 quote or fundamental market cap
+    await securityMaster.enrichRecordsWithQuotes(rawIndiaSlice, true);
+    const indiaSlice = rawIndiaSlice.map((r) => securityMaster.findByIdentifierSync(r.isin) ?? r);
 
     for (const r of indiaSlice) {
       if (exchangeFilter && exchangeFilter !== 'NSE' && exchangeFilter !== 'BSE' && exchangeFilter !== 'NSE·BSE') {

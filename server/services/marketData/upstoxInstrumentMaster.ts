@@ -16,6 +16,13 @@ import { getUpstoxPrivateStore, type UpstoxPrivateStore } from './upstoxStore.ts
 
 export const UPSTOX_NSE_BOD_URL =
   'https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz';
+export const UPSTOX_BSE_BOD_URL =
+  'https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz';
+
+// Active ordinary BSE equity series groups (explicitly excludes debt/G-sec/IMF: F, G, IF)
+const ALLOWED_BSE_EQUITY_GROUPS = new Set([
+  'A', 'B', 'X', 'XT', 'T', 'M', 'MT', 'MS', 'Z', 'ZP', 'P', 'E', 'R', 'TS',
+]);
 
 const NON_EQUITY_NAME_RE =
   /\b(etf|nifty bees|gold bees|silver bees|liquid bees|mutual fund|index fund|g-sec|treasury bill|ncd|bond|debenture|reit|invit)\b/i;
@@ -126,15 +133,80 @@ export function filterEligibleNseEquities(rawInstruments: UpstoxInstrumentRaw[])
 }
 
 /**
- * Pure deterministic mapping engine between NorthMan's stock universe and eligible Upstox NSE_EQ instruments.
+ * Strictly filters Upstox Beginning-of-Day BSE master entries to eligible active BSE_EQ ordinary equities.
+ * Excludes debt/G-sec/IMF groups (F, G, IF), ETFs, mutual funds, bonds, REITs, InvITs, etc.
+ */
+export function filterEligibleBseEquities(rawInstruments: UpstoxInstrumentRaw[]): {
+  eligible: UpstoxInstrumentRaw[];
+  excludedCount: number;
+  duplicateInstrumentKeyCount: number;
+} {
+  const seenKeys = new Set<string>();
+  const eligible: UpstoxInstrumentRaw[] = [];
+  let excludedCount = 0;
+  let duplicateInstrumentKeyCount = 0;
+
+  for (const item of rawInstruments) {
+    const exchange = item.exchange?.trim().toUpperCase();
+    const segment = item.segment?.trim().toUpperCase();
+    const instrumentType = item.instrument_type?.trim().toUpperCase();
+    const instrumentKey = item.instrument_key?.trim();
+    const tradingSymbol = item.trading_symbol?.trim().toUpperCase();
+    const name = item.name?.trim();
+    const isin = item.isin?.trim().toUpperCase();
+
+    if (
+      exchange !== 'BSE' ||
+      segment !== 'BSE_EQ' ||
+      !instrumentType ||
+      !ALLOWED_BSE_EQUITY_GROUPS.has(instrumentType) ||
+      !instrumentKey ||
+      !instrumentKey.startsWith('BSE_EQ|') ||
+      !tradingSymbol ||
+      !name ||
+      !isOrdinaryEquityIsin(isin)
+    ) {
+      excludedCount += 1;
+      continue;
+    }
+
+    if (NON_EQUITY_NAME_RE.test(name)) {
+      excludedCount += 1;
+      continue;
+    }
+
+    if (seenKeys.has(instrumentKey)) {
+      duplicateInstrumentKeyCount += 1;
+      continue;
+    }
+    seenKeys.add(instrumentKey);
+
+    eligible.push({
+      ...item,
+      exchange,
+      segment,
+      instrument_type: instrumentType,
+      instrument_key: instrumentKey,
+      trading_symbol: tradingSymbol,
+      name,
+      isin,
+    });
+  }
+
+  return { eligible, excludedCount, duplicateInstrumentKeyCount };
+}
+
+/**
+ * Pure deterministic mapping engine between NorthMan's stock universe and eligible Upstox NSE_EQ + BSE_EQ instruments.
  * Priority:
- * 1. Exact ISIN match (`exact_isin`)
+ * 1. Exact ISIN match (`exact_isin`) — NSE_EQ preferred for dual-listed equities, BSE_EQ fills BSE-only & uncovered equities
  * 2. Verified exchange + trading_symbol match (`verified_symbol`)
  * 3. Controlled normalized company-name fallback (`name_fallback`) with strict ambiguity rejection -> `manual_review`
  */
 export function buildInstrumentMappings(params: {
   northmanStocks: IndianEquitySummary[];
   rawUpstoxInstruments: UpstoxInstrumentRaw[];
+  rawUpstoxBseInstruments?: UpstoxInstrumentRaw[];
   previousMappings?: UpstoxInstrumentMapping[];
   sourceUrl?: string;
   nowIso?: string;
@@ -148,31 +220,40 @@ export function buildInstrumentMappings(params: {
   const { eligible, excludedCount, duplicateInstrumentKeyCount } = filterEligibleNseEquities(
     params.rawUpstoxInstruments
   );
+  const bseFiltered =
+    params.rawUpstoxBseInstruments && params.rawUpstoxBseInstruments.length > 0
+      ? filterEligibleBseEquities(params.rawUpstoxBseInstruments)
+      : { eligible: [] as UpstoxInstrumentRaw[], excludedCount: 0, duplicateInstrumentKeyCount: 0 };
 
-  // Build lookup indexes over eligible Upstox NSE_EQ entries
-  const byIsin = new Map<string, UpstoxInstrumentRaw[]>();
-  const bySymbol = new Map<string, UpstoxInstrumentRaw[]>();
-  const byNormName = new Map<string, UpstoxInstrumentRaw[]>();
+  // Build lookup indexes over eligible Upstox NSE_EQ and BSE_EQ entries separately (NSE always takes priority)
+  const buildIndexes = (items: UpstoxInstrumentRaw[]) => {
+    const isinMap = new Map<string, UpstoxInstrumentRaw[]>();
+    const symMap = new Map<string, UpstoxInstrumentRaw[]>();
+    const nameMap = new Map<string, UpstoxInstrumentRaw[]>();
+    for (const inst of items) {
+      const isin = inst.isin!;
+      const sym = inst.trading_symbol!;
+      const norm = normalizeCompanyName(inst.name!);
 
-  for (const inst of eligible) {
-    const isin = inst.isin!;
-    const sym = inst.trading_symbol!;
-    const norm = normalizeCompanyName(inst.name!);
+      const isinList = isinMap.get(isin);
+      if (isinList) isinList.push(inst);
+      else isinMap.set(isin, [inst]);
 
-    const isinList = byIsin.get(isin);
-    if (isinList) isinList.push(inst);
-    else byIsin.set(isin, [inst]);
+      const symList = symMap.get(sym);
+      if (symList) symList.push(inst);
+      else symMap.set(sym, [inst]);
 
-    const symList = bySymbol.get(sym);
-    if (symList) symList.push(inst);
-    else bySymbol.set(sym, [inst]);
-
-    if (norm.length >= 4) {
-      const nameList = byNormName.get(norm);
-      if (nameList) nameList.push(inst);
-      else byNormName.set(norm, [inst]);
+      if (norm.length >= 4) {
+        const nameList = nameMap.get(norm);
+        if (nameList) nameList.push(inst);
+        else nameMap.set(norm, [inst]);
+      }
     }
-  }
+    return { isinMap, symMap, nameMap };
+  };
+
+  const nseIdx = buildIndexes(eligible);
+  const bseIdx = buildIndexes(bseFiltered.eligible);
 
   const mappings: UpstoxInstrumentMapping[] = [];
   const usedInstrumentKeys = new Set<string>();
@@ -183,13 +264,82 @@ export function buildInstrumentMappings(params: {
   let manualReviewCount = 0;
   let unmappedCount = 0;
   let suspendedCount = 0;
-  let duplicateCount = duplicateInstrumentKeyCount;
+  let duplicateCount = duplicateInstrumentKeyCount + bseFiltered.duplicateInstrumentKeyCount;
   const manualReviewSample: MappingAuditSummary['manualReviewSample'] = [];
+
+  const attemptMatch = (
+    idx: {
+      isinMap: Map<string, UpstoxInstrumentRaw[]>;
+      symMap: Map<string, UpstoxInstrumentRaw[]>;
+      nameMap: Map<string, UpstoxInstrumentRaw[]>;
+    },
+    isin: string,
+    sym: string,
+    normName: string
+  ): {
+    chosen: UpstoxInstrumentRaw | null;
+    confidence: UpstoxInstrumentMapping['mappingConfidence'];
+    reviewReason?: string;
+  } => {
+    let chosen: UpstoxInstrumentRaw | null = null;
+    let confidence: UpstoxInstrumentMapping['mappingConfidence'] = 'unmapped';
+    let reviewReason: string | undefined;
+
+    // 1. Exact ISIN match
+    const isinMatches = idx.isinMap.get(isin) ?? [];
+    if (isinMatches.length === 1) {
+      chosen = isinMatches[0];
+      confidence = 'exact_isin';
+    } else if (isinMatches.length > 1) {
+      reviewReason = `Ambiguous ISIN match: ${isinMatches.length} Upstox instruments share ISIN ${isin}`;
+      confidence = 'manual_review';
+    }
+
+    // 2. Verified exchange + trading_symbol match (only if ISIN had zero hits)
+    if (!chosen && confidence !== 'manual_review' && sym) {
+      const symMatches = idx.symMap.get(sym) ?? [];
+      if (symMatches.length === 1) {
+        const candidate = symMatches[0];
+        if (candidate.isin && candidate.isin !== isin) {
+          confidence = 'manual_review';
+          reviewReason = `Symbol ${sym} matched ${candidate.instrument_key} but ISIN differs (${isin} vs ${candidate.isin})`;
+        } else {
+          chosen = candidate;
+          confidence = 'verified_symbol';
+        }
+      } else if (symMatches.length > 1) {
+        confidence = 'manual_review';
+        reviewReason = `Ambiguous symbol match: ${symMatches.length} Upstox instruments share ${sym}`;
+      }
+    }
+
+    // 3. Controlled company-name fallback with strict ambiguity rejection
+    if (!chosen && confidence !== 'manual_review' && normName.length >= 6) {
+      const nameMatches = idx.nameMap.get(normName) ?? [];
+      if (nameMatches.length === 1) {
+        const candidate = nameMatches[0];
+        if (candidate.isin && candidate.isin !== isin) {
+          confidence = 'manual_review';
+          reviewReason = `Name fallback candidate ${candidate.trading_symbol} has different ISIN (${candidate.isin} vs ${isin})`;
+        } else {
+          chosen = candidate;
+          confidence = 'name_fallback';
+        }
+      } else if (nameMatches.length > 1) {
+        confidence = 'manual_review';
+        reviewReason = `Ambiguous company name fallback: ${nameMatches.length} candidates match "${normName}"`;
+      }
+    }
+
+    return { chosen, confidence, reviewReason };
+  };
 
   for (const stock of params.northmanStocks) {
     const northmanStockId = stock.isin;
     const isin = stock.isin.trim().toUpperCase();
-    const sym = (stock.nseSymbol ?? stock.primarySymbol ?? '').trim().toUpperCase();
+    const nseSym = (stock.nseSymbol ?? '').trim().toUpperCase();
+    const bseSym = (stock.bseSymbol ?? stock.primarySymbol ?? '').trim().toUpperCase();
+    const sym = (nseSym || stock.primarySymbol || bseSym).trim().toUpperCase();
     const normName = normalizeCompanyName(stock.name);
     const adv =
       typeof stock.price === 'number' &&
@@ -209,8 +359,8 @@ export function buildInstrumentMappings(params: {
         tradingSymbol: sym,
         companyName: stock.name,
         instrumentKey: '',
-        exchange: 'NSE',
-        segment: 'NSE_EQ',
+        exchange: stock.exchanges === 'BSE' ? 'BSE' : 'NSE',
+        segment: stock.exchanges === 'BSE' ? 'BSE_EQ' : 'NSE_EQ',
         instrumentStatus: 'suspended',
         mappingConfidence: 'unmapped',
         lastVerifiedAt: nowIso,
@@ -220,63 +370,26 @@ export function buildInstrumentMappings(params: {
       continue;
     }
 
-    // Only attempt NSE mapping when stock lists on NSE or Both
     const isNseListed = stock.exchanges === 'NSE' || stock.exchanges === 'Both' || Boolean(stock.nseSymbol);
-    if (!isNseListed) {
-      unmappedCount += 1;
-      continue;
+    const isBseListed = stock.exchanges === 'BSE' || stock.exchanges === 'Both' || Boolean(stock.bseSymbol);
+
+    let result: {
+      chosen: UpstoxInstrumentRaw | null;
+      confidence: UpstoxInstrumentMapping['mappingConfidence'];
+      reviewReason?: string;
+    } = { chosen: null, confidence: 'unmapped' };
+
+    // Prefer NSE_EQ for dual-listed / NSE equities
+    if (isNseListed) {
+      result = attemptMatch(nseIdx, isin, nseSym || sym, normName);
     }
 
-    let chosen: UpstoxInstrumentRaw | null = null;
-    let confidence: UpstoxInstrumentMapping['mappingConfidence'] = 'unmapped';
-    let reviewReason: string | undefined;
-
-    // 1. Exact ISIN match
-    const isinMatches = byIsin.get(isin) ?? [];
-    if (isinMatches.length === 1) {
-      chosen = isinMatches[0];
-      confidence = 'exact_isin';
-    } else if (isinMatches.length > 1) {
-      reviewReason = `Ambiguous ISIN match: ${isinMatches.length} Upstox instruments share ISIN ${isin}`;
-      confidence = 'manual_review';
+    // Fall back to BSE_EQ for BSE-only equities or NSE equities not in Upstox NSE_EQ
+    if (!result.chosen && result.confidence !== 'manual_review' && isBseListed && bseFiltered.eligible.length > 0) {
+      result = attemptMatch(bseIdx, isin, bseSym, normName);
     }
 
-    // 2. Verified exchange + trading_symbol match (only if ISIN had zero hits)
-    if (!chosen && confidence !== 'manual_review' && sym) {
-      const symMatches = bySymbol.get(sym) ?? [];
-      if (symMatches.length === 1) {
-        const candidate = symMatches[0];
-        if (candidate.isin && candidate.isin !== isin) {
-          confidence = 'manual_review';
-          reviewReason = `Symbol ${sym} matched ${candidate.instrument_key} but ISIN differs (${isin} vs ${candidate.isin})`;
-        } else {
-          chosen = candidate;
-          confidence = 'verified_symbol';
-        }
-      } else if (symMatches.length > 1) {
-        confidence = 'manual_review';
-        reviewReason = `Ambiguous symbol match: ${symMatches.length} Upstox instruments share ${sym}`;
-      }
-    }
-
-    // 3. Controlled company-name fallback with strict ambiguity rejection
-    if (!chosen && confidence !== 'manual_review' && normName.length >= 6) {
-      const nameMatches = byNormName.get(normName) ?? [];
-      if (nameMatches.length === 1) {
-        const candidate = nameMatches[0];
-        // Refuse silent mismatch if candidate ISIN explicitly contradicts stock ISIN
-        if (candidate.isin && candidate.isin !== isin) {
-          confidence = 'manual_review';
-          reviewReason = `Name fallback candidate ${candidate.trading_symbol} has different ISIN (${candidate.isin} vs ${isin})`;
-        } else {
-          chosen = candidate;
-          confidence = 'name_fallback';
-        }
-      } else if (nameMatches.length > 1) {
-        confidence = 'manual_review';
-        reviewReason = `Ambiguous company name fallback: ${nameMatches.length} candidates match "${normName}"`;
-      }
-    }
+    const { chosen, confidence, reviewReason } = result;
 
     if (chosen) {
       const key = chosen.instrument_key!;
@@ -435,9 +548,10 @@ export function buildInstrumentMappings(params: {
     audit: {
       generatedAt: nowIso,
       sourceUrl,
-      totalRawInstruments: params.rawUpstoxInstruments.length,
-      eligibleEquityInstruments: eligible.length,
-      excludedNonEquityInstruments: excludedCount,
+      totalRawInstruments:
+        params.rawUpstoxInstruments.length + (params.rawUpstoxBseInstruments?.length ?? 0),
+      eligibleEquityInstruments: eligible.length + bseFiltered.eligible.length,
+      excludedNonEquityInstruments: excludedCount + bseFiltered.excludedCount,
       mappedByExactIsin,
       mappedByVerifiedSymbol,
       mappedByNameFallback,
@@ -693,6 +807,29 @@ export class UpstoxInstrumentMasterService {
     }
   }
 
+  async fetchOfficialUpstoxBseMaster(): Promise<UpstoxInstrumentRaw[]> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const res = await fetch(UPSTOX_BSE_BOD_URL, {
+        headers: { 'User-Agent': 'NorthMan-Analytics/1.0' },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Upstox BSE instrument master returned HTTP ${res.status}.`);
+      }
+      const compressed = Buffer.from(await res.arrayBuffer());
+      const jsonStr = zlib.gunzipSync(compressed).toString('utf8');
+      const parsed = JSON.parse(jsonStr);
+      if (!Array.isArray(parsed)) {
+        throw new Error('Upstox BSE instrument master payload was not a JSON array.');
+      }
+      return parsed as UpstoxInstrumentRaw[];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   getPersistedManifest() {
     return this.store.loadManifest();
   }
@@ -708,11 +845,13 @@ export class UpstoxInstrumentMasterService {
     if (!force) {
       const lastRefresh = this.store.getMeta('last_bod_refresh_at');
       const existing = this.store.loadManifest();
+      const hasBseCoverage = Boolean(existing.report?.sourceUrl?.includes('BSE.json.gz'));
       if (
         lastRefresh &&
         existing.report &&
         existing.audit &&
         existing.entries.length > 0 &&
+        hasBseCoverage &&
         Date.now() - Date.parse(lastRefresh) < BOD_REFRESH_INTERVAL_MS
       ) {
         return { report: existing.report, audit: existing.audit };
@@ -726,16 +865,23 @@ export class UpstoxInstrumentMasterService {
       const northmanStocks = securityMaster.getAllRecords();
       const previousMappings = this.store.loadMappings();
 
-      const [rawUpstoxInstruments, indexTiers] = await Promise.all([
+      const [rawUpstoxInstruments, bseResult, indexTiers] = await Promise.all([
         this.fetchOfficialUpstoxNseMaster(),
+        this.fetchOfficialUpstoxBseMaster().catch(() => [] as UpstoxInstrumentRaw[]),
         this.fetchIndexTiers(),
       ]);
+
+      const sourceUrl =
+        bseResult.length > 0
+          ? `${UPSTOX_NSE_BOD_URL} + ${UPSTOX_BSE_BOD_URL}`
+          : UPSTOX_NSE_BOD_URL;
 
       const { mappings, audit } = buildInstrumentMappings({
         northmanStocks,
         rawUpstoxInstruments,
+        rawUpstoxBseInstruments: bseResult,
         previousMappings,
-        sourceUrl: UPSTOX_NSE_BOD_URL,
+        sourceUrl,
       });
 
       const { entries, report } = buildSubscriptionManifest({

@@ -16,6 +16,7 @@ import type {
 } from '../../../src/types/marketData.ts';
 import { isAllowedWebSocketOrigin } from '../../utils/originPolicy.ts';
 import { evaluateQuoteFreshness, getIndianMarketSessionIST } from './marketSession.ts';
+import { registerLiveQuoteProvider } from './liveQuoteOverlay.ts';
 import { marketDataProviderRegistry } from './providerRegistry.ts';
 import {
   authorizeUpstoxMarketDataV3,
@@ -48,6 +49,8 @@ const MAX_RECONNECT_ATTEMPTS = 12;
 const BASE_BACKOFF_MS = 1_500;
 const MAX_BACKOFF_MS = 60_000;
 const PING_INTERVAL_MS = 25_000;
+const PONG_TIMEOUT_MS = 65_000;
+const LEADER_RETRY_DELAY_MS = 15_000;
 const MAX_VIEWER_WS_CLIENTS = 200;
 const LOCK_RENEW_INTERVAL_MS = Math.floor(LEADER_LEASE_MS / 3);
 
@@ -89,7 +92,9 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
   private connectedSinceMs: number | null = null;
   private reconnectAttempts = 0;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private leaderRetryTimer: NodeJS.Timeout | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
+  private lastPongAtMs: number | null = null;
   private lockRenewTimer: NodeJS.Timeout | null = null;
   private connectPromise: Promise<void> | null = null;
 
@@ -97,6 +102,8 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
   private manifestByKey = new Map<string, SubscriptionManifestEntry>();
   private subscribedKeys = new Set<string>();
   private quoteCache = new Map<string, NormalizedMarketQuote>();
+  private quotesByIsin = new Map<string, NormalizedMarketQuote>();
+  private quotesBySymbol = new Map<string, NormalizedMarketQuote>();
   private updatedInstruments = new Set<string>();
   private diagnosticEvents: FeedDiagnosticEvent[] = [];
   private nextEventId = 1;
@@ -122,6 +129,7 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
   private latencyLastMs: number | null = null;
   private marketInfo: UpstoxMarketStatusSummary | null = null;
   private lastManifestGeneratedAt: string | null = null;
+  private lastManifestSourceUrl: string | null = null;
   private totalAvailableEquities = 0;
   private mappedInstrumentsCount = 0;
 
@@ -182,6 +190,7 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
     }
     if (report) {
       this.lastManifestGeneratedAt = report.generatedAt;
+      this.lastManifestSourceUrl = report.sourceUrl ?? null;
       this.totalAvailableEquities = report.totalNorthManStocks;
       this.mappedInstrumentsCount = report.mappedInstruments;
     }
@@ -210,6 +219,10 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.leaderRetryTimer) {
+      clearTimeout(this.leaderRetryTimer);
+      this.leaderRetryTimer = null;
+    }
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
@@ -220,6 +233,17 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
     }
   }
 
+  private scheduleLeaderRetry(): void {
+    if (this.manualStop || this.leaderRetryTimer) return;
+    this.leaderRetryTimer = setTimeout(() => {
+      this.leaderRetryTimer = null;
+      if (!this.manualStop && !this.ws) {
+        void this.performConnect();
+      }
+    }, LEADER_RETRY_DELAY_MS);
+    this.leaderRetryTimer.unref?.();
+  }
+
   private startLockHeartbeat(): void {
     if (this.lockRenewTimer) clearInterval(this.lockRenewTimer);
     this.lockRenewTimer = setInterval(() => {
@@ -227,7 +251,8 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
       if (!ok) {
         this.leaderLockHeld = false;
         this.pushEvent('warn', 'LEADER_LOST', 'Leader lock lease lost; stopping duplicate upstream connection.');
-        void this.disconnectInternal(true);
+        void this.disconnectInternal(false);
+        this.scheduleLeaderRetry();
       }
     }, LOCK_RENEW_INTERVAL_MS);
     this.lockRenewTimer.unref?.();
@@ -235,8 +260,18 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
 
   private startPingHeartbeat(): void {
     if (this.pingTimer) clearInterval(this.pingTimer);
+    this.lastPongAtMs = Date.now();
     this.pingTimer = setInterval(() => {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        if (this.lastPongAtMs !== null && Date.now() - this.lastPongAtMs > PONG_TIMEOUT_MS) {
+          this.pushEvent('warn', 'WS_PONG_TIMEOUT', 'No pong received within 65s; terminating stale socket to trigger reconnect.');
+          try {
+            this.ws.terminate();
+          } catch {
+            // Close handler will reconnect
+          }
+          return;
+        }
         try {
           this.ws.ping();
         } catch {
@@ -304,20 +339,25 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
     const acquired = this.store.tryAcquireLeaderLock(this.instanceId);
     if (!acquired) {
       this.leaderLockHeld = false;
-      this.connectionState = 'DISCONNECTED';
+      this.connectionState = 'RECONNECTING';
       this.pushEvent(
         'warn',
         'LEADER_LOCK_HELD',
-        'Another process instance currently holds the Upstox feed leader lock. Skipping duplicate connection.'
+        `Another process instance currently holds the Upstox feed leader lock; retrying in ${Math.round(LEADER_RETRY_DELAY_MS / 1000)}s.`
       );
+      this.scheduleLeaderRetry();
       return;
     }
     this.leaderLockHeld = true;
     this.startLockHeartbeat();
 
-    // 3. Ensure persisted manifest is loaded (build once only if empty)
+    // 3. Ensure persisted manifest is loaded and includes both NSE + BSE (up to 5,000 stocks)
     this.loadManifestFromStore();
-    if (this.manifestByKey.size === 0) {
+    const needsBseUpgrade =
+      this.manifestByKey.size > 0 &&
+      this.manifestByKey.size < UPSTOX_MAX_LTPC_SUBSCRIPTIONS &&
+      (!this.lastManifestSourceUrl || !this.lastManifestSourceUrl.includes('BSE.json.gz'));
+    if (this.manifestByKey.size === 0 || needsBseUpgrade) {
       try {
         await this.masterService.refreshDailyMasterAndManifest(true);
         this.loadManifestFromStore();
@@ -391,10 +431,18 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
         });
 
         ws.on('message', (data, isBinary) => {
+          this.lastPongAtMs = Date.now();
           if (!isBinary) {
-            // Upstox V3 market data stream is strictly binary Protobuf; ignore/track unexpected text payloads
+            // Upstox V3 market data stream is strictly binary Protobuf; record redacted preview for diagnostics
             this.invalidMessages += 1;
-            this.pushEvent('warn', 'NON_BINARY_FRAME', 'Received unexpected non-binary WebSocket frame; ignored.');
+            const preview = Buffer.isBuffer(data)
+              ? data.toString('utf8').slice(0, 120)
+              : String(data).slice(0, 120);
+            this.pushEvent(
+              'warn',
+              'NON_BINARY_FRAME',
+              `Received unexpected non-binary WebSocket frame; ignored (${preview}).`
+            );
             return;
           }
           const buf = Buffer.isBuffer(data)
@@ -406,7 +454,7 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
         });
 
         ws.on('pong', () => {
-          // Heartbeat acknowledged
+          this.lastPongAtMs = Date.now();
         });
 
         ws.on('error', (err) => {
@@ -741,10 +789,75 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
     if (!this.quoteCache.has(quote.instrumentKey) && this.quoteCache.size >= MAX_QUOTE_CACHE_SIZE) {
       // Bounded cache eviction (oldest inserted key)
       const firstKey = this.quoteCache.keys().next().value;
-      if (firstKey) this.quoteCache.delete(firstKey);
+      if (firstKey) {
+        const evicted = this.quoteCache.get(firstKey);
+        this.quoteCache.delete(firstKey);
+        if (evicted?.isin) this.quotesByIsin.delete(evicted.isin.toUpperCase());
+        if (evicted?.symbol) this.quotesBySymbol.delete(evicted.symbol.toUpperCase());
+      }
     }
     this.quoteCache.set(quote.instrumentKey, quote);
+    if (quote.isin) {
+      this.quotesByIsin.set(quote.isin.toUpperCase(), quote);
+    }
+    if (quote.symbol) {
+      this.quotesBySymbol.set(quote.symbol.toUpperCase(), quote);
+    }
     this.updatedInstruments.add(quote.instrumentKey);
+  }
+
+  /** Fast O(1) lookup of Upstox V3 quote by ISIN for public Terminal overlays. */
+  getQuoteByIsin(isin: string | null | undefined): NormalizedMarketQuote | null {
+    if (!isin) return null;
+    const q = this.quotesByIsin.get(isin.trim().toUpperCase());
+    return q && q.ltp !== null ? q : null;
+  }
+
+  /** Fast O(1) lookup of Upstox V3 quote by NSE/BSE trading symbol for public Terminal overlays. */
+  getQuoteBySymbol(symbol: string | null | undefined): NormalizedMarketQuote | null {
+    if (!symbol) return null;
+    const clean = symbol.trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
+    const q = this.quotesBySymbol.get(clean);
+    return q && q.ltp !== null ? q : null;
+  }
+
+  /** Resolves an Upstox V3 quote by ISIN first, then trading symbol. */
+  getQuoteForStock(opts: {
+    isin?: string | null;
+    symbol?: string | null;
+  }): NormalizedMarketQuote | null {
+    return this.getQuoteByIsin(opts.isin) ?? this.getQuoteBySymbol(opts.symbol);
+  }
+
+  getQuoteCacheCount(): number {
+    return this.quoteCache.size;
+  }
+
+  /** Lightweight summary used by Terminal endpoints to determine live vs delayed/closed status. */
+  getFeedSummary(): {
+    connectionState: ConnectionState;
+    cacheSize: number;
+    hasFreshLiveTicks: boolean;
+    marketOpenIST: boolean;
+    latestTimestamp: string | null;
+  } {
+    const session = getIndianMarketSessionIST();
+    const nowMs = Date.now();
+    const hasFreshLiveTicks =
+      session.isOpenRegular &&
+      this.connectionState === 'CONNECTED' &&
+      this.lastMessageReceivedAtMs !== null &&
+      nowMs - this.lastMessageReceivedAtMs <= 60_000 &&
+      this.quoteCache.size > 0;
+    return {
+      connectionState: this.connectionState,
+      cacheSize: this.quoteCache.size,
+      hasFreshLiveTicks,
+      marketOpenIST: session.isOpenRegular,
+      latestTimestamp: this.latestMarketDataTimestampMs
+        ? new Date(this.latestMarketDataTimestampMs).toISOString()
+        : null,
+    };
   }
 
   normalizeQuote(raw: unknown): NormalizedMarketQuote | null {
@@ -838,7 +951,7 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
       for (const k of this.dirtyBroadcastKeys) {
         const q = this.quoteCache.get(k);
         if (q) changed.push(q);
-        if (changed.length >= 100) break;
+        if (changed.length >= 250) break;
       }
       this.dirtyBroadcastKeys.clear();
       const msg = JSON.stringify({
@@ -959,7 +1072,7 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
 
     return {
       tokenConfigured: tokenStatus.configured,
-      autoConnectEnabled: this.env.UPSTOX_AUTO_CONNECT === 'true',
+      autoConnectEnabled: this.isAutoConnectEnabled(),
       leaderLockHeld: this.leaderLockHeld,
       leaderInstanceId: this.instanceId,
       sessionId: this.sessionId,
@@ -1006,7 +1119,7 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
       indianMarketOpenIST: session.isOpenRegular,
       recentEvents: this.diagnosticEvents.slice(-30).reverse(),
       isolationNotice:
-        'Live Upstox Market Data Feed V3 (LTPC) is visible to all visitors. Feed start/stop and manifest refresh controls remain administrator-only.',
+        'Upstox Market Data Feed V3 (LTPC) powers live Indian stock prices across the NorthMan Terminal (up to 5,000 NSE & BSE equities) with Yahoo Finance fallback for uncovered stocks, charts, and fundamentals. Feed start/stop and manifest refresh controls remain administrator-only.',
     };
   }
 
@@ -1065,16 +1178,22 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
     };
   }
 
+  private isAutoConnectEnabled(): boolean {
+    return String(this.env.UPSTOX_AUTO_CONNECT ?? '').trim().toLowerCase() === 'true';
+  }
+
   /**
-   * Optional explicit startup hook — NEVER connects unless UPSTOX_AUTO_CONNECT === 'true'.
+   * Startup hook — connects automatically when UPSTOX_AUTO_CONNECT=true (case-insensitive, trimmed).
    */
   maybeAutoConnectOnStartup(): void {
-    if (this.env.UPSTOX_AUTO_CONNECT !== 'true') {
+    if (!this.isAutoConnectEnabled()) {
+      console.log('[UpstoxV3] Auto-connect disabled (set UPSTOX_AUTO_CONNECT=true to start streaming automatically).');
       return;
     }
     const tokenStatus = getAnalyticsTokenStatus(this.env);
     if (!tokenStatus.configured) {
       this.pushEvent('warn', 'AUTO_CONNECT_SKIPPED', tokenStatus.message);
+      console.warn('[UpstoxV3] Auto-connect skipped: UPSTOX_ANALYTICS_TOKEN is not configured.');
       return;
     }
     this.masterService.startDailyScheduler();
@@ -1084,3 +1203,4 @@ export class UpstoxFeedEngine implements MarketDataProviderAdapter {
 
 export const upstoxFeedEngine = new UpstoxFeedEngine();
 marketDataProviderRegistry.register(upstoxFeedEngine);
+registerLiveQuoteProvider(upstoxFeedEngine);

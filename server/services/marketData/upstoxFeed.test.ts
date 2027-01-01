@@ -20,8 +20,13 @@ import {
 import {
   buildInstrumentMappings,
   buildSubscriptionManifest,
+  filterEligibleBseEquities,
   filterEligibleNseEquities,
 } from './upstoxInstrumentMaster.ts';
+import {
+  overlayLiveQuoteOnEquity,
+  registerLiveQuoteProvider,
+} from './liveQuoteOverlay.ts';
 import { evaluateQuoteFreshness } from './marketSession.ts';
 import { MarketDataProviderRegistry, YahooPublicDelayedAdapter } from './providerRegistry.ts';
 import { UpstoxPrivateStore } from './upstoxStore.ts';
@@ -598,4 +603,79 @@ test('21-23. Private admin route rejects unauthenticated callers, enforces isola
   assert.ok(normalized);
   assert.equal(normalized.visibility, 'public');
   assert.equal(registry.assertPublicQuote(normalized).symbol, 'RELIANCE');
+});
+
+// 24. BSE_EQ mapping expansion & cycle-free liveQuoteOverlay public bridge
+test('24. Maps eligible BSE_EQ equities alongside NSE_EQ (excluding debt) and overlays live Upstox quotes', () => {
+  const nseRaw: UpstoxInstrumentRaw[] = [
+    { exchange: 'NSE', segment: 'NSE_EQ', instrument_type: 'EQ', instrument_key: 'NSE_EQ|INE002A01018', trading_symbol: 'RELIANCE', name: 'RELIANCE INDUSTRIES LTD', isin: 'INE002A01018' },
+  ];
+  const bseRaw: UpstoxInstrumentRaw[] = [
+    { exchange: 'BSE', segment: 'BSE_EQ', instrument_type: 'A', instrument_key: 'BSE_EQ|INE002A01018', trading_symbol: 'RELIANCE', name: 'RELIANCE INDUSTRIES LTD', isin: 'INE002A01018' },
+    { exchange: 'BSE', segment: 'BSE_EQ', instrument_type: 'B', instrument_key: 'BSE_EQ|INE376L01013', trading_symbol: 'RAJKSYN', name: 'RAJKAMAL SYNTHETICS LTD', isin: 'INE376L01013' },
+    { exchange: 'BSE', segment: 'BSE_EQ', instrument_type: 'F', instrument_key: 'BSE_EQ|INE053F08270', trading_symbol: '775IRFC33', name: 'IRFC BOND', isin: 'INE053F08270' },
+  ];
+
+  const bseEligible = filterEligibleBseEquities(bseRaw);
+  assert.equal(bseEligible.eligible.length, 2); // Bond group 'F' excluded
+
+  const stocks: IndianEquitySummary[] = [
+    makeStock({ isin: 'INE002A01018', primarySymbol: 'RELIANCE', nseSymbol: 'RELIANCE', bseSymbol: 'RELIANCE', exchanges: 'Both', name: 'Reliance Industries Ltd' }),
+    makeStock({ isin: 'INE376L01013', primarySymbol: 'RAJKSYN', nseSymbol: undefined, bseSymbol: 'RAJKSYN', exchanges: 'BSE', name: 'Rajkamal Synthetics Ltd' }),
+  ];
+
+  const { mappings } = buildInstrumentMappings({
+    northmanStocks: stocks,
+    rawUpstoxInstruments: nseRaw,
+    rawUpstoxBseInstruments: bseRaw,
+  });
+
+  const rel = mappings.find((m) => m.isin === 'INE002A01018');
+  assert.equal(rel?.instrumentKey, 'NSE_EQ|INE002A01018'); // NSE preferred for dual-listed
+  const raj = mappings.find((m) => m.isin === 'INE376L01013');
+  assert.equal(raj?.instrumentKey, 'BSE_EQ|INE376L01013'); // BSE-only mapped cleanly
+
+  const nowMs = Date.now();
+  registerLiveQuoteProvider({
+    getQuoteForStock: ({ isin }) =>
+      isin === 'INE002A01018'
+        ? {
+            instrumentKey: 'NSE_EQ|INE002A01018',
+            northmanStockId: 'INE002A01018',
+            symbol: 'RELIANCE',
+            companyName: 'Reliance Industries Ltd',
+            isin: 'INE002A01018',
+            exchange: 'NSE',
+            segment: 'NSE_EQ',
+            ltp: 1355.25,
+            lastTradedTimeMs: nowMs,
+            lastTradedQuantity: 25,
+            previousClose: 1340.0,
+            iep: null,
+            ctsVwap: null,
+            changeAbs: 15.25,
+            changePercent: 1.138,
+            feedTimestamp: new Date(nowMs).toISOString(),
+            receiptTimestamp: new Date(nowMs).toISOString(),
+            sessionId: 'test',
+            source: 'upstox-v3-ltpc',
+            visibility: 'private',
+            freshness: 'LIVE',
+          }
+        : null,
+    getFeedSummary: () => ({
+      connectionState: 'CONNECTED',
+      cacheSize: 1,
+      hasFreshLiveTicks: true,
+      marketOpenIST: true,
+      latestTimestamp: new Date(nowMs).toISOString(),
+    }),
+  });
+
+  const overlaid = overlayLiveQuoteOnEquity(stocks[0]);
+  assert.equal(overlaid.price, 1355.25);
+  assert.equal(overlaid.previousClose, 1340.0);
+  assert.equal(overlaid.changeAbs, 15.25);
+  assert.equal(overlaid.quoteStatus, 'live');
+  assert.equal(stocks[0].price, 1000); // Original record not mutated
 });

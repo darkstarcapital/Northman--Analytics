@@ -10,6 +10,7 @@ import type {
 import { getFxRatesSnapshot } from './fxService.ts';
 import { globalEquityService } from './globalEquityService.ts';
 import { securityMaster } from './securityMaster.ts';
+import { getLiveFeedSummary } from './marketData/liveQuoteOverlay.ts';
 import { fetchYahooChart } from './yahooSession.ts';
 
 interface HistoricalReturnCacheEntry {
@@ -199,8 +200,10 @@ export async function getHeatmapPayload(
   period: HeatmapPeriod = '1D'
 ): Promise<HeatmapApiResponse> {
   const cacheKey = `${market}:${period}`;
+  const liveSummary = market === 'india' && period === '1D' ? getLiveFeedSummary() : null;
+  const effectiveTtlMs = liveSummary?.hasFreshLiveTicks ? 5_000 : PAYLOAD_CACHE_TTL_MS;
   const cached = payloadCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < PAYLOAD_CACHE_TTL_MS) {
+  if (cached && Date.now() - cached.fetchedAt < effectiveTtlMs) {
     return cached.data;
   }
 
@@ -309,7 +312,7 @@ export async function getHeatmapPayload(
     }
     await securityMaster.enrichRecordsWithQuotes(priorityRecs, true);
 
-    const allIndia = securityMaster.getAllRecords();
+    const allIndia = securityMaster.getAllRecordsWithLiveQuotes();
     const quotedPool = allIndia
       .filter(
         (r) =>
@@ -462,7 +465,16 @@ export async function getHeatmapPayload(
         : `Displaying ${stocks.length} quoted international equities with verified Total Market Cap (USD-normalized) and ${period} return.`,
     evaluatedUniverseCount,
     includedCount: stocks.length,
-    feedStatus: stocks.length > 0 ? 'delayed' : 'unavailable',
+    feedStatus:
+      stocks.length === 0
+        ? 'unavailable'
+        : market === 'india' && liveSummary && liveSummary.cacheSize > 0
+          ? liveSummary.hasFreshLiveTicks
+            ? 'live'
+            : !liveSummary.marketOpenIST
+              ? 'closed'
+              : 'delayed'
+          : 'delayed',
     lastUpdated: nowIso,
     fxUsdInr: usdInr,
     sectors,

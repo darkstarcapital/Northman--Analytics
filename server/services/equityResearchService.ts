@@ -31,6 +31,11 @@ import {
 } from '../../src/utils/industryTaxonomy.ts';
 import { securityMaster } from './securityMaster.ts';
 import {
+  getLiveFeedSummary,
+  getLiveQuoteForStock,
+  overlayLiveQuoteOnEquity,
+} from './marketData/liveQuoteOverlay.ts';
+import {
   fetchYahooBatchQuotes,
   fetchYahooChart,
   fetchYahooFundamentalsTimeseries,
@@ -877,22 +882,32 @@ function buildOperatingMetrics(params: {
 
 class EquityResearchService {
   public async getIndianMarketOverview(): Promise<IndianMarketOverviewData> {
-    if (marketOverviewCache && Date.now() - marketOverviewCache.fetchedAt < 60_000) {
+    const liveSummary = getLiveFeedSummary();
+    const overviewTtlMs = liveSummary.hasFreshLiveTicks ? 5_000 : 60_000;
+    if (marketOverviewCache && Date.now() - marketOverviewCache.fetchedAt < overviewTtlMs) {
       return marketOverviewCache.data;
     }
 
     await securityMaster.ensureInitialized();
-    const allRecords = securityMaster.getAllRecords();
+    const baseRecords = securityMaster.getAllRecords();
 
-    // Ensure NorthMan constituents + priority market leaders have fresh batch quotes
-    const unquotedLeaders = allRecords
+    // Ensure NorthMan constituents + priority market leaders have fundamentals/quotes if missing from Upstox
+    const unquotedLeaders = baseRecords
       .filter((r) => r.northmanIndexId || r.marketCapCategory === 'Large Cap')
       .slice(0, 55);
     await securityMaster.enrichRecordsWithQuotes(unquotedLeaders, true);
 
+    const allRecords = securityMaster.getAllRecordsWithLiveQuotes();
+
     const benchMap = await fetchYahooBatchQuotes(BENCHMARK_DEFINITIONS.map((b) => b.yahooSymbol));
     const indiaOpen = isIndianMarketOpenIST();
-    const feedStatus: DataFeedStatus = benchMap.size > 0 ? (indiaOpen ? 'delayed' : 'closed') : 'snapshot';
+    const feedStatus: DataFeedStatus = liveSummary.hasFreshLiveTicks
+      ? 'live'
+      : benchMap.size > 0
+        ? indiaOpen
+          ? 'delayed'
+          : 'closed'
+        : 'snapshot';
 
     const mapBenchmark = (def: (typeof BENCHMARK_DEFINITIONS)[number]): IndianBenchmarkQuote | null => {
       const q = benchMap.get(def.yahooSymbol);
@@ -1439,9 +1454,60 @@ class EquityResearchService {
     const rec = await securityMaster.findByIdentifier(identifier);
     if (!rec) return null;
 
+    const applyLiveUpstoxToProfile = (base: StockResearchProfile): StockResearchProfile => {
+      const liveQuote = getLiveQuoteForStock({
+        isin: base.security.isin,
+        symbol: base.security.nseSymbol ?? base.security.primarySymbol,
+      });
+      if (!liveQuote || liveQuote.ltp === null) return base;
+
+      const summary = getLiveFeedSummary();
+      const livePrice = Number(liveQuote.ltp.toFixed(2));
+      const livePrevClose =
+        liveQuote.previousClose !== null && liveQuote.previousClose > 0
+          ? Number(liveQuote.previousClose.toFixed(2))
+          : base.marketMetrics.previousClose;
+      const liveChangeAbs =
+        liveQuote.changeAbs !== null
+          ? Number(liveQuote.changeAbs.toFixed(2))
+          : livePrevClose !== null
+            ? Number((livePrice - livePrevClose).toFixed(2))
+            : base.marketMetrics.changeAbs;
+      const liveChangePct =
+        liveQuote.changePercent !== null
+          ? Number(liveQuote.changePercent.toFixed(2))
+          : liveChangeAbs !== null && livePrevClose !== null && livePrevClose > 0
+            ? Number(((liveChangeAbs / livePrevClose) * 100).toFixed(2))
+            : base.marketMetrics.changePercent;
+      const liveUpdated =
+        liveQuote.lastTradedTimeMs && liveQuote.lastTradedTimeMs > 0
+          ? new Date(liveQuote.lastTradedTimeMs).toISOString()
+          : liveQuote.feedTimestamp ?? liveQuote.receiptTimestamp;
+      const liveFeedStatus: DataFeedStatus =
+        liveQuote.freshness === 'LIVE'
+          ? 'live'
+          : !summary.marketOpenIST || liveQuote.freshness === 'MARKET CLOSED'
+            ? 'closed'
+            : 'delayed';
+
+      return {
+        ...base,
+        security: overlayLiveQuoteOnEquity(base.security),
+        marketMetrics: {
+          ...base.marketMetrics,
+          price: livePrice,
+          previousClose: livePrevClose,
+          changeAbs: liveChangeAbs,
+          changePercent: liveChangePct,
+          feedStatus: liveFeedStatus,
+          lastUpdated: liveUpdated,
+        },
+      };
+    };
+
     const cached = profileCache.get(rec.isin);
     if (cached && Date.now() - cached.fetchedAt < 5 * 60 * 1000) {
-      return cached.data;
+      return applyLiveUpstoxToProfile(cached.data);
     }
 
     const [quoteMap, summary, ts, chartEvents] = await Promise.all([
@@ -1945,7 +2011,7 @@ class EquityResearchService {
     };
 
     profileCache.set(rec.isin, { fetchedAt: Date.now(), data: profile });
-    return profile;
+    return applyLiveUpstoxToProfile(profile);
   }
 }
 

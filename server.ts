@@ -269,26 +269,53 @@ const TICKER_EQUITY_YAHOO_MAP: Record<string, string> = {
 };
 
 async function getLiveIndicesData(): Promise<Record<IndexId, NorthManIndexData>> {
-  if (indicesCache && Date.now() - indicesCache.fetchedAt < MARKET_TTL_MS) {
+  const upstoxSummary = upstoxFeedEngine.getFeedSummary();
+  const effectiveTtl = upstoxSummary.hasFreshLiveTicks ? 5_000 : MARKET_TTL_MS;
+  if (indicesCache && Date.now() - indicesCache.fetchedAt < effectiveTtl) {
     return indicesCache.indices;
   }
 
   const indiaOpen = isIndianMarketOpenIST();
-  const entries = await Promise.all(
-    Object.entries(TICKER_EQUITY_YAHOO_MAP).map(async ([symbol, ySym]) => {
-      const live = await fetchYahooQuote(ySym);
-      return [symbol, live] as const;
-    })
-  );
-
   const liveMap = new Map<string, { price: number; prevClose: number }>();
-  for (const [symbol, live] of entries) {
-    if (live) liveMap.set(symbol, live);
+  const missingYahooEntries: Array<[string, string]> = [];
+  let upstoxHits = 0;
+
+  // Prefer Upstox V3 LTPC for every constituent first
+  for (const [symbol, ySym] of Object.entries(TICKER_EQUITY_YAHOO_MAP)) {
+    const uq = upstoxFeedEngine.getQuoteBySymbol(symbol);
+    if (uq && uq.ltp !== null && uq.previousClose !== null && uq.previousClose > 0) {
+      liveMap.set(symbol, { price: uq.ltp, prevClose: uq.previousClose });
+      upstoxHits += 1;
+    } else {
+      missingYahooEntries.push([symbol, ySym]);
+    }
+  }
+
+  // Fallback to Yahoo only for constituents without an Upstox quote
+  if (missingYahooEntries.length > 0) {
+    const entries = await Promise.all(
+      missingYahooEntries.map(async ([symbol, ySym]) => {
+        const live = await fetchYahooQuote(ySym);
+        return [symbol, live] as const;
+      })
+    );
+    for (const [symbol, live] of entries) {
+      if (live) liveMap.set(symbol, live);
+    }
   }
 
   const hasLive = liveMap.size > 0;
-  const status: DataFeedStatus = hasLive ? (indiaOpen ? 'delayed' : 'closed') : (indiaOpen ? 'snapshot' : 'closed');
-  const nowIso = hasLive ? new Date().toISOString() : undefined;
+  const status: DataFeedStatus =
+    upstoxHits > 0 && upstoxSummary.hasFreshLiveTicks
+      ? 'live'
+      : hasLive
+        ? indiaOpen
+          ? 'delayed'
+          : 'closed'
+        : indiaOpen
+          ? 'snapshot'
+          : 'closed';
+  const nowIso = upstoxSummary.latestTimestamp ?? (hasLive ? new Date().toISOString() : undefined);
 
   const updateIndex = (seed: NorthManIndexData): NorthManIndexData => {
     let liveWeightSum = 0;

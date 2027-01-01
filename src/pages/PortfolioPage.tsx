@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Briefcase, Plus, Trash2 } from 'lucide-react';
 import { useTerminalData } from '../hooks/useTerminalData';
+import { fetchStockResearchProfile } from '../hooks/useEquityData';
 import {
   formatINR,
   formatSignedNumber,
@@ -15,7 +16,7 @@ import { cn } from '../utils/cn';
 const PALETTE = ['#00D084', '#3185FF', '#F5B942', '#A0A5AC', '#686E76'];
 
 export function PortfolioPage() {
-  const { allConstituents, workspace } = useTerminalData();
+  const { allConstituents, liveQuotesBySymbol, workspace } = useTerminalData();
   const numFmt = workspace.settings.numberFormat;
 
   const [showForm, setShowForm] = useState(false);
@@ -23,9 +24,47 @@ export function PortfolioPage() {
   const [quantityStr, setQuantityStr] = useState('');
   const [avgPriceStr, setAvgPriceStr] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [extraCatalog, setExtraCatalog] = useState<
+    Record<string, { price: number; changePercent: number; sector: string }>
+  >({});
+
+  // Hydrate any portfolio holdings outside NorthMan index constituents via /api/stocks/:id (Upstox V3 first)
+  useEffect(() => {
+    const constituentSet = new Set(allConstituents.map((c) => c.symbol.toUpperCase()));
+    const missing = workspace.holdings
+      .map((h) => h.symbol.toUpperCase())
+      .filter((sym) => !constituentSet.has(sym) && !extraCatalog[sym]);
+    if (missing.length === 0) return;
+
+    const uniqueMissing = Array.from(new Set(missing));
+    void Promise.allSettled(
+      uniqueMissing.map(async (sym) => {
+        const p = await fetchStockResearchProfile(sym);
+        return { sym, p };
+      })
+    ).then((results) => {
+      const next: Record<string, { price: number; changePercent: number; sector: string }> = {};
+      for (const r of results) {
+        if (r.status !== 'fulfilled') continue;
+        const { sym, p } = r.value;
+        if (p.marketMetrics.price !== null) {
+          next[sym] = {
+            price: p.marketMetrics.price,
+            changePercent: p.marketMetrics.changePercent ?? 0,
+            sector: p.security.sector || 'Broad Listed Equities',
+          };
+        }
+      }
+      if (Object.keys(next).length > 0) {
+        setExtraCatalog((prev) => ({ ...prev, ...next }));
+      }
+    });
+  }, [workspace.holdings, allConstituents, extraCatalog]);
 
   const marketCatalog = useMemo(() => {
-    const map: Record<string, { price: number; changePercent: number; sector: string }> = {};
+    const map: Record<string, { price: number; changePercent: number; sector: string }> = {
+      ...extraCatalog,
+    };
     for (const c of allConstituents) {
       map[c.symbol] = {
         price: c.price,
@@ -33,8 +72,17 @@ export function PortfolioPage() {
         sector: c.sector,
       };
     }
+    for (const [sym, tick] of Object.entries(liveQuotesBySymbol)) {
+      if (map[sym]) {
+        map[sym] = {
+          ...map[sym],
+          price: tick.price,
+          changePercent: tick.changePercent ?? map[sym].changePercent,
+        };
+      }
+    }
     return map;
-  }, [allConstituents]);
+  }, [allConstituents, extraCatalog, liveQuotesBySymbol]);
 
   const summary = useMemo(
     () => calculatePortfolioMetrics(workspace.holdings, marketCatalog),

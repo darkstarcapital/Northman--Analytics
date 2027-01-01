@@ -20,10 +20,21 @@ import { useSsrData } from '../context/SsrDataContext';
 
 const DETERMINISTIC_SEED_TIMESTAMP = NORTHMAN_INDICES_SEED.defense.lastUpdated;
 
+export interface LiveQuoteTick {
+  symbol: string;
+  price: number;
+  previousClose: number | null;
+  changeAbs: number | null;
+  changePercent: number | null;
+  freshness: string;
+  updatedAt: string;
+}
+
 interface TerminalContextValue {
   indices: Record<IndexId, NorthManIndexData>;
   tickers: MarketTickerItem[];
   allConstituents: Constituent[];
+  liveQuotesBySymbol: Record<string, LiveQuoteTick>;
   feedStatus: DataFeedStatus;
   marketOpenIndia: boolean;
   lastUpdated: string;
@@ -80,6 +91,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     () => ssrTerminal?.newsFetchedAt ?? null
   );
 
+  const [liveQuotesBySymbol, setLiveQuotesBySymbol] = useState<Record<string, LiveQuoteTick>>({});
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   const refreshMarketData = useCallback(async (opts?: { silent?: boolean }) => {
@@ -182,6 +194,175 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(interval);
   }, [refreshMarketData, refreshNews]);
 
+  // Shared live Upstox Market Data Feed V3 stream (/ws/market-data) for all Terminal visitors
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+    let ws: WebSocket | null = null;
+    let retryTimer: number | null = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (!active) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/ws/market-data`;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        scheduleRetry();
+        return;
+      }
+
+      ws.onopen = () => {
+        attempt = 0;
+      };
+
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as {
+            type?: string;
+            payload?: {
+              connectionState?: string;
+              indianMarketOpenIST?: boolean;
+              metrics?: { latestMarketDataTimestamp?: string | null; cacheSize?: number };
+            };
+            diagnostics?: {
+              connectionState?: string;
+              indianMarketOpenIST?: boolean;
+              metrics?: { latestMarketDataTimestamp?: string | null; cacheSize?: number };
+            };
+            quotes?: Array<{
+              symbol?: string;
+              ltp?: number | null;
+              previousClose?: number | null;
+              changeAbs?: number | null;
+              changePercent?: number | null;
+              freshness?: string;
+              lastTradedTimeMs?: number | null;
+              feedTimestamp?: string | null;
+              receiptTimestamp?: string;
+            }>;
+          };
+
+          const diag = msg.type === 'status' ? msg.payload : msg.diagnostics;
+          if (diag) {
+            if (typeof diag.indianMarketOpenIST === 'boolean') {
+              setMarketOpenIndia(diag.indianMarketOpenIST);
+            }
+            if (
+              diag.connectionState === 'CONNECTED' &&
+              diag.indianMarketOpenIST &&
+              (diag.metrics?.cacheSize ?? 0) > 0
+            ) {
+              setFeedStatus('live');
+            }
+            if (diag.metrics?.latestMarketDataTimestamp) {
+              setLastUpdated(diag.metrics.latestMarketDataTimestamp);
+            }
+          }
+
+          if (msg.type === 'private_quotes_batch' && Array.isArray(msg.quotes) && msg.quotes.length > 0) {
+            const tickMap = new Map<string, LiveQuoteTick>();
+            for (const q of msg.quotes) {
+              if (!q.symbol || typeof q.ltp !== 'number' || !Number.isFinite(q.ltp)) continue;
+              const sym = q.symbol.toUpperCase();
+              const updatedAt =
+                q.lastTradedTimeMs && q.lastTradedTimeMs > 0
+                  ? new Date(q.lastTradedTimeMs).toISOString()
+                  : q.feedTimestamp ?? q.receiptTimestamp ?? new Date().toISOString();
+              tickMap.set(sym, {
+                symbol: sym,
+                price: Number(q.ltp.toFixed(2)),
+                previousClose: typeof q.previousClose === 'number' ? Number(q.previousClose.toFixed(2)) : null,
+                changeAbs: typeof q.changeAbs === 'number' ? Number(q.changeAbs.toFixed(2)) : null,
+                changePercent: typeof q.changePercent === 'number' ? Number(q.changePercent.toFixed(2)) : null,
+                freshness: q.freshness ?? 'LIVE',
+                updatedAt,
+              });
+            }
+
+            if (tickMap.size > 0) {
+              setLiveQuotesBySymbol((prev) => {
+                const next = { ...prev };
+                tickMap.forEach((v, k) => {
+                  next[k] = v;
+                });
+                return next;
+              });
+
+              // Overlay live Upstox ticks straight onto NorthMan index constituents
+              setIndices((prev) => {
+                let touchedAny = false;
+                const updateIdx = (idxData: NorthManIndexData): NorthManIndexData => {
+                  let touched = false;
+                  const constituents = idxData.constituents.map((c) => {
+                    const tick = tickMap.get(c.symbol.toUpperCase());
+                    if (!tick) return c;
+                    touched = true;
+                    return {
+                      ...c,
+                      price: tick.price,
+                      changeAbs: tick.changeAbs ?? c.changeAbs,
+                      changePercent: tick.changePercent ?? c.changePercent,
+                    };
+                  });
+                  if (!touched) return idxData;
+                  touchedAny = true;
+                  return {
+                    ...idxData,
+                    constituents,
+                    lastUpdated: new Date().toISOString(),
+                  };
+                };
+                const nextDefense = updateIdx(prev.defense);
+                const nextBank = updateIdx(prev.bank);
+                const nextIt = updateIdx(prev.it);
+                if (!touchedAny) return prev;
+                return { defense: nextDefense, bank: nextBank, it: nextIt };
+              });
+            }
+          }
+        } catch {
+          // Ignore malformed WS frame
+        }
+      };
+
+      ws.onclose = () => {
+        ws = null;
+        scheduleRetry();
+      };
+      ws.onerror = () => {
+        try {
+          ws?.close();
+        } catch {
+          // Ignore close error
+        }
+      };
+    };
+
+    const scheduleRetry = () => {
+      if (!active || retryTimer !== null) return;
+      attempt += 1;
+      const delay = Math.min(30_000, 2_000 * Math.pow(2, Math.min(4, attempt - 1)));
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        connect();
+      }, delay);
+    };
+
+    connect();
+
+    return () => {
+      active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      try {
+        ws?.close();
+      } catch {
+        // Ignore close error
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -262,6 +443,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         indices,
         tickers,
         allConstituents,
+        liveQuotesBySymbol,
         feedStatus,
         marketOpenIndia,
         lastUpdated,
